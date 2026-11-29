@@ -15,7 +15,7 @@ vi.mock('@/lib/nodemailer', () => ({
 }));
 
 const quotes: Record<string, number> = {};
-vi.mock('@/lib/actions/finnhub.actions', () => ({
+vi.mock('@/lib/actions/fmp.actions', () => ({
     getNews: vi.fn(),
     getQuote: async (symbol: string) => ({ c: quotes[symbol] }),
 }));
@@ -108,6 +108,26 @@ describe('alert checker', () => {
         await expect(checkStockAlertsHandler({ step })).resolves.toEqual({ processed: 1, triggered: 1 });
         expect(getDailyCloses).not.toHaveBeenCalled();
         expect(sendStockAlertEmail).toHaveBeenCalledWith(expect.not.objectContaining({ smaPeriod: expect.anything() }));
+        expect(findOneAndUpdate).toHaveBeenCalledWith(expect.anything(), { $set: { triggered: true, active: false } });
+    });
+});
+
+describe('FMP reference prices in alerts', () => {
+    beforeEach(() => { vi.clearAllMocks(); for (const key of Object.keys(quotes)) delete quotes[key]; });
+    it.each([undefined, 0, NaN, Infinity])('does not fire with an unavailable quote: %s', async (price) => {
+        stored = [{ _id: 'c1', userId: 'u1', symbol: 'BINANCE:BTCUSDT', condition: 'BELOW', targetPrice: 100_000 }];
+        if (price !== undefined) quotes['BINANCE:BTCUSDT'] = price;
+        await expect(checkStockAlertsHandler({ step })).resolves.toEqual({ processed: 1, triggered: 0 });
+        expect(sendStockAlertEmail).not.toHaveBeenCalled();
+        expect(findOneAndUpdate).not.toHaveBeenCalled();
+    });
+    it('compares USD references to saved thresholds without changing identifiers or numeric levels', async () => {
+        stored = [{ _id: 'c1', userId: 'u1', symbol: 'BINANCE:BTCUSDT', condition: 'ABOVE', targetPrice: 90_000 }];
+        quotes['BINANCE:BTCUSDT'] = 100_000;
+        findOneAndUpdate.mockResolvedValue({});
+        sendStockAlertEmail.mockResolvedValue({ status: 'sent' });
+        await checkStockAlertsHandler({ step });
+        expect(sendStockAlertEmail).toHaveBeenCalledWith(expect.objectContaining({ symbol: 'BINANCE:BTCUSDT', currentPrice: 100_000, targetPrice: 90_000 }));
         expect(findOneAndUpdate).toHaveBeenCalledWith(expect.anything(), { $set: { triggered: true, active: false } });
     });
 });

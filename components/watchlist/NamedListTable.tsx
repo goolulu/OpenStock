@@ -2,7 +2,7 @@ import Link from 'next/link';
 import { Star } from 'lucide-react';
 import { getTranslations } from 'next-intl/server';
 import ChangePill from '@/components/ChangePill';
-import { getWatchlistData } from '@/lib/actions/finnhub.actions';
+import { getWatchlistData } from '@/lib/actions/fmp.actions';
 import { formatNumber, formatPrice } from '@/lib/utils';
 import RemoveFromListButton from './RemoveFromListButton';
 
@@ -32,6 +32,7 @@ export default async function NamedListTable({
         );
     }
 
+    const tm = await getTranslations('MarketData');
     const rows = await getWatchlistData(symbols.map((s) => s.symbol));
     // The quote feed has no name for every exchange, so keep what was stored when it was added.
     const storedCompany = new Map(symbols.map((s) => [s.symbol, s.company]));
@@ -70,6 +71,7 @@ export default async function NamedListTable({
                                             {company}
                                         </span>
                                         <span className="mono block truncate text-[12px] text-faint">{row.symbol}</span>
+                                        {row.symbol.startsWith('BINANCE:') && <span className="block text-[11px] text-faint">{tm('cryptoReference')}</span>}
                                     </span>
                                 </Link>
                             </td>
@@ -79,7 +81,7 @@ export default async function NamedListTable({
                             </td>
                             <td className="is-num @max-[560px]:hidden"><ChangePill value={row.price ? row.changePercent : null} /></td>
                             <td className="is-num text-muted-foreground @max-[740px]:hidden">
-                                {row.price ? `${row.change > 0 ? '+' : ''}${row.change.toFixed(2)}` : '—'}
+                                {row.change != null ? `${row.change > 0 ? '+' : ''}${row.change.toFixed(2)}` : '—'}
                             </td>
                             <td className="is-num text-muted-foreground @max-[660px]:hidden">{row.marketCap ? formatNumber(row.marketCap) : '—'}</td>
                             <td>

@@ -31,6 +31,7 @@ const statusOf = (alert: AlertRow) => {
 };
 
 export default function AlertsPanel({ alerts }: { alerts: AlertRow[] }) {
+    const tm = useTranslations('MarketData');
     const t = useTranslations('AlertsPanel');
     const format = useFormatter();
     const router = useRouter();
@@ -86,6 +87,7 @@ export default function AlertsPanel({ alerts }: { alerts: AlertRow[] }) {
                         <li key={alert._id} className="flex items-center gap-3 px-3 py-2.5">
                             <div className="min-w-0 flex-1">
                                 <p className="mono font-semibold text-foreground">{alert.symbol}</p>
+                                {alert.symbol.startsWith('BINANCE:') && <p className="text-[11px] text-faint">{tm('cryptoReference')}</p>}
                                 <p className="num truncate text-[12.5px] text-faint">
                                     {alert.target === 'SMA'
                                         ? t(alert.condition === 'ABOVE' ? 'aboveSma' : 'belowSma', { period: alert.smaPeriod ?? 0, price: formatPrice(alert.targetPrice) })

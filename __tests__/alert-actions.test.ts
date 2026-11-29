@@ -22,9 +22,9 @@ vi.mock('@/database/models/alert.model', () => ({
     }),
 }));
 
-// The Finnhub quote the checker compares against
+// The FMP quote the checker compares against
 const getQuote = vi.fn();
-vi.mock('@/lib/actions/finnhub.actions', () => ({ getQuote: (...args: unknown[]) => getQuote(...args) }));
+vi.mock('@/lib/actions/fmp.actions', () => ({ getQuote: (...args: unknown[]) => getQuote(...args) }));
 
 // Real SMA math, canned daily closes
 const getDailyCloses = vi.fn();
@@ -172,14 +172,14 @@ describe('createAlert starts an SMA alert from the checker’s price', () => {
         getDailyCloses.mockResolvedValue({ closes, price: 110 });
     });
 
-    it('takes the side from the Finnhub quote the checker uses, not Yahoo’s older price', async () => {
+    it('takes the side from the FMP quote the checker uses, not Yahoo’s older price', async () => {
         getQuote.mockResolvedValue({ c: 100 }); // below the average, while Yahoo still says above
         await createAlert({ symbol: 'AAPL', condition: 'ABOVE', target: 'SMA', smaPeriod: 50 });
         expect(getQuote).toHaveBeenCalledWith('AAPL');
         expect(create).toHaveBeenCalledWith(expect.objectContaining({ lastSide: 'BELOW' }));
     });
 
-    it('falls back to Yahoo’s price only when Finnhub has none', async () => {
+    it('falls back to Yahoo’s price only when FMP has none', async () => {
         getQuote.mockResolvedValue(null);
         await createAlert({ symbol: 'AAPL', condition: 'ABOVE', target: 'SMA', smaPeriod: 50 });
         expect(create).toHaveBeenCalledWith(expect.objectContaining({ lastSide: 'ABOVE' }));

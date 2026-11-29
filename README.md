@@ -48,7 +48,7 @@
     <img src="https://img.shields.io/badge/-MongoDB-black?style=for-the-badge&logoColor=white&logo=mongodb&color=00A35C"/>
     <img src="https://img.shields.io/badge/-Inngest-black?style=for-the-badge&logoColor=white&logo=inngest&color=000000"/>
     <img src="https://img.shields.io/badge/-TradingView-black?style=for-the-badge&logoColor=white&logo=tradingview&color=2962FF"/>
-    <img src="https://img.shields.io/badge/-Finnhub-black?style=for-the-badge&logoColor=white&color=30B27A"/>
+    <img src="https://img.shields.io/badge/-FMP-black?style=for-the-badge&logoColor=white&color=30B27A"/>
     <img src="https://img.shields.io/badge/-Docker-black?style=for-the-badge&logoColor=white&logo=docker&color=2496ED"/>
   </div>
 </div>
@@ -86,7 +86,7 @@
 
 **Markets**
 - A dashboard for nine markets: US, India, Germany, Canada, Australia, Saudi Arabia, Poland, Crypto and Forex, with an index pulse and top stories, plus a heatmap and market leaders, or for Saudi Arabia and Poland today's movers and a quotes table priced from Yahoo Finance.
-- Search every exchange Finnhub covers with **⌘K**, and keep stocks open as browser-style tabs.
+- Search every exchange FMP covers with **⌘K**, and keep stocks open as browser-style tabs.
 
 **Stock pages**
 - TradingView candles with drawing tools (trend lines, Fibonacci, shapes, text) and fullscreen.
@@ -116,15 +116,15 @@
 
 ## ⏱️ How fresh is the data <a name="data-freshness"></a>
 
-Charts come from TradingView: live for most markets, end of day for some. Quotes, watchlist prices and alerts come from Finnhub:
+Charts come from TradingView: live for most markets, end of day for some. Quotes, watchlist prices and alerts come from FMP:
 
 | | Quotes | Price alerts | Cost |
 |---|---|---|---|
 | **Community**: [openstock-ods.vercel.app](https://openstock-ods.vercel.app) | Every hour, shared by everyone | No | Free |
 | **OpenStock Cloud** (coming soon) | Every 15 seconds | By email | $5 a month |
-| **Self-hosted** | Every hour, or every 15 seconds with `NEXT_PUBLIC_OPENSTOCK_DATA_MODE=realtime` and your own Finnhub keys | By email, in realtime mode | Free |
+| **Self-hosted** | Every hour, or every 15 seconds with `NEXT_PUBLIC_OPENSTOCK_DATA_MODE=realtime` and your own FMP key and suitable plan | By email, in realtime mode | App is free; data plan may cost extra |
 
-Saudi and Polish prices come from Yahoo Finance, delayed, on every deployment, because TradingView embeds block Tadawul and show Warsaw only end of day.
+FMP refresh intervals describe application caching, not an exchange real-time guarantee. Data access and licensing depend on your FMP plan. Crypto quotes are FMP **USD reference prices**; charts retain Binance USDT pairs. Saudi and Polish prices still come from Yahoo Finance, delayed.
 
 ## ⚙️ Tech stack <a name="tech-stack"></a>
 
@@ -132,7 +132,7 @@ Saudi and Polish prices come from Yahoo Finance, delayed, on every deployment, b
 |---|---|
 | App | Next.js 15 (App Router), React 19, TypeScript, Tailwind CSS v4, shadcn/ui and Radix, next-intl (English, Polish, Arabic) |
 | Accounts and data | Better Auth, MongoDB with Mongoose |
-| Market data | Finnhub, TradingView widgets, Yahoo Finance (Saudi and Polish quotes), Adanos (sentiment), AlphAI (scored news) |
+| Market data | FMP, TradingView widgets, Yahoo Finance (Saudi and Polish quotes), Adanos (sentiment), AlphAI (scored news) |
 | Background jobs | Inngest |
 | Email | Nodemailer (Gmail), Kit for the newsletter |
 | AI | Gemini, MiniMax or Siray |
@@ -140,13 +140,13 @@ Saudi and Polish prices come from Yahoo Finance, delayed, on every deployment, b
 
 ## 🤸 Quick start <a name="quick-start"></a>
 
-You need Node.js 22 LTS, a MongoDB database (installed on your host, or a free Atlas cluster) and a free [Finnhub](https://finnhub.io) key. For native Node development, use `127.0.0.1` instead of `host.docker.internal` in the example connection URI.
+You need Node.js 22 LTS, a MongoDB database (installed on your host, or a free Atlas cluster) and an [FMP](https://financialmodelingprep.com) key with access to the endpoints you need. For native Node development, use `127.0.0.1` instead of `host.docker.internal` in the example connection URI.
 
 ```bash
 git clone https://github.com/Open-Dev-Society/OpenStock.git
 cd OpenStock
 npm ci
-cp .env.example .env         # fill in MONGODB_URI, BETTER_AUTH_SECRET and FINNHUB_API_KEY
+cp .env.example .env         # fill in MONGODB_URI, BETTER_AUTH_SECRET and FMP_API_KEY
 node scripts/check-env.mjs   # checks your .env
 npm run test:db              # checks the MongoDB connection
 npm run dev                  # http://localhost:3000
@@ -165,7 +165,7 @@ Every variable is listed with comments in [`.env.example`](.env.example). The on
 | `MONGODB_URI` | Yes | Your MongoDB database |
 | `BETTER_AUTH_SECRET` | Yes | Signs sessions. Generate it with `openssl rand -hex 32`. Auth refuses to run in production without it |
 | `BETTER_AUTH_URL` | Yes | The app's public URL, used for auth callbacks and links in emails |
-| `FINNHUB_API_KEY` | Yes | Market data. Or put several free keys, comma-separated, in `FINNHUB_API_KEYS`: they're rotated, and each adds 60 requests a minute |
+| `FMP_API_KEY` | Yes | Server-only market data key. Endpoint access, quotas and real-time availability depend on your FMP subscription |
 | `NEXT_PUBLIC_OPENSTOCK_DATA_MODE` | No | `cached` (hourly, the default) or `realtime` (every 15 seconds, with price alerts). Fixed when the app is built: rebuild after changing it |
 | `INNGEST_SIGNING_KEY`, `INNGEST_EVENT_KEY` | In production | Background jobs: welcome emails, price alerts and the weekly digest |
 | `NODEMAILER_EMAIL`, `NODEMAILER_PASSWORD` | No | Sending email through Gmail, with an app password. Without them, emails are skipped |
@@ -175,7 +175,7 @@ Every variable is listed with comments in [`.env.example`](.env.example). The on
 | `KIT_API_KEY`, `KIT_API_SECRET`, `KIT_WELCOME_FORM_ID` | No | The weekly digest newsletter in Kit |
 | `GOOGLE_CLIENT_ID` / `_SECRET`, `GITHUB_CLIENT_ID` / `_SECRET` | No | Social sign-in. Callbacks: `<BETTER_AUTH_URL>/api/auth/callback/google` and `/github` |
 
-`NEXT_PUBLIC_FINNHUB_API_KEY` still works as a name for the Finnhub key. No key is ever sent to the browser.
+`FMP_API_KEY` is the only supported credential. Keep it server-only; public aliases and key pools are not supported. Optionally override `FMP_API_BASE_URL` (default `https://financialmodelingprep.com/stable`).
 
 ## 🐳 Self-hosting <a name="self-hosting"></a>
 
@@ -210,7 +210,7 @@ Configure these repository **Actions secrets**:
 | `MONGODB_USERNAME` | MongoDB username, as plain text |
 | `MONGODB_PASSWORD` | MongoDB password, as plain text; the workflow URL-encodes special characters automatically |
 | `BETTER_AUTH_SECRET` | Session signing secret; generate once with `openssl rand -hex 32` and keep it stable across deployments |
-| `FINNHUB_API_KEY` | Finnhub API key, or configure `FINNHUB_API_KEYS` with comma-separated keys |
+| `FMP_API_KEY` | Single FMP Stable API key |
 
 Configure the repository **Actions variable** `BETTER_AUTH_URL` to match the public URL, e.g. `https://stocks.example.com`.
 
@@ -229,7 +229,7 @@ Optional repository **Actions variables**:
 
 The workflow assembles `MONGODB_URI` from these separate settings, so no `MONGODB_URI` Secret is needed. Enter the original username and password without URL encoding. If the user was created in `openstock`, set `MONGODB_AUTH_SOURCE=openstock`. The app receives the assembled URI in its generated environment file.
 
-Optional application Secrets use the same names as [`.env.example`](.env.example): `FINNHUB_API_KEYS`, `ADANOS_API_KEY`, `ALPHAI_API_KEY`, `INNGEST_SIGNING_KEY`, `INNGEST_EVENT_KEY`, `GEMINI_API_KEY`, `MINIMAX_API_KEY`, `SIRAY_API_KEY`, `NODEMAILER_EMAIL`, `NODEMAILER_PASSWORD`, `KIT_API_KEY`, `KIT_API_SECRET`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GITHUB_CLIENT_ID` and `GITHUB_CLIENT_SECRET`. Optional application Variables are `ADANOS_API_BASE_URL`, `AI_PROVIDER`, `GEMINI_MODEL`, `MINIMAX_MODEL`, `MINIMAX_BASE_URL` and `KIT_WELCOME_FORM_ID`. Unset optional settings are omitted so application defaults apply.
+Optional application Secrets use the same names as [`.env.example`](.env.example): `ADANOS_API_KEY`, `ALPHAI_API_KEY`, `INNGEST_SIGNING_KEY`, `INNGEST_EVENT_KEY`, `GEMINI_API_KEY`, `MINIMAX_API_KEY`, `SIRAY_API_KEY`, `NODEMAILER_EMAIL`, `NODEMAILER_PASSWORD`, `KIT_API_KEY`, `KIT_API_SECRET`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GITHUB_CLIENT_ID` and `GITHUB_CLIENT_SECRET`. Optional application Variables are `FMP_API_BASE_URL`, `ADANOS_API_BASE_URL`, `AI_PROVIDER`, `GEMINI_MODEL`, `MINIMAX_MODEL`, `MINIMAX_BASE_URL` and `KIT_WELCOME_FORM_ID`. Unset optional settings are omitted so application defaults apply.
 
 The workflow generates each release's `.env` from these GitHub settings and uploads it over SSH with owner-only permissions. You do not create or edit a server `.env` yourself. It validates required settings before connecting and keeps the generated contents out of the logs and Docker build context. After changing a Secret or Variable, rerun the deployment to apply it. See [GitHub Actions Secrets](https://docs.github.com/en/actions/how-tos/write-workflows/choose-what-workflows-do/use-secrets).
 
@@ -271,7 +271,7 @@ OpenStock ships a [`railway.json`](railway.json) that builds the `Dockerfile`, c
    MONGODB_URI=${{MongoDB.MONGO_URL}}
    BETTER_AUTH_SECRET=${{secret(32)}}
    BETTER_AUTH_URL=https://${{RAILWAY_PUBLIC_DOMAIN}}
-   FINNHUB_API_KEY=your_finnhub_key
+   FMP_API_KEY=your_fmp_key
    GEMINI_API_KEY=your_gemini_api_key
    INNGEST_SIGNING_KEY=your_inngest_signing_key
    INNGEST_EVENT_KEY=your_inngest_event_key
@@ -286,7 +286,7 @@ For background jobs, add your Railway domain as an app in the [Inngest dashboard
 
 OpenStock can also run on [Cloudflare Workers](https://developers.cloudflare.com/workers/) through [vinext](https://github.com/cloudflare/vinext). The hosted site still runs on Vercel; Workers is for self-hosters who want it.
 
-1. Set the runtime variables as Worker secrets (`npx wrangler secret put MONGODB_URI`, and the same for `BETTER_AUTH_SECRET`, `BETTER_AUTH_URL`, `FINNHUB_API_KEY`, the email, Inngest and AI keys). `BETTER_AUTH_URL` is your Worker's URL. `NEXT_PUBLIC_*` values are read at build time, so set them before building.
+1. Set the runtime variables as Worker secrets (`npx wrangler secret put MONGODB_URI`, and the same for `BETTER_AUTH_SECRET`, `BETTER_AUTH_URL`, `FMP_API_KEY`, the email, Inngest and AI keys). `BETTER_AUTH_URL` is your Worker's URL. `NEXT_PUBLIC_*` values are read at build time, so set them before building.
 2. Allow Cloudflare's addresses in your database's network access (on Atlas, `0.0.0.0/0` with a strong password).
 3. Add `https://<your-worker>/api/auth/callback/google` and `.../github` to your OAuth apps if you use social sign-in, and point Inngest at `https://<your-worker>/api/inngest`.
 4. Build and deploy: `npm run build:vinext && npm run deploy:vinext`. `npm run dev:vinext` runs it locally on port 3001.
@@ -308,7 +308,7 @@ app/
 components/       shell/ (sidebar, tabs), stocks/, watchlist/, landing/, marketing/, sponsors/, forms/, ui/ (shadcn)
 database/         MongoDB connection and models (watchlist, named lists, alert)
 lib/
-  actions/        server actions: auth, profile, watchlist, named lists, alerts, Finnhub, Yahoo, sentiment, scored news
+  actions/        server actions: auth, profile, watchlist, named lists, alerts, FMP, Yahoo, sentiment, scored news
   better-auth/    auth setup (connects to MongoDB on first use, so builds need no database)
   inngest/        background jobs and AI prompts
   nodemailer/     email sending and templates
@@ -323,7 +323,7 @@ __tests__/        Vitest tests
 
 ## 📡 How it works <a name="data--integrations"></a>
 
-- **Finnhub**: search, quotes, company profiles and news. Responses are cached and shared (for an hour, or 15 seconds in realtime mode), with timeouts and a key pool, so a slow upstream never hangs a page.
+- **FMP**: search, quotes, company profiles and news. Responses are cached and shared (for an hour, or 15 seconds in realtime mode), with a five-second timeout, at most two concurrent requests and failure cooldown, so a slow upstream never hangs a page.
 - **TradingView**: the chart, heatmap, financials, technicals and profile widgets.
 - **Yahoo Finance**: delayed quotes for Saudi Arabia and Poland on the dashboard, stock pages and watchlist.
 - **Adanos** (optional): the sentiment card.
@@ -341,7 +341,7 @@ __tests__/        Vitest tests
 
 ## 🌍 Market support <a name="market-support"></a>
 
-| Market | Charts (TradingView embeds) | Quotes, watchlist prices, alerts (Finnhub free) |
+| Market | Charts (TradingView embeds) | Quotes, watchlist prices, alerts (FMP; plan-dependent) |
 |---|---|---|
 | 🇺🇸 United States | Live | Yes |
 | Crypto (Binance pairs) | Live | Yes |
@@ -481,7 +481,7 @@ Because the future belongs to those who build it openly.
 
 ## 🙏 Acknowledgements <a name="acknowledgements"></a>
 
-- [Finnhub](https://finnhub.io) for accessible market data, and [TradingView](https://www.tradingview.com) for embeddable charts and widgets
+- [FMP](https://financialmodelingprep.com) for accessible market data, and [TradingView](https://www.tradingview.com) for embeddable charts and widgets
 - [Adanos](https://adanos.org) for sentiment data
 - [AlphAI](https://alphai.io) for scored financial news
 - shadcn/ui, Radix UI, Tailwind CSS and the Next.js community
@@ -516,3 +516,13 @@ Can't sponsor right now? Pick a [good first issue](https://github.com/Open-Dev-S
 
 **Current sponsors** are shown at the [top of this README](#readme): [Proxy-Seller](https://proxy-seller.com/?partner=0PC6QUN0HW8FI0) · [Swiftproxy](https://www.swiftproxy.net/?ref=OpenStock) · [Orbit](https://github.com/diip3sh/orbit)
 **Previously backed by:** [Atlas Cloud](https://www.atlascloud.ai) · [Siray.ai](https://www.siray.ai/) (2026) · [RapidProxy](https://www.rapidproxy.io) (2026)
+
+## Migrating market data to FMP
+
+Set GitHub Actions Secret **`FMP_API_KEY`**; optionally set Variable `FMP_API_BASE_URL` to a compatible Stable root (normally leave unset). Remove old `FINNHUB_API_KEY`, `FINNHUB_API_KEYS` and `NEXT_PUBLIC_FINNHUB_API_KEY` settings after validating the migration. Actions generates each release's private `.env` automatically; no manual server `.env` maintenance is needed. MongoDB continues to run on the host.
+
+The migration preserves saved tickers and chart links, including `BINANCE:BTCUSDT`, but quotes and alert comparisons now use FMP's `BTCUSD` reference. Existing alert thresholds are **not converted**: review active crypto alerts before enabling production jobs, since USD reference prices can differ from Binance USDT prices. Dividend yield now uses trailing twelve months (TTM), rather than the previous indicated annual yield. Unavailable values appear as a dash and do not trigger price alerts.
+
+Before rollout, follow the [FMP validation and live checklist](docs/fmp-validation.md). Quote, crypto, profile, ratios and news permissions may require different FMP subscriptions. A passing fixture test does not establish live access.
+
+For rollback, find the previous successful directory under `/opt/openstock/releases`, and run `bash /opt/openstock/releases/<previous-release>/scripts/deploy-compose.sh /opt/openstock` on the server. This uses that release's own environment and source, builds its image on the server, and restarts Compose. A pre-migration release requires its original Finnhub credentials; keep its `.env` private. The script's `last-successful-release` file points to the most recently successful deployment, so record the old path before updating. No database or saved threshold migration is performed.

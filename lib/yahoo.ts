@@ -1,5 +1,5 @@
 // Yahoo Finance helpers for exchanges the free sources price badly: Tadawul (.SR) is blocked in TradingView's free
-// embeds and on Finnhub free; Warsaw (GPW, .WA) renders in embeds but only end of day, where Yahoo is ~15 minutes delayed.
+// embeds and outside our native FMP quote scope; Warsaw (GPW, .WA) renders in embeds but only end of day, where Yahoo is ~15 minutes delayed.
 // Pure functions, covered by tests; the network call lives in lib/actions/yahoo.actions.ts.
 
 type YahooExchange = { suffix: string; currency: string; ticker: RegExp; indices: Record<string, string> };

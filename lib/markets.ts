@@ -1,12 +1,6 @@
-// Markets OpenStock can show for free. Coverage was tested against the free data sources:
-//   - Finnhub free: US stocks and crypto only (every other exchange returns 403).
-//   - TradingView embeds: US, crypto, forex live; TSX + ASX delayed; BSE + XETRA end-of-day.
-//     NSE and TVC indices (NIFTY, FTSE, DAX, N225, HSI) are blocked in embeds; LSE, Tokyo, Hong Kong and
-//     others block only the candle chart (see CHART_BLOCKED_EXCHANGES in lib/utils.ts).
-//   - Tadawul is blocked in embeds and on Finnhub free, so Saudi tiles and tables are priced from Yahoo Finance (lib/yahoo.ts).
-//   - GPW (Warsaw) stocks, indices and charts render in embeds, but end of day only, so Polish tiles and tables use Yahoo's
-//     ~15-minute delayed quotes too.
-// Adding a market = adding an entry here with symbols from an exchange that renders in embeds.
+// FMP supplies native US stock and USD crypto quotes, subject to the configured plan.
+// Other markets retain TradingView widgets and the existing Saudi/Polish Yahoo quote fallback.
+// Chart availability is independent of the FMP subscription.
 
 import { isInternationalSymbol } from "@/lib/utils";
 
@@ -22,8 +16,8 @@ export type Market = {
     hours: Hours | '24/7' | '24/5';
     tradingDays?: number[]; // 0 = Sunday; Monday to Friday when unset
     feed: 'Live' | 'Delayed' | 'End of day';
-    // Tiles on the dashboard. `finnhub` set = native tile with our own cached quote; otherwise a TradingView quote.
-    pulse: { symbol: string; label: string; finnhub?: string }[];
+    // Tiles on the dashboard. `fmp` set = native tile with our own cached quote; otherwise a TradingView quote.
+    pulse: { symbol: string; label: string; fmp?: string }[];
     // Priced from Yahoo instead of TradingView: tiles, leaders and quotes are our own components
     yahoo?: true;
     groups: { title: string; symbols: [symbol: string, name: string][] }[];
@@ -37,10 +31,10 @@ export const MARKETS: Market[] = [
     {
         id: 'us', name: 'United States', short: 'US', timeZone: 'America/New_York', hours: { open: hm(9, 30), close: hm(16) }, feed: 'Live',
         pulse: [
-            { symbol: 'AMEX:SPY', label: 'S&P 500', finnhub: 'SPY' },
-            { symbol: 'NASDAQ:QQQ', label: 'Nasdaq 100', finnhub: 'QQQ' },
-            { symbol: 'AMEX:DIA', label: 'Dow 30', finnhub: 'DIA' },
-            { symbol: 'AMEX:IWM', label: 'Russell 2000', finnhub: 'IWM' },
+            { symbol: 'AMEX:SPY', label: 'S&P 500', fmp: 'SPY' },
+            { symbol: 'NASDAQ:QQQ', label: 'Nasdaq 100', fmp: 'QQQ' },
+            { symbol: 'AMEX:DIA', label: 'Dow 30', fmp: 'DIA' },
+            { symbol: 'AMEX:IWM', label: 'Russell 2000', fmp: 'IWM' },
         ],
         groups: [
             { title: 'Financial', symbols: [['NYSE:JPM', 'JPMorgan Chase'], ['NYSE:BAC', 'Bank of America'], ['NYSE:WFC', 'Wells Fargo'], ['NYSE:GS', 'Goldman Sachs'], ['NYSE:MA', 'Mastercard'], ['NYSE:V', 'Visa']] },
@@ -142,10 +136,10 @@ export const MARKETS: Market[] = [
     {
         id: 'crypto', name: 'Crypto', short: 'Crypto', timeZone: 'UTC', hours: '24/7', feed: 'Live',
         pulse: [
-            { symbol: 'BINANCE:BTCUSDT', label: 'Bitcoin', finnhub: 'BINANCE:BTCUSDT' },
-            { symbol: 'BINANCE:ETHUSDT', label: 'Ethereum', finnhub: 'BINANCE:ETHUSDT' },
-            { symbol: 'BINANCE:SOLUSDT', label: 'Solana', finnhub: 'BINANCE:SOLUSDT' },
-            { symbol: 'BINANCE:BNBUSDT', label: 'BNB', finnhub: 'BINANCE:BNBUSDT' },
+            { symbol: 'BINANCE:BTCUSDT', label: 'Bitcoin', fmp: 'BINANCE:BTCUSDT' },
+            { symbol: 'BINANCE:ETHUSDT', label: 'Ethereum', fmp: 'BINANCE:ETHUSDT' },
+            { symbol: 'BINANCE:SOLUSDT', label: 'Solana', fmp: 'BINANCE:SOLUSDT' },
+            { symbol: 'BINANCE:BNBUSDT', label: 'BNB', fmp: 'BINANCE:BNBUSDT' },
         ],
         groups: [
             { title: 'Majors', symbols: [['BINANCE:BTCUSDT', 'Bitcoin'], ['BINANCE:ETHUSDT', 'Ethereum'], ['BINANCE:SOLUSDT', 'Solana'], ['BINANCE:BNBUSDT', 'BNB'], ['BINANCE:XRPUSDT', 'XRP']] },
@@ -177,15 +171,15 @@ export const getMarket = (id?: string | null) => MARKETS.find((m) => m.id === id
 const COUNTRY_MARKET: Record<string, MarketId> = { IN: 'in', DE: 'de', CA: 'ca', AU: 'au', SA: 'sa', PL: 'pl' };
 export const marketForCountry = (country?: string | null): MarketId => COUNTRY_MARKET[country ?? ''] ?? DEFAULT_MARKET;
 
-// Finnhub free can price (and so alert on) US listings and Binance pairs only.
-export const hasFinnhubQuotes = (symbol: string) => {
+// Native quote and alert scope: US listings and supported USD crypto references.
+export const hasFmpQuotes = (symbol: string) => {
     const upper = symbol.toUpperCase();
-    if (upper.startsWith('BINANCE:')) return true;
-    return !upper.includes(':') && !isInternationalSymbol(upper);
+    if (upper.startsWith('BINANCE:')) return /^BINANCE:[A-Z0-9]{2,15}USDT$/.test(upper);
+    return /^[A-Z0-9][A-Z0-9.&-]{0,24}$/.test(upper) && !isInternationalSymbol(upper);
 };
 
-// Company data (profile, metrics, company news) on Finnhub free: US listings only, not crypto pairs; elsewhere it answers 403
-export const hasFinnhubCompanyData = (symbol: string) => !symbol.includes(':') && hasFinnhubQuotes(symbol);
+// Company profiles, ratios and company news are requested for US listings; access depends on the FMP plan.
+export const hasFmpCompanyData = (symbol: string) => !symbol.includes(':') && hasFmpQuotes(symbol);
 
 // Is the market trading right now, in its own time zone? Holidays aren't modelled.
 export function isMarketOpen(market: Market, date = new Date()) {

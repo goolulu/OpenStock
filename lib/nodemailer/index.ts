@@ -155,10 +155,8 @@ export const sendStockAlertEmail = async (
         }
 
         const isUpper = condition === 'ABOVE';
-        // Binance pairs are quoted in USDT, everything else Finnhub prices here is USD
-        const money = (value: number) => symbol.startsWith('BINANCE:')
-            ? `${value.toLocaleString('en-US', { maximumFractionDigits: value < 1 ? 6 : 2 })} USDT`
-            : formatPrice(value);
+        // FMP crypto reference prices and native US quotes are denominated in USD.
+        const money = (value: number) => formatPrice(value);
         const { lang, t } = await getEmailTranslator(locale);
         const dir = isUpper ? 'Above' : 'Below';
         // An SMA alert names the average in the subject, title, text and trigger; heading and callout stay shared
@@ -173,7 +171,7 @@ export const sendStockAlertEmail = async (
                 title: t(`stockAlert.title${what}`, values),
                 logoAlt: t('common.logoAlt'),
                 heading: t(`stockAlert.heading${dir}`),
-                currentPriceLabel: t('stockAlert.currentPrice'),
+                currentPriceLabel: t('stockAlert.currentPrice') + (symbol.startsWith('BINANCE:') ? ` · ${t('stockAlert.cryptoReference')}` : ''),
                 details: t('stockAlert.details'),
                 targetPriceLabel: smaPeriod ? t('stockAlert.smaLabel', values) : t('stockAlert.targetPriceLabel'),
                 triggerLabel: t('stockAlert.triggerLabel'),
@@ -193,7 +191,7 @@ export const sendStockAlertEmail = async (
             from: `"Openstock" <${process.env.NODEMAILER_EMAIL}>`,
             to: email,
             subject: t(`stockAlert.subject${what}`, values),
-            text: t(`stockAlert.text${what}`, values),
+            text: t(`stockAlert.text${what}`, values) + (symbol.startsWith('BINANCE:') ? `\n${t('stockAlert.cryptoReference')}` : ''),
             html: htmlTemplate,
         };
 

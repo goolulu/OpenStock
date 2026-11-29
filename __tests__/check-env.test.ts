@@ -10,8 +10,11 @@ const requiredEnvNames = [
     'MONGODB_URI',
     'BETTER_AUTH_SECRET',
     'BETTER_AUTH_URL',
-    'FINNHUB_API_KEYS',
+    'FMP_API_KEYS',
+    'FMP_API_KEY',
+    'NEXT_PUBLIC_FMP_API_KEY',
     'FINNHUB_API_KEY',
+    'FINNHUB_API_KEYS',
     'NEXT_PUBLIC_FINNHUB_API_KEY',
 ];
 const requiredEnvNamesLowercase = new Set(requiredEnvNames.map((name) => name.toLowerCase()));
@@ -20,11 +23,7 @@ const regularRequiredEnv = {
     BETTER_AUTH_SECRET: 'test-secret',
     BETTER_AUTH_URL: 'http://localhost:3000',
 };
-const finnhubKeyNames = [
-    'FINNHUB_API_KEYS',
-    'FINNHUB_API_KEY',
-    'NEXT_PUBLIC_FINNHUB_API_KEY',
-] as const;
+const fmpKeyNames = ['FMP_API_KEY'] as const;
 
 function clearRequiredEnvVars(env: Record<string, string | undefined>) {
     for (const name of Object.keys(env)) {
@@ -66,9 +65,9 @@ describe('scripts/check-env.mjs', () => {
             mOnGoDb_UrI: 'inherited-mongodb-uri',
             better_auth_secret: 'inherited-auth-secret',
             Better_Auth_Url: 'inherited-auth-url',
-            finnhub_api_keys: 'inherited-finnhub-keys',
-            Finnhub_Api_Key: 'inherited-finnhub-key',
-            next_public_finnhub_api_key: 'inherited-public-finnhub-key',
+            fmp_api_keys: 'inherited-fmp-keys',
+            FMP_Api_Key: 'inherited-fmp-key',
+            next_public_fmp_api_key: 'inherited-public-fmp-key',
             UNRELATED_SETTING: 'keep-me',
         };
 
@@ -77,22 +76,29 @@ describe('scripts/check-env.mjs', () => {
         expect(env).toEqual({ UNRELATED_SETTING: 'keep-me' });
     });
 
-    it.each(finnhubKeyNames)('reports 4/4 when %s is set', (finnhubKeyName) => {
+    it.each(fmpKeyNames)('reports 4/4 when %s is set', (fmpKeyName) => {
         const result = runChecker({
             ...regularRequiredEnv,
-            [finnhubKeyName]: 'test-finnhub-key',
+            [fmpKeyName]: 'test-fmp-key',
         });
 
         expect(result.stdout).toContain('Summary: 4/4 required variables present');
         expect(result.status).toBe(0);
     });
 
-    it('reports 3/4 and lists Finnhub aliases when all Finnhub keys are missing', () => {
+    it('reports 3/4 and lists the server key when all FMP keys are missing', () => {
         const result = runChecker(regularRequiredEnv);
 
         expect(result.stdout).toContain('Summary: 3/4 required variables present');
-        expect(result.stdout).toContain('FINNHUB_API_KEYS or FINNHUB_API_KEY or NEXT_PUBLIC_FINNHUB_API_KEY');
+        expect(result.stdout).toContain('FMP_API_KEY');
         expect(result.status).toBe(1);
+    });
+
+
+    it.each(['FMP_API_KEYS', 'NEXT_PUBLIC_FMP_API_KEY', 'FINNHUB_API_KEY', 'FINNHUB_API_KEYS', 'NEXT_PUBLIC_FINNHUB_API_KEY'])('rejects unsupported credential %s', (name) => {
+        const result = runChecker({ ...regularRequiredEnv, [name]: 'unused-key' });
+        expect(result.status).toBe(1);
+        expect(result.stdout).toContain('Summary: 3/4 required variables present');
     });
 
     it('reports 0/4 and lists all missing required checks', () => {
@@ -102,7 +108,7 @@ describe('scripts/check-env.mjs', () => {
         expect(result.stdout).toContain('MONGODB_URI');
         expect(result.stdout).toContain('BETTER_AUTH_SECRET');
         expect(result.stdout).toContain('BETTER_AUTH_URL');
-        expect(result.stdout).toContain('FINNHUB_API_KEYS or FINNHUB_API_KEY or NEXT_PUBLIC_FINNHUB_API_KEY');
+        expect(result.stdout).toContain('FMP_API_KEY');
         expect(result.status).toBe(1);
     });
 });

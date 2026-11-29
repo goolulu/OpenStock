@@ -12,14 +12,15 @@ import PriceFlash from "@/components/PriceFlash";
 import { useLiveQuotes } from "@/hooks/useLiveQuotes";
 import { SearchButton } from "@/components/SearchCommand";
 import { formatNumber, formatPrice } from "@/lib/utils";
-import { hasFinnhubQuotes } from "@/lib/markets";
-import type { getWatchlistData } from "@/lib/actions/finnhub.actions";
+import { hasFmpQuotes } from "@/lib/markets";
+import type { getWatchlistData } from "@/lib/actions/fmp.actions";
 
 type Row = Awaited<ReturnType<typeof getWatchlistData>>[number];
 const SUGGESTIONS = ['AAPL', 'NVDA', 'MSFT', 'TSLA', 'AMZN'];
 
 export default function WatchlistTable({ initialRows, lists = [] }: { initialRows: Row[]; lists?: { id: string; name: string }[] }) {
     const t = useTranslations('WatchlistTableRow');
+    const tm = useTranslations('MarketData');
     const th = useTranslations('WatchlistTable.headers');
     const [baseRows, setBaseRows] = useState(initialRows);
     const live = useLiveQuotes(baseRows.map((r) => r.symbol));
@@ -76,6 +77,7 @@ export default function WatchlistTable({ initialRows, lists = [] }: { initialRow
                                     <span className="min-w-0">
                                         <span dir="auto" className="block max-w-40 truncate font-semibold rtl:text-right @min-[900px]:max-w-56 text-foreground group-hover:text-brand-ink transition-colors" title={row.name}>{row.name}</span>
                                         <span className="mono block truncate text-[12px] text-faint">{row.symbol}</span>
+                                        {row.symbol.startsWith('BINANCE:') && <span className="block text-[11px] text-faint">{tm('cryptoReference')}</span>}
                                     </span>
                                 </Link>
                             </td>
@@ -84,12 +86,12 @@ export default function WatchlistTable({ initialRows, lists = [] }: { initialRow
                                 <div className="mt-1 @min-[560px]:hidden"><ChangePill value={row.price ? row.changePercent : null} /></div>
                             </td>
                             <td className="is-num @max-[560px]:hidden"><ChangePill value={row.price ? row.changePercent : null} /></td>
-                            <td className="is-num text-muted-foreground @max-[740px]:hidden">{row.price ? `${row.change > 0 ? '+' : ''}${row.change.toFixed(2)}` : '—'}</td>
+                            <td className="is-num text-muted-foreground @max-[740px]:hidden">{row.change != null ? `${row.change > 0 ? '+' : ''}${row.change.toFixed(2)}` : '—'}</td>
                             <td className="is-num text-muted-foreground @max-[660px]:hidden">{row.marketCap ? formatNumber(row.marketCap) : '—'}</td>
                             <td>
                                 <div className="flex items-center justify-end gap-1">
                                     <AddToListMenu symbol={row.symbol} company={row.name} lists={lists} />
-                                    {hasFinnhubQuotes(row.symbol) ? (
+                                    {hasFmpQuotes(row.symbol) ? (
                                         <CreateAlertModal symbol={row.symbol} currentPrice={row.price} currency={row.currency}>
                                             <button type="button" className="icon-btn" title={t('setAlertLabel', { symbol: row.symbol })} aria-label={t('setAlertLabel', { symbol: row.symbol })}>
                                                 <Bell />

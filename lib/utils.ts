@@ -85,7 +85,7 @@ export const formatArticle = (
     isCompanyNews: boolean,
     symbol?: string,
     index: number = 0,
-    // Shown when Finnhub omits the source; getNews passes the NewsSources messages
+    // Shown when FMP omits the source; getNews passes the NewsSources messages
     fallbackSource: string = isCompanyNews ? 'Company News' : 'Market News'
 ) => ({
     id: isCompanyNews ? Date.now() + Math.random() : article.id + index,
@@ -100,7 +100,7 @@ export const formatArticle = (
     related: isCompanyNews ? symbol! : article.related || '',
 });
 
-export const formatChangePercent = (changePercent?: number) => {
+export const formatChangePercent = (changePercent?: number | null) => {
     if (changePercent === undefined || changePercent === null) return '';
     const sign = changePercent > 0 ? '+' : '';
     return `${sign}${changePercent.toFixed(2)}%`;
@@ -124,13 +124,11 @@ export const formatPrice = (price: number, currency = 'USD') => {
 export const formatCurrency = formatPrice;
 
 export function formatNumber(num?: number | null, notAvailable = 'N/A'): string {
-    // Guard against missing/invalid market caps (Finnhub omits this field for many
+    // Guard against missing/invalid market caps (the provider may omit this for some
     // symbols, e.g. ETFs). Without this, `num * 1e6` yields NaN and renders "NaN".
     if (num === undefined || num === null || !Number.isFinite(num)) return notAvailable;
 
-    // If number is small (likely already in millions from Finnhub), multiply by 1M to get actual value
-    // Typical mega-cap is > 100B. 100B in millions is 100,000.
-    // If we assume typical market cap input IS millions:
+    // The market-data adapter normalizes provider market caps to millions.
     const value = num * 1000000;
 
     if (value >= 1e12) return (value / 1e12).toFixed(2) + 'T';
@@ -164,11 +162,11 @@ export const getFormattedTodayDate = () => new Date().toLocaleDateString('en-US'
 });
 
 /**
- * Maps Finnhub exchange suffixes to TradingView exchange prefixes.
- * Finnhub symbols use a dot-suffix convention (e.g. "2330.TW"),
+ * Maps stored exchange suffixes to TradingView exchange prefixes.
+ * App symbols use a dot-suffix convention (e.g. "2330.TW"),
  * while TradingView uses a colon-prefix convention (e.g. "TWSE:2330").
  */
-const FINNHUB_TO_TRADINGVIEW_EXCHANGE: Record<string, string> = {
+const SUFFIX_TO_TRADINGVIEW_EXCHANGE: Record<string, string> = {
     // Asia-Pacific
     '.TW': 'TWSE',   // Taiwan Stock Exchange
     '.TWO': 'TPEX',  // Taiwan OTC Exchange
@@ -231,7 +229,7 @@ export const isChartEmbeddable = (tvSymbol: string) => !CHART_BLOCKED_EXCHANGES.
 
 export const tradingViewSymbolUrl = (tvSymbol: string) => `https://www.tradingview.com/symbols/${tvSymbol.replace(':', '-')}/`;
 
-// Finnhub's US symbol list tags each listing with its venue's MIC; TradingView names the same venues its own way.
+// Map standard US market identifiers to the names TradingView uses.
 // NYSE Arca listings (SPY) live under AMEX on TradingView, Cboe BZX listings (ARKK) under CBOE.
 const US_MIC_TO_TRADINGVIEW_EXCHANGE: Record<string, string> = {
     XNAS: 'NASDAQ',
@@ -251,15 +249,15 @@ export function qualifyTradingViewSymbol(tvSymbol: string, exchange: string | nu
     return `${exchange}:${tvSymbol}`;
 }
 
-// Finnhub writes share classes and symbols with - or &; on these exchanges TradingView only knows its own spelling
-// (the Finnhub one shows "This symbol doesn't exist"): BAJAJ-AUTO.NS → BSE:BAJAJ_AUTO, M&M.NS → BSE:M_M,
+// Stored share classes and symbols can contain - or &; TradingView uses its own spelling
+// Chart examples: BAJAJ-AUTO.NS → BSE:BAJAJ_AUTO, M&M.NS → BSE:M_M,
 // ERIC-B.ST → OMXSTO:ERIC_B, NOVO-B.CO → OMXCOP:NOVO_B, BT-A.L → LSE:BT.A. TSX accepts RCI-B as is.
 const TICKER_SEPARATOR: Record<string, string> = { BSE: '_', OMXSTO: '_', OMXCOP: '_', LSE: '.' };
 
 // Listed outside the US (has a known exchange suffix like .L, .T, .NS). Class shares such as BRK.B are not.
 export function isInternationalSymbol(symbol: string): boolean {
     const upper = symbol.toUpperCase();
-    return Object.keys(FINNHUB_TO_TRADINGVIEW_EXCHANGE).some((suffix) => upper.endsWith(suffix.toUpperCase()));
+    return Object.keys(SUFFIX_TO_TRADINGVIEW_EXCHANGE).some((suffix) => upper.endsWith(suffix.toUpperCase()));
 }
 
 export function formatSymbolForTradingView(symbol: string): string {
@@ -268,14 +266,14 @@ export function formatSymbolForTradingView(symbol: string): string {
 
     // Check for known exchange suffixes, trying longer suffixes first
     // to avoid ".TWO" matching ".TW" prematurely
-    const suffixes = Object.keys(FINNHUB_TO_TRADINGVIEW_EXCHANGE)
+    const suffixes = Object.keys(SUFFIX_TO_TRADINGVIEW_EXCHANGE)
         .sort((a, b) => b.length - a.length);
 
     for (const suffix of suffixes) {
         if (upperSymbol.endsWith(suffix.toUpperCase())) {
-            const exchange = FINNHUB_TO_TRADINGVIEW_EXCHANGE[suffix];
+            const exchange = SUFFIX_TO_TRADINGVIEW_EXCHANGE[suffix];
             let ticker = upperSymbol.slice(0, -suffix.length);
-            // Finnhub pads Hong Kong codes (0700.HK); TradingView doesn't (HKEX:700)
+            // Stored Hong Kong codes can be padded (0700.HK); TradingView doesn't (HKEX:700)
             if (exchange === 'HKEX') ticker = ticker.replace(/^0+(?=\d)/, '');
             if (TICKER_SEPARATOR[exchange]) ticker = ticker.replace(/[-&]/g, TICKER_SEPARATOR[exchange]);
             return `${exchange}:${ticker}`;

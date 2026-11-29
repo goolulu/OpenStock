@@ -4,16 +4,16 @@ import { connectToDatabase } from '@/database/mongoose';
 import { alertModel } from '@/database/models/alert.model';
 import { revalidatePath } from 'next/cache';
 import { requireUserId, requireUserIdForRead } from '@/lib/better-auth/auth';
-import { hasFinnhubQuotes } from '@/lib/markets';
+import { hasFmpQuotes } from '@/lib/markets';
 import { alertsEnabled } from '@/lib/market-data';
 import { getDailyCloses, isSmaPeriod, sideOf, sma } from '@/lib/sma';
-import { getQuote } from '@/lib/actions/finnhub.actions';
+import { getQuote } from '@/lib/actions/fmp.actions';
 
 // A ticker (AAPL, BRK.B) or a Binance pair. Anything else, including markup, is rejected:
 // the symbol ends up in alert emails.
 const SYMBOL_PATTERN = /^(BINANCE:[A-Z0-9]{2,20}|[A-Z0-9][A-Z0-9.-]{0,14})$/;
 const CONDITIONS = ['ABOVE', 'BELOW'];
-// The checker re-prices every active alert's symbol through Finnhub every 5 minutes
+// The checker re-prices every active alert's symbol through FMP every 5 minutes
 const MAX_ACTIVE_ALERTS = 50;
 
 // Create a new alert. Server actions take untrusted input, so only validated fields are stored.
@@ -33,8 +33,8 @@ export async function createAlert(params: {
 
     if (!SYMBOL_PATTERN.test(symbol)) throw new Error('Invalid symbol');
     if (!CONDITIONS.includes(condition)) throw new Error('Invalid condition');
-    // The alert checker prices symbols through Finnhub, whose free plan covers US stocks and crypto
-    if (!hasFinnhubQuotes(symbol)) throw new Error('Alerts are available for US stocks and crypto');
+    // Native alert scope remains US stocks and supported crypto; FMP access depends on the plan
+    if (!hasFmpQuotes(symbol)) throw new Error('Alerts are available for US stocks and crypto');
     const isSma = params.target === 'SMA';
     if (!isSma && (!Number.isFinite(targetPrice) || targetPrice <= 0)) throw new Error('Target price must be a positive number');
     if (isSma && !isSmaPeriod(params.smaPeriod)) throw new Error('Invalid moving average period');
@@ -54,8 +54,8 @@ export async function createAlert(params: {
         if (!daily) return { error: 'historyUnavailable' as const };
         const average = sma(daily.closes, params.smaPeriod!);
         if (average === null) return { error: 'notEnoughHistory' as const };
-        // The side comes from the same Finnhub quote the checker compares, so the two can't disagree about which
-        // side the price starts on; Yahoo's price (up to an hour old) only when Finnhub has none
+        // The side comes from the same FMP quote the checker compares, so the two can't disagree about which
+        // side the price starts on; Yahoo's price (up to an hour old) only when FMP has none
         const price = quote?.c && quote.c > 0 ? quote.c : daily.price;
         smaFields = { target: 'SMA', smaPeriod: params.smaPeriod, targetPrice: average, lastSide: price ? sideOf(price, average) ?? undefined : undefined };
     }

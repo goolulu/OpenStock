@@ -101,7 +101,7 @@ export const SPONSOR_RECIPIENT = { name: 'Ravi Pratap Singh', handle: 'ravixalgo
 // the page then shows amounts and each line's share. Lines without it never show a figure.
 export const FUNDING_USES: { label: string; detail: string; monthly?: number }[] = [
     { label: 'Hosting', detail: 'Vercel serves the app and site. Our traffic is past the free tier.' },
-    { label: 'Market data', detail: 'Finnhub keys, so quotes stay fast for everyone and OpenStock Cloud can go live.' },
+    { label: 'Market data', detail: 'FMP data access for shared quotes and OpenStock Cloud.' },
     { label: 'Database', detail: 'MongoDB Atlas for accounts, watchlists and alerts.' },
     { label: 'AI and email', detail: 'Gemini for welcome emails and the weekly digest, plus email delivery.' },
     { label: 'Maintenance', detail: 'Time to review community pull requests, fix bugs and ship features.' },

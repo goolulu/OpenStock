@@ -1,5 +1,5 @@
 // Rules for named watchlists, kept apart from the database so they can be tested on their own.
-// The server actions wrap these; nothing here talks to Mongo or to Finnhub.
+// The server actions wrap these; nothing here talks to Mongo or to FMP.
 
 /** A symbol filed into a named list, with the company name that was current when it was added. */
 export type ListSymbol = {
@@ -18,7 +18,7 @@ export const MAX_LIST_NAME = 60;
 const MAX_COMPANY = 120;
 
 // The same shape the starred watchlist accepts (AAPL, BRK.B, RELIANCE.NS, M&M.NS, 0700.HK,
-// BINANCE:BTCUSDT). Everything from here reaches Finnhub, so the two must agree.
+// BINANCE:BTCUSDT). Preserve these app identifiers independently of provider mappings.
 const SYMBOL_PATTERN = /^[A-Z0-9][A-Z0-9.&:-]{0,24}$/;
 
 /** Cleans a list name; null when the result would be empty or too long. */

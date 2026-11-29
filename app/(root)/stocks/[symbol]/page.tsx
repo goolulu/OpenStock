@@ -14,8 +14,8 @@ import {
 } from "@/lib/constants";
 import { getStockSentimentInsights } from '@/lib/actions/adanos.actions';
 import { getAlphaiTickerNews } from '@/lib/actions/alphai.actions';
-import { getStockMetrics, getTradingViewExchange } from '@/lib/actions/finnhub.actions';
-import { hasFinnhubCompanyData } from '@/lib/markets';
+import { getStockMetrics, getTradingViewExchange } from '@/lib/actions/fmp.actions';
+import { hasFmpCompanyData } from '@/lib/markets';
 import { formatSymbolForTradingView, isChartEmbeddable, qualifyTradingViewSymbol, tradingViewSymbolUrl } from '@/lib/utils';
 import type { Locale } from '@/i18n/config';
 
@@ -43,7 +43,7 @@ async function AlphaiNews({ symbol }: { symbol: string }) {
 
 async function DividendYield({ symbol }: { symbol: string }) {
     // Outside the US we can't tell "no dividend" from "no data", so show nothing rather than a misleading dash
-    if (!hasFinnhubCompanyData(symbol)) return null;
+    if (!hasFmpCompanyData(symbol)) return null;
     const [dividendYield, t] = await Promise.all([getStockMetrics(symbol), getTranslations('StockPage')]);
     return (
         <Panel title={t('dividendYieldTitle')}>
@@ -77,7 +77,7 @@ async function TechnicalsPanel({ tvSymbol, locale, loading }: { tvSymbol: string
     );
 }
 
-// Charts come straight from TradingView (live, no quota); only the header waits on Finnhub, and it streams.
+// Charts come straight from TradingView (live, no quota); only the header waits on FMP, and it streams.
 export default async function StockDetails({ params }: StockDetailsPageProps) {
     const { symbol: rawSymbol } = await params;
     const symbol = decodeURIComponent(rawSymbol).toUpperCase();

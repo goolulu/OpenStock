@@ -1,4 +1,4 @@
-// Moving-average price alerts (issue #59). Finnhub's indicator endpoints need a paid plan, so the simple moving
+// Moving-average price alerts (issue #59). Preserve the existing Yahoo history path: the simple moving
 // average is computed here from free daily closes on Yahoo Finance's chart endpoint (the one lib/yahoo.ts reads).
 
 export const SMA_PERIODS = [20, 50, 100, 200] as const;
@@ -25,7 +25,7 @@ export const sideOf = (price: number, average: number): Side | null =>
 export const hasCrossed = (condition: Side, lastSide: Side | null | undefined, price: number, average: number) =>
     !!lastSide && lastSide !== condition && sideOf(price, average) === condition;
 
-// Alert symbols (Finnhub's: US tickers and Binance pairs) as Yahoo chart symbols: AAPL -> AAPL, BRK.B -> BRK-B,
+// Stored alert symbols (US tickers and Binance pairs) as Yahoo chart symbols: AAPL -> AAPL, BRK.B -> BRK-B,
 // BINANCE:BTCUSDT -> BTC-USD (USDT tracks the dollar). null when Yahoo has no matching daily series.
 export function yahooChartSymbol(symbol: string): string | null {
     const upper = (symbol || '').trim().toUpperCase();

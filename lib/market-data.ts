@@ -1,7 +1,7 @@
 // How fresh market numbers are. Safe to import from client components (no keys here).
 //
 //   cached   (default) Public instance: quotes refresh hourly, shared by every user via the data cache.
-//   realtime           OpenStock Cloud or self-hosted with your own Finnhub keys: quotes refresh every 15s.
+//   realtime           OpenStock Cloud or self-hosted with your own FMP key and suitable plan: quotes refresh every 15s.
 export type DataMode = 'cached' | 'realtime';
 
 export const DATA_MODE: DataMode = process.env.NEXT_PUBLIC_OPENSTOCK_DATA_MODE === 'realtime' ? 'realtime' : 'cached';

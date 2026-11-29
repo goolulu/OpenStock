@@ -27,25 +27,25 @@ describe('NYSE session', () => {
     });
 });
 
-import { getMarket, hasFinnhubCompanyData, hasFinnhubQuotes, isMarketOpen } from '@/lib/markets';
+import { getMarket, hasFmpCompanyData, hasFmpQuotes, isMarketOpen } from '@/lib/markets';
 
 describe('markets', () => {
-    it('knows which symbols Finnhub free can price', () => {
-        expect(hasFinnhubQuotes('AAPL')).toBe(true);
-        expect(hasFinnhubQuotes('BRK.B')).toBe(true);
-        expect(hasFinnhubQuotes('BINANCE:BTCUSDT')).toBe(true);
-        expect(hasFinnhubQuotes('RELIANCE.NS')).toBe(false);
-        expect(hasFinnhubQuotes('BARC.L')).toBe(false);
-        expect(hasFinnhubQuotes('7203.T')).toBe(false);
-        expect(hasFinnhubQuotes('2222.SR')).toBe(false);
-        expect(hasFinnhubQuotes('PKN.WA')).toBe(false);
-        expect(hasFinnhubQuotes('FX:EURUSD')).toBe(false);    });
+    it('knows the native FMP symbol scope', () => {
+        expect(hasFmpQuotes('AAPL')).toBe(true);
+        expect(hasFmpQuotes('BRK.B')).toBe(true);
+        expect(hasFmpQuotes('BINANCE:BTCUSDT')).toBe(true);
+        expect(hasFmpQuotes('RELIANCE.NS')).toBe(false);
+        expect(hasFmpQuotes('BARC.L')).toBe(false);
+        expect(hasFmpQuotes('7203.T')).toBe(false);
+        expect(hasFmpQuotes('2222.SR')).toBe(false);
+        expect(hasFmpQuotes('PKN.WA')).toBe(false);
+        expect(hasFmpQuotes('FX:EURUSD')).toBe(false);    });
 
-    it('asks Finnhub for company data only where it has some', () => {
-        expect(hasFinnhubCompanyData('AAPL')).toBe(true);
-        expect(hasFinnhubCompanyData('BINANCE:BTCUSDT')).toBe(false);
-        expect(hasFinnhubCompanyData('2222.SR')).toBe(false);
-        expect(hasFinnhubCompanyData('PKN.WA')).toBe(false);
+    it('asks FMP for company data only where it has some', () => {
+        expect(hasFmpCompanyData('AAPL')).toBe(true);
+        expect(hasFmpCompanyData('BINANCE:BTCUSDT')).toBe(false);
+        expect(hasFmpCompanyData('2222.SR')).toBe(false);
+        expect(hasFmpCompanyData('PKN.WA')).toBe(false);
     });
 
     it('opens each market in its own time zone', () => {

@@ -75,7 +75,7 @@ describe('tickers', () => {
         expect(intro).toContain('Apple Inc.');
         expect(intro).toContain('S&P 500');
         expect(intro).toContain('Nasdaq-100');
-        expect(intro.toLowerCase()).not.toContain('finnhub');
+        expect(intro.toLowerCase()).not.toContain('fmp');
         expect(intro).toContain('does not include a price quote');
     });
 
@@ -157,7 +157,7 @@ describe('siteUrl', () => {
     });
 });
 
-describe('public pages do not call Finnhub', () => {
+describe('public pages do not call FMP', () => {
     it('keeps the public ticker, directory and EDGAR code off the quote client', () => {
         const files = [
             'app/(marketing)/s/[ticker]/page.tsx',
@@ -170,7 +170,7 @@ describe('public pages do not call Finnhub', () => {
         ];
         for (const file of files) {
             const source = readFileSync(file, 'utf8').toLowerCase();
-            expect(source, file).not.toContain('finnhub');
+            expect(source, file).not.toContain('fmp');
         }
     });
 });

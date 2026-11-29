@@ -6,8 +6,8 @@ import { revalidatePath } from 'next/cache';
 import { requireUserId, requireUserIdForRead } from '@/lib/better-auth/auth';
 import { getTranslations } from 'next-intl/server';
 
-// Tickers as Finnhub writes them (AAPL, BRK.B, RELIANCE.NS, M&M.NS, 0700.HK, BINANCE:BTCUSDT). Server actions take
-// untrusted input, and every symbol here becomes Finnhub calls on /watchlist and in the news digest.
+// Tickers stored by the app (AAPL, BRK.B, RELIANCE.NS, M&M.NS, 0700.HK, BINANCE:BTCUSDT). Server actions take
+// untrusted input, and every symbol here becomes FMP calls on /watchlist and in the news digest.
 const SYMBOL_PATTERN = /^[A-Z0-9][A-Z0-9.&:-]{0,24}$/;
 const MAX_WATCHLIST = 50;
 

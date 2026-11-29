@@ -15,7 +15,7 @@ const FEATURES = [
     { icon: Bell, title: 'Alerts by email', body: 'With OpenStock Cloud, set a target price, or follow the 20, 50, 100 or 200-day moving average. We check every five minutes and write when it crosses.' },
     { icon: MessagesSquare, title: 'Sentiment in one read', body: 'Buzz and bullishness from Reddit, X.com, news and Polymarket, side by side for each stock.' },
     { icon: Grid3x3, title: 'The whole market', body: 'Nine markets on one switch: US, India, Germany, Canada, Australia, Saudi Arabia, Poland, crypto and forex, each with index tiles, movers or a heatmap, and top stories.' },
-    { icon: Command, title: 'Find anything with ⌘K', body: 'Search every exchange Finnhub covers and open a stock as a tab, like a browser.' },
+    { icon: Command, title: 'Find anything with ⌘K', body: 'Search every exchange FMP covers and open a stock as a tab, like a browser.' },
     { icon: MailOpen, title: 'A Monday digest', body: 'A short, AI-written summary of the week’s news for the stocks you watch.' },
     { icon: ListChecks, title: 'Lists for every idea', body: 'Star up to 50 stocks, then group them into up to 10 named lists of 50, from any watchlist row or straight from search.' },
     { icon: Languages, title: 'In your language', body: 'The app, sign-in pages and emails in English, Polish and Arabic, with Arabic laid out right to left.' },
@@ -35,7 +35,7 @@ const TIERS = [
     },
     {
         name: 'Self-host', price: 'Free', cadence: 'Your call', perHour: 240,
-        body: 'Run it on your own server with your own Finnhub keys: realtime quotes and alerts for you and your team.',
+        body: 'Run it on your own server with your own FMP key and a suitable data plan, with 15-second quote refresh and email alerts.',
         cta: { label: 'Setup guide', href: '#self-host' },
     },
 ];
@@ -141,7 +141,7 @@ export default async function LandingPage() {
                 <SectionHead
                     kicker="Data"
                     title="Pick how fresh your numbers are."
-                    sub="Charts come from TradingView: live for most markets, end of day for some, and a link out where TradingView blocks the embed. Quotes, watchlists and alerts come from Finnhub (Saudi and Polish prices from Yahoo Finance, delayed), and this is how often they update."
+                    sub="Charts come from TradingView: live for most markets, end of day for some, and a link out where TradingView blocks the embed. Quotes, watchlists and alerts come from FMP (Saudi and Polish prices from Yahoo Finance, delayed), and this is how often they update."
                 />
                 <div className="grid gap-3 lg:grid-cols-3">
                     {TIERS.map((tier) => (
@@ -178,7 +178,7 @@ export default async function LandingPage() {
                     <SectionHead
                         kicker="Self-host"
                         title="Your server, your keys, live quotes."
-                        sub="Add as many free Finnhub keys as you like: each one adds 60 requests a minute. Switch the data mode to realtime and prices refresh every 15 seconds. Run it with Docker, on Railway or Vercel, or on Cloudflare Workers (experimental)."
+                        sub="Add your FMP API key with a plan covering the data you need. Switch the data mode to realtime and prices refresh every 15 seconds. Run it with Docker, on Railway or Vercel, or on Cloudflare Workers (experimental)."
                     />
                     <a href={`${REPO_URL}#docker-setup`} target="_blank" rel="noreferrer" className="btn btn-ghost">Full setup in the README</a>
                 </div>
@@ -187,7 +187,7 @@ export default async function LandingPage() {
                         <span className="text-faint">$ </span><span className="text-foreground">git clone {REPO_URL}.git</span>{'\n'}
                         <span className="text-faint">$ </span><span className="text-foreground">cd OpenStock</span>{'\n\n'}
                         <span className="text-faint"># .env (every variable is in the README)</span>{'\n'}
-                        <span className="text-brand-ink">FINNHUB_API_KEYS</span>=key_one,key_two,key_three{'\n'}
+                        <span className="text-brand-ink">FMP_API_KEY</span>=your_fmp_key{'\n'}
                         <span className="text-brand-ink">NEXT_PUBLIC_OPENSTOCK_DATA_MODE</span>=realtime{'\n\n'}
                         <span className="text-faint">$ </span><span className="text-foreground">docker compose up -d --build</span>
                     </pre>

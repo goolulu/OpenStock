@@ -36,7 +36,7 @@ describe('formatSymbolForTradingView', () => {
     });
 
     it('maps Hong Kong (.HK) to HKEX prefix', () => {
-        // TradingView drops Finnhub's zero padding: HKEX:0700 is an invalid symbol there
+        // TradingView drops FMP's zero padding: HKEX:0700 is an invalid symbol there
         expect(formatSymbolForTradingView('0700.HK')).toBe('HKEX:700');
     });
 
@@ -184,7 +184,7 @@ describe('formatPrice', () => {
 describe('formatChangePercent', () => {
     it('returns empty string for undefined/null', () => {
         expect(formatChangePercent(undefined)).toBe('');
-        expect(formatChangePercent(null as any)).toBe('');
+        expect(formatChangePercent(null)).toBe('');
     });
 
     it('formats positive change with + sign', () => {
@@ -216,7 +216,7 @@ describe('getChangeColorClass', () => {
 });
 
 describe('formatNumber', () => {
-    // Finnhub's profile2 marketCapitalization is expressed in millions of USD,
+    // FMP's profile2 marketCapitalization is expressed in millions of USD,
     // which formatNumber scales up by 1e6.
     it('formats market caps (input in millions) into T/B/M/K suffixes', () => {
         expect(formatNumber(3_000_000)).toBe('3.00T'); // 3,000,000M => $3T
@@ -225,7 +225,7 @@ describe('formatNumber', () => {
     });
 
     it('returns N/A for missing or non-finite market caps', () => {
-        // Finnhub omits marketCapitalization for many symbols (e.g. ETFs); the
+        // FMP omits marketCapitalization for many symbols (e.g. ETFs); the
         // watchlist passes that value straight through, so it must not render "NaN".
         expect(formatNumber(undefined)).toBe('N/A');
         expect(formatNumber(null)).toBe('N/A');

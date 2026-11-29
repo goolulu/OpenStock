@@ -229,7 +229,7 @@
   "Dashboard": {
     "title": "Rynki",
     "pulseTitle": "Puls",
-    "pulseSubFinnhub": "Wspólne notowania z Finnhub",
+    "pulseSubFMP": "Wspólne notowania z FMP",
     "pulseSubYahoo": "Opóźnione notowania z serwisu Yahoo Finance",
     "moversTitle": "Największe zmiany",
     "moversSub": "Największe zmiany dzisiaj",
@@ -249,6 +249,9 @@
     "label": "Rynki",
     "openNow": "Teraz otwarty",
     "closedNow": "Teraz zamknięty"
+  },
+  "MarketData": {
+    "cryptoReference": "FMP · cena referencyjna w USD"
   },
   "PulseTile": {
     "vsPrevClose": "{change} vs poprz. zamknięcie",
@@ -329,6 +332,7 @@
       "text": "Zresetuj hasło: {url}"
     },
     "stockAlert": {
+      "cryptoReference": "FMP · cena referencyjna w USD",
       "subjectAbove": "🔔 Alert cenowy: {symbol} powyżej {target}",
       "subjectBelow": "🔔 Alert cenowy: {symbol} poniżej {target}",
       "textAbove": "{symbol} kosztuje teraz {price}, powyżej twojego progu {target}.",
@@ -428,7 +432,7 @@
     "sentimentSub": "Reddit, X.com, wiadomości i Polymarket",
     "alphaiNewsTitle": "Ocenione wiadomości",
     "alphaiNewsSub": "Najnowsze tematy z oceną istotności od 1 do 10",
-    "dividendYieldTitle": "Stopa dywidendy",
+    "dividendYieldTitle": "Stopa dywidendy (TTM)",
     "chartTitle": "Wykres",
     "chartUnavailableSub": "Dla tej giełdy tylko w TradingView",
     "chartUnavailableTitle": "Wykres tu niedostępny",

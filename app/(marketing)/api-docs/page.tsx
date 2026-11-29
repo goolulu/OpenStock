@@ -28,12 +28,12 @@ const FLOW = ['A user signs up, or a cron fires', 'Inngest runs the function', '
 const JOBS = [
     { icon: Mail, title: 'Welcome email', trigger: 'On sign-up', body: 'An AI-written intro tailored to the country, goal, risk and industry picked at sign-up.' },
     { icon: BarChart2, title: 'Weekly news', trigger: 'Mon 09:00', body: 'Summarises the week’s market news and sends it as a Kit broadcast.' },
-    { icon: Clock, title: 'Price alerts', trigger: 'Every 5 min', body: 'Checks every active alert against Finnhub quotes, and moving-average alerts against daily closes from Yahoo Finance, then emails the owner when one fires. Realtime mode only.' },
+    { icon: Clock, title: 'Price alerts', trigger: 'Every 5 min', body: 'Checks every active alert against FMP quotes, and moving-average alerts against daily closes from Yahoo Finance, then emails the owner when one fires. Realtime mode only.' },
     { icon: UserX, title: 'Re-engagement', trigger: 'Daily 10:00', body: 'Finds dormant accounts and sends a gentle nudge.' },
 ];
 
 const STACK = [
-    ['Finnhub', 'Quotes, company profiles, search and news. A pool of keys, rotated per request.', 'https://finnhub.io'],
+    ['FMP', 'Quotes, company profiles, search, news and TTM dividend yield. Access depends on your FMP plan.', 'https://financialmodelingprep.com'],
     ['TradingView', 'Charts, heatmaps, technicals and market widgets, embedded live.', 'https://www.tradingview.com/widget/'],
     ['Inngest', 'Background jobs and schedules, with retries.', 'https://www.inngest.com'],
     ['Better Auth', 'Email, Google and GitHub sign-in with MongoDB sessions.', 'https://www.better-auth.com'],

@@ -4,7 +4,7 @@ import { inngest } from "@/lib/inngest/client";
 import { NEWS_SUMMARY_EMAIL_PROMPT, PERSONALIZED_WELCOME_EMAIL_PROMPT } from "@/lib/inngest/prompts";
 import { sendNewsSummaryEmail, sendStockAlertEmail, sendWelcomeEmail } from "@/lib/nodemailer";
 import { getAllUsersForNewsEmail, getWatchlistSymbolsByEmail } from "@/lib/actions/user.actions";
-import { getNews } from "@/lib/actions/finnhub.actions";
+import { getNews } from "@/lib/actions/fmp.actions";
 import { getFormattedTodayDate } from "@/lib/utils";
 import { callAIProviderWithFallback } from "@/lib/ai-provider";
 import { getEmailTranslator } from "@/lib/nodemailer/i18n";
@@ -66,7 +66,7 @@ export const sendWeeklyNewsSummary = inngest.createFunction(
     async ({ step }) => {
         // Step 1: Fetch General Market News
         const articles = await step.run('fetch-general-news', async () => {
-            const { getNews } = await import("@/lib/actions/finnhub.actions");
+            const { getNews } = await import("@/lib/actions/fmp.actions");
             const news = await getNews();
             // Ideally getNews would accept range, but getting latest 10 is good for summary
             return (news || []).slice(0, 10);
@@ -246,14 +246,14 @@ export const checkStockAlertsHandler = async ({ step }: { step: { run: <T>(id: s
 
     // Step 3: Fetch prices
     const prices = await step.run('fetch-prices', async () => {
-        const { getQuote } = await import("@/lib/actions/finnhub.actions");
+        const { getQuote } = await import("@/lib/actions/fmp.actions");
         const priceMap: Record<string, number> = {};
 
         // Process in chunks to be safe
         for (const sym of symbols) {
             try {
                 const quote = await getQuote(sym as string);
-                if (quote && quote.c) {
+                if (quote?.c != null && Number.isFinite(quote.c) && quote.c > 0) {
                     priceMap[sym as string] = quote.c;
                 }
             } catch (e) {

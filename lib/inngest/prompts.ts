@@ -198,9 +198,9 @@ Apple Stock Jumped After Great Earnings Report
 </div>
 </div>`
 
-export const TRADINGVIEW_SYMBOL_MAPPING_PROMPT = `You are an expert in financial markets and trading platforms. Your task is to find the correct TradingView symbol that corresponds to a given Finnhub stock symbol.
+export const TRADINGVIEW_SYMBOL_MAPPING_PROMPT = `You are an expert in financial markets and trading platforms. Your task is to find the correct TradingView symbol that corresponds to a given FMP stock symbol.
 
-Stock information from Finnhub:
+Stock information from FMP:
 Symbol: {{symbol}}
 Company: {{company}}
 Exchange: {{exchange}}
@@ -208,7 +208,7 @@ Currency: {{currency}}
 Country: {{country}}
 
 IMPORTANT RULES:
-1. TradingView uses specific symbol formats that may differ from Finnhub
+1. TradingView uses specific symbol formats that may differ from FMP
 2. For US stocks: Usually just the symbol (e.g., AAPL for Apple)
 3. For international stocks: Often includes exchange prefix (e.g., NASDAQ:AAPL, NYSE:MSFT, LSE:BARC)
 4. Some symbols may have suffixes for different share classes
@@ -223,8 +223,8 @@ Return ONLY a valid JSON object with this exact structure:
 }
 
 EXAMPLES:
-- Apple Inc. (AAPL) from Finnhub → {"tradingViewSymbol": "NASDAQ:AAPL", "confidence": "high", "reasoning": "Apple trades on NASDAQ as AAPL"}
-- Microsoft Corp (MSFT) from Finnhub → {"tradingViewSymbol": "NASDAQ:MSFT", "confidence": "high", "reasoning": "Microsoft trades on NASDAQ as MSFT"}
-- Barclays PLC (BARC.L) from Finnhub → {"tradingViewSymbol": "LSE:BARC", "confidence": "high", "reasoning": "Barclays trades on London Stock Exchange as BARC"}
+- Apple Inc. (AAPL) from FMP → {"tradingViewSymbol": "NASDAQ:AAPL", "confidence": "high", "reasoning": "Apple trades on NASDAQ as AAPL"}
+- Microsoft Corp (MSFT) from FMP → {"tradingViewSymbol": "NASDAQ:MSFT", "confidence": "high", "reasoning": "Microsoft trades on NASDAQ as MSFT"}
+- Barclays PLC (BARC.L) from FMP → {"tradingViewSymbol": "LSE:BARC", "confidence": "high", "reasoning": "Barclays trades on London Stock Exchange as BARC"}
 
 Your response must be valid JSON only. Do not include any other text.`

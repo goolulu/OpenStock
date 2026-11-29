@@ -64,8 +64,8 @@ export const GUIDES: Guide[] = [
             {
                 heading: 'What you run',
                 paragraphs: [
-                    'Docker Compose starts the app and MongoDB together. MongoDB stays on the Docker network and is not published on the host. A prebuilt image is published to ghcr.io/open-dev-society/openstock for amd64 and arm64 on every push to main. Railway, Vercel, a couple of one-click hosts and, experimentally, Cloudflare Workers are documented in the README.',
-                    'You need Node 22 if you build from source, a MongoDB database, and a Finnhub API key, the same one the README asks for. Charts still load from TradingView in the browser, so they stay live without that key. Quotes, search and email alerts use the key. Finnhub’s own terms are personal use; these public pages do not display those quotes.',
+                    'GitHub Actions uploads each release to your server, builds the app image there and runs Docker Compose. MongoDB runs on the host and the app connects through its runtime configuration. Railway, Vercel, a couple of one-click hosts and, experimentally, Cloudflare Workers are documented in the README.',
+                    'You need Node 22 if you build from source, a MongoDB database, and an FMP API key, the same one the README asks for. Charts still load from TradingView in the browser, so they stay live without that key. Quotes, search and email alerts use the key. Your FMP plan determines data permissions and licensing.',
                 ],
             },
             {
@@ -157,7 +157,7 @@ export const GUIDES: Guide[] = [
             {
                 heading: 'The slice it does not cover',
                 paragraphs: [
-                    'No real-time news wire, no messenger, no order routing, no fixed income, no derivatives analytics, no Excel add-in, and no compliance archive. Prices in the signed-in app come from Finnhub on a personal-use plan and can be delayed. Nothing in OpenStock is a bid or an offer.',
+                    'No real-time news wire, no messenger, no order routing, no fixed income, no derivatives analytics, no Excel add-in, and no compliance archive. Prices in the signed-in app come from FMP on the configured plan and can be delayed. Nothing in OpenStock is a bid or an offer.',
                     'If your work is trading on behalf of other people, or marking a book to market, you need a vendor that sells a commercial display licence. OpenStock is a personal and educational tool. The public pages deliberately avoid republishing that quote feed.',
                 ],
             },

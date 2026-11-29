@@ -32,7 +32,7 @@ export default function ProductPreview() {
                     <div className="section-head">
                         <div>
                             <h3 className="section-title">Index pulse</h3>
-                            <p className="section-sub">Tracking ETFs via Finnhub</p>
+                            <p className="section-sub">Tracking ETFs via FMP</p>
                         </div>
                         <DataFreshness />
                     </div>

@@ -41,10 +41,8 @@ def main():
         for key, value in os.environ.items()
         if key.startswith("APP_") and value
     }
-    required = ("MONGODB_USERNAME", "MONGODB_PASSWORD", "BETTER_AUTH_SECRET", "BETTER_AUTH_URL")
+    required = ("MONGODB_USERNAME", "MONGODB_PASSWORD", "BETTER_AUTH_SECRET", "BETTER_AUTH_URL", "FMP_API_KEY")
     missing = [key for key in required if not settings.get(key, "").strip()]
-    if not any(settings.get(key, "").strip() for key in ("FINNHUB_API_KEY", "FINNHUB_API_KEYS")):
-        missing.append("FINNHUB_API_KEY (or FINNHUB_API_KEYS)")
     if missing:
         sys.exit("Configure the missing GitHub Actions settings: " + ", ".join(missing))
     if settings.get("NEXT_PUBLIC_OPENSTOCK_DATA_MODE", "cached") not in ("cached", "realtime"):

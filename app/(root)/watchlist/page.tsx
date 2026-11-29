@@ -4,7 +4,7 @@ import { getTranslations } from 'next-intl/server';
 import { getUserWatchlist } from '@/lib/actions/watchlist.actions';
 import { getUserAlerts } from '@/lib/actions/alert.actions';
 import { alertsEnabled } from '@/lib/market-data';
-import { getNews, getWatchlistData } from '@/lib/actions/finnhub.actions';
+import { getNews, getWatchlistData } from '@/lib/actions/fmp.actions';
 import { getWatchlistLists } from '@/lib/actions/watchlist-lists.actions';
 import WatchlistTable from '@/components/watchlist/WatchlistTable';
 import AlertsPanel from '@/components/watchlist/AlertsPanel';
@@ -36,7 +36,7 @@ async function News({ symbols }: { symbols: string[] }) {
     return <NewsList news={await getNews(symbols).catch(() => [] as MarketNewsArticle[])} />;
 }
 
-// DB reads render first; everything from Finnhub streams in behind skeletons.
+// DB reads render first; everything from FMP streams in behind skeletons.
 export default async function WatchlistPage({ searchParams }: { searchParams: Promise<{ list?: string }> }) {
     const [params, items, alerts, lists, t] = await Promise.all([
         searchParams,

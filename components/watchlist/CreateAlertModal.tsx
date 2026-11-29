@@ -54,6 +54,7 @@ function Segmented<T extends string | number>({ label, value, options, onChange 
 }
 
 export default function CreateAlertModal({ symbol, currentPrice, currency = 'USD', children, onAlertCreated }: CreateAlertModalProps) {
+    const tm = useTranslations('MarketData');
     const t = useTranslations('CreateAlertModal');
     const [open, setOpen] = useState(false);
     const [condition, setCondition] = useState<'ABOVE' | 'BELOW'>('ABOVE');
@@ -110,6 +111,7 @@ export default function CreateAlertModal({ symbol, currentPrice, currency = 'USD
                             <DialogTitle className="mt-1 text-xl font-bold tracking-tight mono">{symbol}</DialogTitle>
                             <DialogDescription className="mt-1 text-[13px] text-faint">
                                 {t('description')}
+                                {symbol.startsWith('BINANCE:') && <span className="mt-1 block">{tm('cryptoReference')}</span>}
                             </DialogDescription>
                         </div>
 

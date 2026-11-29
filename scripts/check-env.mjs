@@ -20,6 +20,7 @@ import 'dotenv/config';
  * These will cause the script to exit with code 1 if missing.
  */
 const requiredVars = {
+    'FMP_API_KEY': 'Financial Modeling Prep API key (https://financialmodelingprep.com)',
     // Database (host-managed MongoDB or MongoDB Atlas)
     'MONGODB_URI': 'MongoDB connection string (Docker to host: mongodb://<user>:<password>@host.docker.internal:27017/openstock?authSource=admin | native Node: use 127.0.0.1 | Atlas: mongodb+srv://...)',
 
@@ -29,14 +30,12 @@ const requiredVars = {
 
 };
 
-// The Finnhub key can be set under any of these names (checked separately below)
-const finnhubKeyNames = ['FINNHUB_API_KEYS', 'FINNHUB_API_KEY', 'NEXT_PUBLIC_FINNHUB_API_KEY'];
-
 /**
  * OPTIONAL: Can be set but not required for basic functionality.
  * These are checked and reported but won't cause failure.
  */
 const optionalVars = {
+    'FMP_API_BASE_URL': 'Optional FMP Stable API base URL override',
     // Inngest (background jobs). Optional locally with `npx inngest-cli dev`; required in production.
     'INNGEST_SIGNING_KEY': 'Inngest signing key (production; from the Inngest dashboard)',
     'INNGEST_EVENT_KEY': 'Inngest event key (production: sign-up sends the welcome-email event with it)',
@@ -85,7 +84,9 @@ const optionalVars = {
  * Warns if these are set so you can migrate away.
  */
 const deprecatedVars = {
-    'FINNHUB_BASE_URL': 'Not used: OpenStock always calls https://finnhub.io/api/v1. Safe to delete.',
+    'FINNHUB_API_KEY': 'Unused after the FMP migration; configure FMP_API_KEY instead.',
+    'FINNHUB_API_KEYS': 'Unused after the FMP migration; configure FMP_API_KEY instead.',
+    'NEXT_PUBLIC_FINNHUB_API_KEY': 'Unused after the FMP migration; configure server-only FMP_API_KEY instead.',
 };
 
 // =============================================
@@ -152,14 +153,6 @@ for (const [key, description] of Object.entries(requiredVars)) {
     }
 }
 
-// 1b. A Finnhub key under any of its names
-const finnhubKey = finnhubKeyNames.find((key) => process.env[key]?.trim());
-if (finnhubKey) {
-    state.present.push({ key: finnhubKey, description: 'Finnhub API key', value: maskValue(process.env[finnhubKey].trim()), category: 'required' });
-} else {
-    state.missing.push({ key: finnhubKeyNames.join(' or '), description: 'Finnhub API key (free at finnhub.io)', severity: 'critical', hint: 'Get a free key at finnhub.io → Dashboard → API, then set FINNHUB_API_KEY (or several, comma-separated, in FINNHUB_API_KEYS)' });
-}
-
 // 2. Check deprecated variables
 for (const [key, description] of Object.entries(deprecatedVars)) {
     const value = process.env[key];
@@ -191,6 +184,7 @@ for (const [key, description] of Object.entries(optionalVars)) {
 // Helper function to get hint for missing vars
 function getHint(key, type) {
     const hints = {
+        'FMP_API_KEY': 'Get your API key from the Financial Modeling Prep dashboard',
         'MONGODB_URI': 'Use Atlas URI (mongodb+srv://...) or Docker connection string',
         'BETTER_AUTH_SECRET': 'Generate with: openssl rand -hex 32',
         'BETTER_AUTH_URL': 'e.g., http://localhost:3000 or https://your-domain.com',
@@ -254,7 +248,7 @@ if (state.optionalPresent.length === 0) {
 
 console.log('\n' + '='.repeat(70));
 const criticalMissing = state.missing.filter(m => m.severity === 'critical').length;
-const totalRequired = Object.keys(requiredVars).length + 1;
+const totalRequired = Object.keys(requiredVars).length;
 const presentRequired = totalRequired - criticalMissing;
 
 console.log(`Summary: ${presentRequired}/${totalRequired} required variables present`);

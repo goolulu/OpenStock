@@ -230,7 +230,7 @@
     "title": "السوق",
     "sub": "{market} · {status, select, open {مفتوح الآن} other {مغلق الآن}} · {feed, select, live {بيانات مباشرة} delayed {بيانات متأخرة} other {بيانات إغلاق اليوم}}",
     "pulseTitle": "النبض",
-    "pulseSubFinnhub": "أسعارنا المشتركة عبر Finnhub",
+    "pulseSubFMP": "أسعارنا المشتركة عبر FMP",
     "pulseSubYahoo": "أسعار متأخرة عبر Yahoo Finance",
     "pulseSubTradingView": "{feed, select, live {أسعار مباشرة عبر TradingView} delayed {أسعار متأخرة عبر TradingView} other {أسعار الإغلاق عبر TradingView}}",
     "moversTitle": "الأكثر تحركاً",
@@ -249,6 +249,9 @@
     "label": "السوق",
     "openNow": "مفتوح الآن",
     "closedNow": "مغلق الآن"
+  },
+  "MarketData": {
+    "cryptoReference": "FMP · سعر مرجعي بالدولار الأمريكي"
   },
   "PulseTile": {
     "vsPrevClose": "⁦{change}⁩ عن الإغلاق السابق",
@@ -329,6 +332,7 @@
       "text": "أعد تعيين كلمة المرور: {url}"
     },
     "stockAlert": {
+      "cryptoReference": "FMP · سعر مرجعي بالدولار الأمريكي",
       "subjectAbove": "🔔 تنبيه سعر: {symbol} فوق ⁦{target}⁩",
       "subjectBelow": "🔔 تنبيه سعر: {symbol} تحت ⁦{target}⁩",
       "textAbove": "{symbol} الآن عند ⁦{price}⁩، فوق هدفك ⁦{target}⁩.",
@@ -428,7 +432,7 @@
     "sentimentSub": "ريديت و X والأخبار وبوليماركت",
     "alphaiNewsTitle": "أخبار مقيّمة",
     "alphaiNewsSub": "أحدث القصص مع تقييم للأهمية من 1 إلى 10",
-    "dividendYieldTitle": "عائد التوزيعات",
+    "dividendYieldTitle": "عائد التوزيعات (آخر 12 شهرًا)",
     "chartTitle": "الشارت",
     "chartUnavailableSub": "متاح على TradingView فقط لهذا السوق",
     "chartUnavailableTitle": "الشارت غير متاح هنا",

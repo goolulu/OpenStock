@@ -24,7 +24,7 @@ const scriptUrl = `https://s3.tradingview.com/external-embedding/embed-widget-`;
 type GroupKey = keyof Messages['Markets']['groups'];
 type FeedKey = keyof Messages['Markets']['feed'];
 
-// Widgets come from TradingView (live, no Finnhub quota) and render immediately; the tiles stream in.
+// Widgets come from TradingView (live, no FMP quota) and render immediately; the tiles stream in.
 export default async function Dashboard({ searchParams }: { searchParams: Promise<{ market?: string }> }) {
     const { market: requested } = await searchParams;
     // Explicit choice, then the remembered one, then the market of the user's country
@@ -37,8 +37,8 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
     const groups = market.groups.map((g) => ({ ...g, title: tm(`groups.${toMessageKey(g.title) as GroupKey}`) }));
     const expandLabels = { fullScreen: tw('fullScreen'), exitFullScreen: tw('exitFullScreen'), exitFullScreenHint: tw('exitFullScreenHint') };
     const open = isMarketOpen(market);
-    const native = market.pulse.some((p) => p.finnhub);
-    const pulseSub = native ? t('pulseSubFinnhub') : market.yahoo ? t('pulseSubYahoo') : t('pulseSubTradingView', { feed });
+    const native = market.pulse.some((p) => p.fmp);
+    const pulseSub = native ? t('pulseSubFMP') : market.yahoo ? t('pulseSubYahoo') : t('pulseSubTradingView', { feed });
     const heatmap = market.heatmap === 'stocks'
         ? { script: 'stock-heatmap.js', config: { ...STOCK_HEATMAP_CONFIG, locale }, title: t('stockHeatmapTitle') }
         : market.heatmap === 'crypto'

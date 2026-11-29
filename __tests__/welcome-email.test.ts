@@ -26,3 +26,17 @@ describe('sendWelcomeEmail', () => {
         expect(html).toContain('Hi <strong>growth</strong> fan. Verify your account<strong>bold</strong> R&amp;D</p>');
     });
 });
+
+describe('FMP crypto alert email', () => {
+    it('labels both HTML and text as USD reference prices while preserving the saved symbol', async () => {
+        sendMail.mockClear();
+        const { sendStockAlertEmail } = await import('@/lib/nodemailer');
+        await sendStockAlertEmail({ email: 'owner@example.test', symbol: 'BINANCE:BTCUSDT', currentPrice: 100_000, targetPrice: 90_000, condition: 'ABOVE', locale: 'en' });
+        const message = sendMail.mock.calls[0][0];
+        expect(message.html).toContain('USD reference price');
+        expect(message.text).toContain('USD reference price');
+        expect(message.html).toContain('BINANCE:BTCUSDT');
+        expect(message.html).toContain('$100,000.00');
+        expect(message.html).not.toContain('100,000.00 USDT');
+    });
+});

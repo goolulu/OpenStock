@@ -42,8 +42,8 @@ jobs:
           APP_MONGODB_AUTH_SOURCE: ${{ vars.MONGODB_AUTH_SOURCE || 'admin' }}
           APP_BETTER_AUTH_SECRET: ${{ secrets.BETTER_AUTH_SECRET }}
           APP_BETTER_AUTH_URL: ${{ vars.BETTER_AUTH_URL }}
-          APP_FINNHUB_API_KEY: ${{ secrets.FINNHUB_API_KEY }}
-          APP_FINNHUB_API_KEYS: ${{ secrets.FINNHUB_API_KEYS }}
+          APP_FMP_API_KEY: ${{ secrets.FMP_API_KEY }}
+          APP_FMP_API_BASE_URL: ${{ vars.FMP_API_BASE_URL }}
           APP_NEXT_PUBLIC_OPENSTOCK_DATA_MODE: ${{ vars.NEXT_PUBLIC_OPENSTOCK_DATA_MODE || 'cached' }}
           APP_ADANOS_API_KEY: ${{ secrets.ADANOS_API_KEY }}
           APP_ADANOS_API_BASE_URL: ${{ vars.ADANOS_API_BASE_URL }}

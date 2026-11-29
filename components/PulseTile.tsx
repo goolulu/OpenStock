@@ -11,10 +11,10 @@ const formatAmount = (value: number) =>
     value.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: value < 1 ? 4 : 2 });
 
 type PulseTileProps = { symbol: string; label: string; initial: LiveQuote | null };
-type PulseTileLabels = { vsPrevClose: (change: string) => string; unavailable: string };
+type PulseTileLabels = { vsPrevClose: (change: string) => string; unavailable: string; cryptoReference: string };
 
 // English for the marketing preview, which renders outside NextIntlClientProvider
-const ENGLISH: PulseTileLabels = { vsPrevClose: (change) => `${change} vs prev close`, unavailable: 'Quote unavailable' };
+const ENGLISH: PulseTileLabels = { vsPrevClose: (change) => `${change} vs prev close`, unavailable: 'Quote unavailable', cryptoReference: 'FMP · USD reference price' };
 
 // A pulse tile priced from our own quote cache. In realtime mode it refreshes on screen,
 // so the "Live · 15s" label is true; in cached mode it shows the server-rendered quote.
@@ -32,14 +32,15 @@ export default function PulseTile({ symbol, label, initial, labels = ENGLISH }: 
             </div>
             <PriceFlash value={quote?.c} className="bento-value self-start text-[length:clamp(20px,15cqi,28px)]">
                 {quote?.c ? (
-                    isCrypto ? <>{formatAmount(quote.c)}<small> USDT</small></> : <><small>$</small>{formatAmount(quote.c)}</>
+                    isCrypto ? <>{formatAmount(quote.c)}<small> USD</small></> : <><small>$</small>{formatAmount(quote.c)}</>
                 ) : '—'}
             </PriceFlash>
+            {isCrypto && <span className="text-[11px] text-faint">{labels.cryptoReference}</span>}
             <div className="bento-foot">
                 {quote?.c ? (
                     <>
                         <ChangePill value={quote.dp} />
-                        <span className="num truncate">{labels.vsPrevClose(`${(quote.d ?? 0) > 0 ? '+' : ''}${formatAmount(quote.d ?? 0)}`)}</span>
+                        <span className="num truncate">{quote.d != null ? labels.vsPrevClose(`${quote.d > 0 ? '+' : ''}${formatAmount(quote.d)}`) : '—'}</span>
                     </>
                 ) : (
                     <span>{labels.unavailable}</span>
@@ -52,5 +53,6 @@ export default function PulseTile({ symbol, label, initial, labels = ENGLISH }: 
 // The same tile in the viewer's language, for pages inside NextIntlClientProvider
 export function LocalizedPulseTile(props: PulseTileProps) {
     const t = useTranslations('PulseTile');
-    return <PulseTile {...props} labels={{ vsPrevClose: (change) => t('vsPrevClose', { change }), unavailable: t('unavailable') }} />;
+    const tm = useTranslations('MarketData');
+    return <PulseTile {...props} labels={{ vsPrevClose: (change) => t('vsPrevClose', { change }), unavailable: t('unavailable'), cryptoReference: tm('cryptoReference') }} />;
 }

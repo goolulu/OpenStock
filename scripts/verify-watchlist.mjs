@@ -2,7 +2,7 @@ import 'dotenv/config';
 import mongoose from 'mongoose';
 import { addToWatchlist, removeFromWatchlist, getUserWatchlist, isStockInWatchlist } from '../lib/actions/watchlist.actions.js';
 import { createAlert, getUserAlerts } from '../lib/actions/alert.actions.js';
-import { getWatchlistData } from '../lib/actions/finnhub.actions.js';
+import { getWatchlistData } from '../lib/actions/fmp.actions.js';
 
 // Mock data
 const MOCK_USER_ID = 'verify-user-' + Date.now();
@@ -24,16 +24,16 @@ const mockRevalidatePath = () => { };
 console.log('--- STARTING VERIFICATION ---');
 
 // We will rely on manual verification for Server Actions mostly because they depend on Next.js context (headers, cache).
-// But we can test models and Finnhub actions.
+// But we can test models and FMP actions.
 
-async function verifyFinnhub() {
-    console.log('1. Testing Finnhub Quote...');
+async function verifyFMP() {
+    console.log('1. Testing FMP Quote...');
     const data = await getWatchlistData([SYMBOL]);
-    console.log('Finnhub Data:', data);
+    console.log('FMP Data:', data);
     if (data.length > 0 && data[0].price > 0) {
-        console.log('✅ Finnhub Quote Fetch Success');
+        console.log('✅ FMP Quote Fetch Success');
     } else {
-        console.error('❌ Finnhub Quote Fetch Failed');
+        console.error('❌ FMP Quote Fetch Failed');
     }
 }
 
@@ -43,10 +43,10 @@ async function verifyDB() {
     console.log('Connected to DB');
 }
 
-// Just verifying Finnhub for now as it's the external dependency.
+// Just verifying FMP for now as it's the external dependency.
 // Database interactions are standard Mongoose.
 async function main() {
-    await verifyFinnhub();
+    await verifyFMP();
     process.exit(0);
 }
 

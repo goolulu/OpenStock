@@ -4,16 +4,16 @@ import WatchlistButton from "@/components/WatchlistButton";
 import CreateAlertModal from "@/components/watchlist/CreateAlertModal";
 import StockLivePrice from "@/components/stocks/StockLivePrice";
 import { isStockInWatchlist } from "@/lib/actions/watchlist.actions";
-import { getCompanyProfile, getLiveQuotes } from "@/lib/actions/finnhub.actions";
+import { getCompanyProfile, getLiveQuotes } from "@/lib/actions/fmp.actions";
 import { formatNumber, formatPrice, formatSymbolForTradingView, isChartEmbeddable } from "@/lib/utils";
-import { hasFinnhubQuotes } from "@/lib/markets";
+import { hasFmpQuotes } from "@/lib/markets";
 import { symbolInfoConfig } from "@/lib/constants";
 import TradingViewWidget from "@/components/TradingViewWidget";
 import ChangePill from "@/components/ChangePill";
 import { getYahooDailyQuotes } from "@/lib/actions/yahoo.actions";
 import { isYahooSymbol } from "@/lib/yahoo";
 
-// Symbols Finnhub's free plan can't price (most non-US listings) use TradingView's quote panel instead.
+// Markets outside the native quote scope use TradingView or the existing Yahoo fallback.
 // TradingView blocks Tadawul quotes in embeds and has Warsaw only end of day, so those show a delayed Yahoo price
 // and skip TradingView's panel, which would show a second, older price for Warsaw. If Yahoo has no quote,
 // Warsaw falls back to that panel; Tadawul's is blocked either way.
@@ -60,7 +60,7 @@ async function TradingViewHeader({ symbol }: { symbol: string }) {
 }
 
 export default async function StockHeader({ symbol }: { symbol: string }) {
-    if (!hasFinnhubQuotes(symbol)) return <TradingViewHeader symbol={symbol} />;
+    if (!hasFmpQuotes(symbol)) return <TradingViewHeader symbol={symbol} />;
 
     const [isInWatchlist, quotes, profile, t] = await Promise.all([
         isStockInWatchlist(symbol),
@@ -69,6 +69,7 @@ export default async function StockHeader({ symbol }: { symbol: string }) {
         getTranslations('StockHeader'),
     ]);
     const quote = quotes[symbol];
+    const tm = await getTranslations('MarketData');
 
     const currency = profile?.currency || 'USD';
     const company = profile?.name || symbol;
@@ -93,7 +94,7 @@ export default async function StockHeader({ symbol }: { symbol: string }) {
                     <div className="min-w-0">
                         <h1 dir="auto" className="truncate text-xl font-bold tracking-[-0.03em] rtl:text-right">{company}</h1>
                         <p className="mono truncate text-[12.5px] text-faint">
-                            {[symbol, profile?.exchange, profile?.finnhubIndustry].filter(Boolean).join(' · ')}
+                            {[symbol, profile?.exchange, profile?.industry, symbol.startsWith('BINANCE:') ? tm('cryptoReference') : undefined].filter(Boolean).join(' · ')}
                         </p>
                     </div>
                 </div>
