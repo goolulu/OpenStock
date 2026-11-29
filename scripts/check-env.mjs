@@ -20,8 +20,8 @@ import 'dotenv/config';
  * These will cause the script to exit with code 1 if missing.
  */
 const requiredVars = {
-    // Database (MongoDB Atlas or local Docker)
-    'MONGODB_URI': 'MongoDB connection string (Atlas: mongodb+srv://... | Docker: mongodb://root:example@mongodb:27017/openstock?authSource=admin)',
+    // Database (host-managed MongoDB or MongoDB Atlas)
+    'MONGODB_URI': 'MongoDB connection string (Docker to host: mongodb://<user>:<password>@host.docker.internal:27017/openstock?authSource=admin | native Node: use 127.0.0.1 | Atlas: mongodb+srv://...)',
 
     // Better Auth
     'BETTER_AUTH_SECRET': 'Secret key for Better Auth (generate with: openssl rand -hex 32)',
@@ -69,9 +69,6 @@ const optionalVars = {
 
     // Market data freshness (fixed at build time: rebuild after changing it)
     'NEXT_PUBLIC_OPENSTOCK_DATA_MODE': '"cached" (default: quotes refresh hourly, shared by everyone) or "realtime" (every 15s, with price alerts)',
-
-    // Docker Compose only
-    'MONGO_ROOT_PASSWORD': 'Root password for the Compose MongoDB (use the same one in MONGODB_URI)',
 
     // Social sign-in (Better Auth)
     'GOOGLE_CLIENT_ID': 'Google OAuth client ID (callback: <BETTER_AUTH_URL>/api/auth/callback/google)',

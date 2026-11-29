@@ -69,7 +69,7 @@
 3. ⚙️ [Tech stack](#tech-stack)
 4. 🤸 [Quick start](#quick-start)
 5. 🔐 [Environment variables](#environment-variables)
-6. 🐳 [Self-hosting](#self-hosting): Docker, prebuilt image, one-click deploys, Railway, Cloudflare Workers (experimental), Vercel
+6. 🐳 [Self-hosting](#self-hosting): Docker, GitHub Actions deployment, prebuilt image, one-click deploys, Railway, Cloudflare Workers (experimental), Vercel
 7. 🧱 [Project structure](#project-structure)
 8. 📡 [How it works](#data--integrations)
 9. 🌍 [Market support](#market-support)
@@ -140,7 +140,7 @@ Saudi and Polish prices come from Yahoo Finance, delayed, on every deployment, b
 
 ## 🤸 Quick start <a name="quick-start"></a>
 
-You need Node.js 22 LTS, a MongoDB database (a free Atlas cluster, or the [Docker setup](#docker-setup)) and a free [Finnhub](https://finnhub.io) key.
+You need Node.js 22 LTS, a MongoDB database (installed on your host, or a free Atlas cluster) and a free [Finnhub](https://finnhub.io) key. For native Node development, use `127.0.0.1` instead of `host.docker.internal` in the example connection URI.
 
 ```bash
 git clone https://github.com/Open-Dev-Society/OpenStock.git
@@ -181,21 +181,72 @@ Every variable is listed with comments in [`.env.example`](.env.example). The on
 
 ### Docker Compose <a name="docker-setup"></a>
 
-Runs OpenStock and MongoDB together. MongoDB is only reachable inside the Docker network; it isn't published on your machine.
+Runs OpenStock in Docker and connects to MongoDB installed on the host. Start and manage MongoDB separately; Compose does not create a database service or database volume.
 
-1. Fill in `.env` (see above). For the bundled database, choose a password and use it in both places. Letters and digits are simplest; `@ : / ? #` must be percent-encoded in the URI.
+1. Start MongoDB on the host and ensure it accepts connections from the app's Docker network. On Linux, the Compose `extra_hosts` entry maps `host.docker.internal` to Docker's host gateway (normally the default bridge address). Find that address with `docker network inspect bridge --format '{{(index .IPAM.Config 0).Gateway}}'`. MongoDB's `net.bindIp` must include that internal address as well as `127.0.0.1`; listening only on `127.0.0.1` will not accept container connections. Allow the app's Docker subnet through the host firewall, keep authentication enabled, and keep port 27017 closed to the public internet. See [Docker host gateway configuration](https://docs.docker.com/reference/cli/dockerd/#configure-host-gateway-ip) and [MongoDB IP binding](https://www.mongodb.com/docs/manual/core/security-mongodb-configuration/).
+2. Fill in `.env` (see above), using your existing MongoDB credentials:
    ```env
-   MONGO_ROOT_PASSWORD=change-me
-   MONGODB_URI=mongodb://root:change-me@mongodb:27017/openstock?authSource=admin
+   MONGODB_URI=mongodb://<user>:<password>@host.docker.internal:27017/openstock?authSource=admin
    ```
-2. Start it: `docker compose up -d --build`
-3. Open http://localhost:3000
+   Set `authSource` to the database where the user was created (`admin` in this example). Percent-encode special characters in the username and password. Inside the app container, `localhost` refers to the container itself; use `host.docker.internal` to reach the host. Atlas connection URIs are also supported.
+3. Start it: `docker compose up -d --build`
+4. Open http://localhost:3000
 
-The image build needs no secrets: every variable is read when the container starts, except `NEXT_PUBLIC_OPENSTOCK_DATA_MODE`, which Compose passes to the build from `.env`. Data lives in the `mongo-data` volume, and the MongoDB password is only applied when that volume is first created.
+The image build needs no secrets: every variable is read when the container starts, except `NEXT_PUBLIC_OPENSTOCK_DATA_MODE`, which Compose passes to the build from `.env`. Database storage, users, startup and backups are managed on the host.
 
-### Prebuilt image
+If upgrading from the previous bundled MongoDB service, migrate any required data to the host database before switching. Existing MongoDB containers and volumes are not automatically migrated or deleted by this configuration change.
 
-Every push to `main` publishes `ghcr.io/open-dev-society/openstock` for amd64 and arm64, tagged `latest`, `sha-<commit>`, and a version for each release (for example `2026.10.18`). To use it, replace `build:` under `openstock` in `docker-compose.yml` with:
+### Deploy to your server with GitHub Actions
+
+The [deployment workflow](.github/workflows/docker-image.yml) runs on pushes to `main` and manual runs selecting `main`. It connects over SSH to `117.72.25.116` by default, uploads the exact commit to `/opt/openstock/releases/<commit>-<run>-<attempt>`, and runs [the deployment script](scripts/deploy-compose.sh) there. Docker image builds and Compose startup happen on the server. The workflow uses `contents: read` permission and serializes production deployments with [GitHub Actions concurrency](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#concurrency).
+
+Configure these repository **Actions secrets**:
+
+| Secret | Value |
+|---|---|
+| `DEPLOY_USER` | SSH deployment user |
+| `DEPLOY_SSH_KEY` | Dedicated SSH private key without a passphrase; put its public key in the server user's `authorized_keys` |
+| `DEPLOY_KNOWN_HOSTS` | Verified SSH host public key entry for the server; for a nonstandard port use `[117.72.25.116]:<port>` as the host field |
+| `MONGODB_USERNAME` | MongoDB username, as plain text |
+| `MONGODB_PASSWORD` | MongoDB password, as plain text; the workflow URL-encodes special characters automatically |
+| `BETTER_AUTH_SECRET` | Session signing secret; generate once with `openssl rand -hex 32` and keep it stable across deployments |
+| `FINNHUB_API_KEY` | Finnhub API key, or configure `FINNHUB_API_KEYS` with comma-separated keys |
+
+Configure the repository **Actions variable** `BETTER_AUTH_URL` to match the public URL, e.g. `https://stocks.example.com`.
+
+Optional repository **Actions variables**:
+
+| Variable | Default |
+|---|---|
+| `DEPLOY_HOST` | `117.72.25.116` |
+| `DEPLOY_PORT` | `22` |
+| `DEPLOY_PATH` | `/opt/openstock` |
+| `MONGODB_HOST` | `host.docker.internal`; a hostname or IP address without a scheme or port |
+| `MONGODB_PORT` | `27017` |
+| `MONGODB_DATABASE` | `openstock`; application database |
+| `MONGODB_AUTH_SOURCE` | `admin`; the database where the MongoDB user was created |
+| `NEXT_PUBLIC_OPENSTOCK_DATA_MODE` | `cached`; set `realtime` for realtime mode |
+
+The workflow assembles `MONGODB_URI` from these separate settings, so no `MONGODB_URI` Secret is needed. Enter the original username and password without URL encoding. If the user was created in `openstock`, set `MONGODB_AUTH_SOURCE=openstock`. The app receives the assembled URI in its generated environment file.
+
+Optional application Secrets use the same names as [`.env.example`](.env.example): `FINNHUB_API_KEYS`, `ADANOS_API_KEY`, `ALPHAI_API_KEY`, `INNGEST_SIGNING_KEY`, `INNGEST_EVENT_KEY`, `GEMINI_API_KEY`, `MINIMAX_API_KEY`, `SIRAY_API_KEY`, `NODEMAILER_EMAIL`, `NODEMAILER_PASSWORD`, `KIT_API_KEY`, `KIT_API_SECRET`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GITHUB_CLIENT_ID` and `GITHUB_CLIENT_SECRET`. Optional application Variables are `ADANOS_API_BASE_URL`, `AI_PROVIDER`, `GEMINI_MODEL`, `MINIMAX_MODEL`, `MINIMAX_BASE_URL` and `KIT_WELCOME_FORM_ID`. Unset optional settings are omitted so application defaults apply.
+
+The workflow generates each release's `.env` from these GitHub settings and uploads it over SSH with owner-only permissions. You do not create or edit a server `.env` yourself. It validates required settings before connecting and keeps the generated contents out of the logs and Docker build context. After changing a Secret or Variable, rerun the deployment to apply it. See [GitHub Actions Secrets](https://docs.github.com/en/actions/how-tos/write-workflows/choose-what-workflows-do/use-secrets).
+
+`DEPLOY_PATH` must be an absolute path containing only letters, digits, `_`, `-` and directory separators, without a trailing slash. Verify the server host key through a trusted connection before saving `DEPLOY_KNOWN_HOSTS`; the workflow requires SSH host key verification.
+
+Prepare the Linux server once:
+
+1. Install Bash, tar, Docker Engine with Buildx and the Compose plugin. Allow the SSH deployment user to run Docker without an interactive `sudo` prompt, and give that user ownership of the deployment directory. The server needs outbound access to download the Node base image and npm dependencies, and enough memory and disk space for the build.
+2. Configure the GitHub Secrets and Variables above. Set up host MongoDB access as described above; the database remains managed by the host.
+3. Allow the runner to reach the SSH port, and configure access to the application through port 3000 or your reverse proxy.
+4. Push to `main`, or select **Actions → Deploy with Docker Compose → Run workflow** on `main`.
+
+The script builds first, updates the `openstock` Compose project, waits for `/sign-in` to return HTTP 200, and verifies MongoDB connectivity from inside the application container. It reports a failed readiness or database check as a failed deployment. Build failures leave the running application in place; failures after container replacement require manual recovery. Old releases are retained, and `/opt/openstock/last-successful-release` records the most recent successful release path. To redeploy a retained release, run `bash <release-path>/scripts/deploy-compose.sh /opt/openstock`; clean up older releases and unused images when appropriate for your disk capacity.
+
+### Upstream prebuilt image
+
+As an alternative to building this checkout, you can use the upstream image `ghcr.io/open-dev-society/openstock`. It does not include your local changes. Replace `build:` under `openstock` in `docker-compose.yml` with:
 
 ```yaml
     image: ghcr.io/open-dev-society/openstock:latest

@@ -1,47 +1,114 @@
-# Publishes the self-hosting image to GitHub Container Registry. The build needs no secrets (every variable is
-# read at runtime), so nothing private ends up in the image.
-name: Docker image
+name: Deploy with Docker Compose
 
 on:
   push:
     branches: [main]
-    tags: ['v*']
   workflow_dispatch:
 
 permissions:
   contents: read
-  packages: write
 
 concurrency:
-  group: docker-image-${{ github.ref }}
-  cancel-in-progress: true
+  group: openstock-production
+  cancel-in-progress: false
 
 jobs:
-  publish:
+  deploy:
+    # Manual runs must also select main.
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      DEPLOY_HOST: ${{ vars.DEPLOY_HOST || '117.72.25.116' }}
+      DEPLOY_PORT: ${{ vars.DEPLOY_PORT || '22' }}
+      DEPLOY_PATH: ${{ vars.DEPLOY_PATH || '/opt/openstock' }}
+      DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
     steps:
       - uses: actions/checkout@v4
-      - uses: docker/setup-qemu-action@v3
-      - uses: docker/setup-buildx-action@v3
-      - uses: docker/login-action@v3
         with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-      - id: meta
-        uses: docker/metadata-action@v5
-        with:
-          images: ghcr.io/open-dev-society/openstock
-          tags: |
-            type=raw,value=latest,enable={{is_default_branch}}
-            type=semver,pattern={{version}}
-            type=sha,format=short
-      - uses: docker/build-push-action@v6
-        with:
-          context: .
-          platforms: linux/amd64,linux/arm64
-          push: true
-          tags: ${{ steps.meta.outputs.tags }}
-          labels: ${{ steps.meta.outputs.labels }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          persist-credentials: false
+
+      - name: Upload source and deploy on the server
+        shell: bash
+        env:
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          DEPLOY_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+          # Only application settings are rendered into the server environment file.
+          APP_MONGODB_USERNAME: ${{ secrets.MONGODB_USERNAME }}
+          APP_MONGODB_PASSWORD: ${{ secrets.MONGODB_PASSWORD }}
+          APP_MONGODB_HOST: ${{ vars.MONGODB_HOST || 'host.docker.internal' }}
+          APP_MONGODB_PORT: ${{ vars.MONGODB_PORT || '27017' }}
+          APP_MONGODB_DATABASE: ${{ vars.MONGODB_DATABASE || 'openstock' }}
+          APP_MONGODB_AUTH_SOURCE: ${{ vars.MONGODB_AUTH_SOURCE || 'admin' }}
+          APP_BETTER_AUTH_SECRET: ${{ secrets.BETTER_AUTH_SECRET }}
+          APP_BETTER_AUTH_URL: ${{ vars.BETTER_AUTH_URL }}
+          APP_FINNHUB_API_KEY: ${{ secrets.FINNHUB_API_KEY }}
+          APP_FINNHUB_API_KEYS: ${{ secrets.FINNHUB_API_KEYS }}
+          APP_NEXT_PUBLIC_OPENSTOCK_DATA_MODE: ${{ vars.NEXT_PUBLIC_OPENSTOCK_DATA_MODE || 'cached' }}
+          APP_ADANOS_API_KEY: ${{ secrets.ADANOS_API_KEY }}
+          APP_ADANOS_API_BASE_URL: ${{ vars.ADANOS_API_BASE_URL }}
+          APP_ALPHAI_API_KEY: ${{ secrets.ALPHAI_API_KEY }}
+          APP_INNGEST_SIGNING_KEY: ${{ secrets.INNGEST_SIGNING_KEY }}
+          APP_INNGEST_EVENT_KEY: ${{ secrets.INNGEST_EVENT_KEY }}
+          APP_AI_PROVIDER: ${{ vars.AI_PROVIDER }}
+          APP_GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          APP_GEMINI_MODEL: ${{ vars.GEMINI_MODEL }}
+          APP_MINIMAX_API_KEY: ${{ secrets.MINIMAX_API_KEY }}
+          APP_MINIMAX_MODEL: ${{ vars.MINIMAX_MODEL }}
+          APP_MINIMAX_BASE_URL: ${{ vars.MINIMAX_BASE_URL }}
+          APP_SIRAY_API_KEY: ${{ secrets.SIRAY_API_KEY }}
+          APP_NODEMAILER_EMAIL: ${{ secrets.NODEMAILER_EMAIL }}
+          APP_NODEMAILER_PASSWORD: ${{ secrets.NODEMAILER_PASSWORD }}
+          APP_KIT_API_KEY: ${{ secrets.KIT_API_KEY }}
+          APP_KIT_API_SECRET: ${{ secrets.KIT_API_SECRET }}
+          APP_KIT_WELCOME_FORM_ID: ${{ vars.KIT_WELCOME_FORM_ID }}
+          APP_GOOGLE_CLIENT_ID: ${{ secrets.GOOGLE_CLIENT_ID }}
+          APP_GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
+          APP_GITHUB_CLIENT_ID: ${{ secrets.GITHUB_CLIENT_ID }}
+          APP_GITHUB_CLIENT_SECRET: ${{ secrets.GITHUB_CLIENT_SECRET }}
+        run: |
+          set -euo pipefail
+          : "${DEPLOY_USER:?Set the DEPLOY_USER secret}"
+          : "${DEPLOY_SSH_KEY:?Set the DEPLOY_SSH_KEY secret}"
+          : "${DEPLOY_KNOWN_HOSTS:?Set the DEPLOY_KNOWN_HOSTS secret}"
+
+          # These values are also used in remote shell commands.
+          [[ "$DEPLOY_HOST" =~ ^[a-zA-Z0-9][a-zA-Z0-9.-]*$ ]]
+          [[ "$DEPLOY_USER" =~ ^[a-zA-Z_][a-zA-Z0-9_-]*$ ]]
+          [[ "$DEPLOY_PORT" =~ ^[0-9]{1,5}$ ]]
+          [[ "$DEPLOY_PATH" =~ ^(/[a-zA-Z0-9_-]+)+$ ]]
+
+          ssh_dir="$(mktemp -d)"
+          trap 'rm -rf -- "$ssh_dir"' EXIT
+          umask 077
+          # Validate settings before connecting; never print the generated file.
+          python3 scripts/render-deploy-env.py > "$ssh_dir/app.env"
+          chmod 700 "$ssh_dir"
+          printf '%s\n' "$DEPLOY_SSH_KEY" > "$ssh_dir/key"
+          printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > "$ssh_dir/known_hosts"
+          chmod 600 "$ssh_dir/key" "$ssh_dir/known_hosts"
+          ssh_options=(
+            -F /dev/null -i "$ssh_dir/key" -p "$DEPLOY_PORT"
+            -o BatchMode=yes -o IdentitiesOnly=yes
+            -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$ssh_dir/known_hosts"
+            -o ConnectTimeout=15 -o ServerAliveInterval=30 -o ServerAliveCountMax=6
+          )
+          target="$DEPLOY_USER@$DEPLOY_HOST"
+          release_path="$DEPLOY_PATH/releases/$GITHUB_SHA-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+
+          ssh "${ssh_options[@]}" "$target" "bash -s -- '$release_path'" <<'REMOTE'
+          set -euo pipefail
+          release_path="$1"
+          command -v tar > /dev/null
+          docker compose version
+          docker info > /dev/null
+          mkdir -p "$release_path"
+          REMOTE
+
+          # Send the exact checked-out commit; the server needs no repository credentials.
+          git archive --format=tar HEAD | gzip | \
+            ssh "${ssh_options[@]}" "$target" "tar -xzf - -C '$release_path'"
+          ssh "${ssh_options[@]}" "$target" \
+            "umask 077; cat > '$release_path/.env'" < "$ssh_dir/app.env"
+          ssh "${ssh_options[@]}" "$target" \
+            "bash '$release_path/scripts/deploy-compose.sh' '$DEPLOY_PATH'"
