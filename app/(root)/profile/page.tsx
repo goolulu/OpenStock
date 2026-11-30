@@ -5,6 +5,8 @@ import { getLocale, getTranslations } from "next-intl/server";
 import Panel from "@/components/Panel";
 import ProfileForm from "@/components/profile/ProfileForm";
 import PasswordForm from "@/components/profile/PasswordForm";
+import McpTokenPanel from "@/components/profile/McpTokenPanel";
+import { getMcpTokens } from "@/lib/actions/mcp-tokens.actions";
 import { auth, getSession } from "@/lib/better-auth/auth";
 import { getUserWatchlist } from "@/lib/actions/watchlist.actions";
 import { getUserAlerts } from "@/lib/actions/alert.actions";
@@ -20,6 +22,7 @@ export default async function ProfilePage() {
     if (!session?.user) redirect('/sign-in');
     const { user } = session;
     const t = await getTranslations('ProfilePage');
+    const tMcp = await getTranslations('McpTokens');
     const locale = await getLocale();
 
     const methodLabels: Record<string, string> = {
@@ -28,10 +31,11 @@ export default async function ProfilePage() {
         github: 'GitHub',
     };
 
-    const [accounts, watchlist, alerts] = await Promise.all([
+    const [accounts, watchlist, alerts, mcpTokens] = await Promise.all([
         auth.api.listUserAccounts({ headers: await headers() }).catch(() => []),
         getUserWatchlist(),
         getUserAlerts(),
+        getMcpTokens().catch(() => null),
     ]);
     const linked = new Set(accounts.map((a: { providerId: string }) => a.providerId));
     const activeAlerts = alerts.filter((a: { triggered?: boolean }) => !a.triggered).length;
@@ -96,6 +100,9 @@ export default async function ProfilePage() {
                             <PasswordForm />
                         </Panel>
                     )}
+                    <Panel title={tMcp('title')} sub={tMcp('description')}>
+                        <McpTokenPanel initialTokens={mcpTokens} />
+                    </Panel>
                 </div>
             </div>
         </>

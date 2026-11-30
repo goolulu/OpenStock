@@ -7,12 +7,13 @@ import { requireUserId, requireUserIdForRead } from '@/lib/better-auth/auth';
 import {
     MAX_LISTS,
     MAX_LIST_SYMBOLS,
-    canAddList,
     normalizeCompany,
     normalizeListName,
     normalizeSymbol,
 } from '@/lib/watchlist-lists';
 import { getErrorTranslator } from '@/i18n/errors';
+import { createGroup, readGroups } from '@/lib/services/watchlist';
+import { DomainError } from '@/lib/services/errors';
 
 export type WatchlistListSummary = {
     id: string;
@@ -40,15 +41,13 @@ const toSummary = (doc: {
     symbols: doc.symbols.map(({ symbol, company }) => ({ symbol, company })),
 });
 
-const isDuplicateKey = (error: unknown): boolean => (error as { code?: number })?.code === 11000;
 
 const notFound = async () => ({ error: (await getErrorTranslator())('listNotFound') });
 
 export async function getWatchlistLists(): Promise<WatchlistListSummary[]> {
     const userId = await requireUserIdForRead();
     try {
-        const WatchlistList = watchlistListModel(await connectToDatabase());
-        const lists = await WatchlistList.find({ userId }).sort({ createdAt: -1 });
+        const lists = await readGroups(userId);
         return lists.map(toSummary);
     } catch (error) {
         console.error('Error fetching named lists:', error);
@@ -61,40 +60,15 @@ export async function createWatchlistList(name: string): Promise<{ error: string
     const clean = normalizeListName(name);
     if (!clean) return { error: (await getErrorTranslator())('listNameInvalid') };
     try {
-        const WatchlistList = watchlistListModel(await connectToDatabase());
-        // The duplicate-name handler below only works if the unique index exists, which is not
-        // guaranteed on a fresh deployment: init() builds it once per process, before any write.
-        await WatchlistList.init();
-        if (!canAddList(await WatchlistList.countDocuments({ userId }))) {
-            return { error: (await getErrorTranslator())('listLimit', { max: MAX_LISTS }) };
-        }
-        if (await WatchlistList.exists({ userId, name: clean })) {
-            return { error: (await getErrorTranslator())('listExists', { name: clean }) };
-        }
-        const created = await WatchlistList.create({ userId, name: clean, symbols: [] });
-        try {
-            // Two tabs can both pass the check above. The cap is enforced by rank, not by shared
-            // cleanup: only the request whose own row sits beyond the cap removes a row, so two
-            // racers can never delete each other and leave the user with nine lists.
-            const count = await WatchlistList.countDocuments({ userId });
-            if (count > MAX_LISTS) {
-                const ids = await WatchlistList.find({ userId }).sort({ _id: 1 }).select('_id');
-                const rank = ids.findIndex((doc) => String(doc._id) === String(created._id));
-                if (rank >= MAX_LISTS) {
-                    await WatchlistList.deleteOne({ _id: created._id, userId });
-                    return { error: (await getErrorTranslator())('listLimit', { max: MAX_LISTS }) };
-                }
-            }
-        } catch (error) {
-            // The row is already persisted: remove it rather than throw with a stray list behind.
-            await WatchlistList.deleteOne({ _id: created._id, userId }).catch(() => {});
-            throw error;
-        }
+        const created = await createGroup(userId, clean);
         revalidate();
         return toSummary(created);
     } catch (error) {
         // Two tabs creating the same name at once still land on the unique index.
-        if (isDuplicateKey(error)) return { error: (await getErrorTranslator())('listExists', { name: clean }) };
+        if (error instanceof DomainError) {
+            if (error.code === 'ALREADY_EXISTS') return { error: (await getErrorTranslator())('listExists', { name: clean }) };
+            if (error.code === 'LIMIT_EXCEEDED') return { error: (await getErrorTranslator())('listLimit', { max: MAX_LISTS }) };
+        }
         console.error('Error creating a named list:', error);
         throw new Error('Failed to create the list');
     }

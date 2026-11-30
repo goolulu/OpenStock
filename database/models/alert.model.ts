@@ -16,6 +16,8 @@ export interface IAlert extends Document {
     triggered: boolean;
     expiresAt: Date;
     createdAt: Date;
+    mcpIdempotencyKey?: string;
+    mcpRequestHash?: string;
 }
 
 const AlertSchema = new Schema<IAlert>(
@@ -34,9 +36,16 @@ const AlertSchema = new Schema<IAlert>(
             default: () => new Date(Date.now() + 90 * 24 * 60 * 60 * 1000), // 90 days from now
         },
         createdAt: { type: Date, default: Date.now },
+        mcpIdempotencyKey: { type: String, select: false },
+        mcpRequestHash: { type: String, select: false },
     },
     { timestamps: true }
 );
+
+AlertSchema.index({ userId: 1, mcpIdempotencyKey: 1 }, {
+    unique: true,
+    partialFilterExpression: { mcpIdempotencyKey: { $type: 'string' } },
+});
 
 const compiledAlert: Model<IAlert> = (models?.Alert as Model<IAlert>) || model<IAlert>('Alert', AlertSchema);
 

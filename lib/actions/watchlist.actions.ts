@@ -5,18 +5,17 @@ import { watchlistModel } from '@/database/models/watchlist.model';
 import { revalidatePath } from 'next/cache';
 import { requireUserId, requireUserIdForRead } from '@/lib/better-auth/auth';
 import { getTranslations } from 'next-intl/server';
+import { checkedSymbol, readWatchlist, MAX_WATCHLIST } from '@/lib/services/watchlist';
 
 // Tickers stored by the app (AAPL, BRK.B, RELIANCE.NS, M&M.NS, 0700.HK, BINANCE:BTCUSDT). Server actions take
 // untrusted input, and every symbol here becomes FMP calls on /watchlist and in the news digest.
-const SYMBOL_PATTERN = /^[A-Z0-9][A-Z0-9.&:-]{0,24}$/;
-const MAX_WATCHLIST = 50;
+
 
 // -- CRUD Operations --
 
 export async function addToWatchlist(symbol: string, company: string) {
     const userId = await requireUserId();
-    const ticker = String(symbol ?? '').trim().toUpperCase();
-    if (!SYMBOL_PATTERN.test(ticker)) throw new Error('Invalid symbol');
+    const ticker = checkedSymbol(String(symbol ?? ''));
     const name = String(company ?? '').trim().slice(0, 120);
     try {
         const Watchlist = watchlistModel(await connectToDatabase());
@@ -61,7 +60,7 @@ export async function removeFromWatchlist(symbol: string) {
 export async function getUserWatchlist() {
     const userId = await requireUserIdForRead();
     try {
-        const watchlist = await watchlistModel(await connectToDatabase()).find({ userId }).sort({ addedAt: -1 });
+        const watchlist = await readWatchlist(userId);
         return JSON.parse(JSON.stringify(watchlist));
     } catch (error) {
         console.error('Error fetching watchlist:', error);

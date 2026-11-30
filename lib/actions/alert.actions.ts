@@ -4,17 +4,15 @@ import { connectToDatabase } from '@/database/mongoose';
 import { alertModel } from '@/database/models/alert.model';
 import { revalidatePath } from 'next/cache';
 import { requireUserId, requireUserIdForRead } from '@/lib/better-auth/auth';
-import { hasFmpQuotes } from '@/lib/markets';
+import { validateAlertSymbol, readAlerts, MAX_ACTIVE_ALERTS } from '@/lib/services/alerts';
 import { alertsEnabled } from '@/lib/market-data';
 import { getDailyCloses, isSmaPeriod, sideOf, sma } from '@/lib/sma';
 import { getQuote } from '@/lib/actions/fmp.actions';
 
 // A ticker (AAPL, BRK.B) or a Binance pair. Anything else, including markup, is rejected:
 // the symbol ends up in alert emails.
-const SYMBOL_PATTERN = /^(BINANCE:[A-Z0-9]{2,20}|[A-Z0-9][A-Z0-9.-]{0,14})$/;
 const CONDITIONS = ['ABOVE', 'BELOW'];
 // The checker re-prices every active alert's symbol through FMP every 5 minutes
-const MAX_ACTIVE_ALERTS = 50;
 
 // Create a new alert. Server actions take untrusted input, so only validated fields are stored.
 export async function createAlert(params: {
@@ -31,10 +29,9 @@ export async function createAlert(params: {
     const targetPrice = Number(params.targetPrice);
     const condition = params.condition;
 
-    if (!SYMBOL_PATTERN.test(symbol)) throw new Error('Invalid symbol');
+    validateAlertSymbol(symbol);
     if (!CONDITIONS.includes(condition)) throw new Error('Invalid condition');
     // Native alert scope remains US stocks and supported crypto; FMP access depends on the plan
-    if (!hasFmpQuotes(symbol)) throw new Error('Alerts are available for US stocks and crypto');
     const isSma = params.target === 'SMA';
     if (!isSma && (!Number.isFinite(targetPrice) || targetPrice <= 0)) throw new Error('Target price must be a positive number');
     if (isSma && !isSmaPeriod(params.smaPeriod)) throw new Error('Invalid moving average period');
@@ -75,7 +72,7 @@ export async function createAlert(params: {
 export async function getUserAlerts() {
     const userId = await requireUserIdForRead();
     try {
-        const alerts = await alertModel(await connectToDatabase()).find({ userId }).sort({ createdAt: -1 });
+        const alerts = await readAlerts(userId);
         return JSON.parse(JSON.stringify(alerts));
     } catch (error) {
         console.error('Error fetching alerts:', error);
