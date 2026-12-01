@@ -4,6 +4,7 @@ services:
     build:
       context: .
       args:
+        OPENSTOCK_NPM_REGISTRY: ${OPENSTOCK_NPM_REGISTRY:-https://registry.npmjs.org/}
         # Fixed into the app at build time; set it in .env, then rebuild
         NEXT_PUBLIC_OPENSTOCK_DATA_MODE: ${NEXT_PUBLIC_OPENSTOCK_DATA_MODE:-cached}
     ports:

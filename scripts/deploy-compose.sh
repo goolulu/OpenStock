@@ -12,8 +12,8 @@ if [[ ! -r "$release_path/.env" ]]; then
 fi
 
 # A stable project name ensures each release updates the existing service.
-# The release environment owns the image tag, including when redeploying an older release.
-unset OPENSTOCK_IMAGE
+# Use the image tag and build settings saved with this release.
+unset OPENSTOCK_IMAGE OPENSTOCK_NPM_REGISTRY NEXT_PUBLIC_OPENSTOCK_DATA_MODE
 compose=(docker compose --project-name openstock --env-file "$release_path/.env"
     --project-directory "$release_path" -f "$release_path/docker-compose.yml")
 
@@ -22,10 +22,13 @@ if [[ ! "$release_image" =~ ^openstock:[0-9a-f]{40}-[0-9]+-[0-9]+$ ]]; then
     echo "The release environment must specify a valid GitHub Actions image tag." >&2
     exit 1
 fi
-if ! docker image inspect --format '{{.Id}}' "$release_image" > /dev/null; then
-    echo "The release image is not loaded: $release_image" >&2
-    exit 1
+if ! docker image inspect --format '{{.Id}}' "$release_image" > /dev/null 2>&1; then
+    # The context's built-in builder uses the Docker daemon's registry mirrors.
+    engine_builder=$(docker context show)
+    echo "Building release image on the server: $release_image"
+    "${compose[@]}" build --builder "$engine_builder" openstock
 fi
+echo "Starting OpenStock from the local image: $release_image"
 "${compose[@]}" up --detach --no-build --pull never openstock
 
 ready=false

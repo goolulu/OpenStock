@@ -192,13 +192,13 @@ Runs OpenStock in Docker and connects to MongoDB installed on the host. Start an
 3. Start it: `docker compose up -d --build`
 4. Open http://localhost:3000
 
-The image build needs no secrets: every variable is read when the container starts, except `NEXT_PUBLIC_OPENSTOCK_DATA_MODE`, which Compose passes to the build from `.env`. Database storage, users, startup and backups are managed on the host.
+The image build uses `NEXT_PUBLIC_OPENSTOCK_DATA_MODE` and `OPENSTOCK_NPM_REGISTRY` from `.env`. Application secrets are read at runtime. Database storage, users, startup and backups are managed on the host.
 
 If upgrading from the previous bundled MongoDB service, migrate any required data to the host database before switching. Existing MongoDB containers and volumes are not automatically migrated or deleted by this configuration change.
 
 ### Deploy to your server with GitHub Actions
 
-The [deployment workflow](.github/workflows/docker-image.yml) runs on pushes to `main` and manual runs selecting `main`. It connects over SSH to `117.72.25.116` by default to detect the server's Docker platform. The runner builds a release-tagged image and streams it to `docker image load` on the server. It uploads the exact commit to `/opt/openstock/releases/<commit>-<run>-<attempt>` and runs [the deployment script](scripts/deploy-compose.sh) there. The workflow uses `contents: read` permission and serializes production deployments with [GitHub Actions concurrency](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#concurrency).
+The [deployment workflow](.github/workflows/docker-image.yml) runs on pushes to `main` and manual runs selecting `main`. It connects over SSH to `117.72.25.116` by default and uploads the commit's source and settings to `/opt/openstock/releases/<commit>-<run>-<attempt>`. [The deployment script](scripts/deploy-compose.sh) builds a release-tagged image on the server with the Docker Engine builder. The workflow uses `contents: read` permission and serializes production deployments with [GitHub Actions concurrency](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#concurrency).
 
 Configure the following Actions secrets and variables in the `jd-cloud` environment or at the repository level.
 
@@ -226,6 +226,7 @@ Optional **Actions variables**:
 | `MONGODB_DATABASE` | `openstock`; application database |
 | `MONGODB_AUTH_SOURCE` | `admin`; the database where the MongoDB user was created |
 | `NEXT_PUBLIC_OPENSTOCK_DATA_MODE` | `cached`; set `realtime` for realtime mode |
+| `OPENSTOCK_NPM_REGISTRY` | `https://registry.npmmirror.com/` for GitHub Actions deployments. Manual Compose builds default to `https://registry.npmjs.org/`. |
 
 The workflow assembles `MONGODB_URI` from these separate settings, so no `MONGODB_URI` Secret is needed. Enter the original username and password without URL encoding. If the user was created in `openstock`, set `MONGODB_AUTH_SOURCE=openstock`. The app receives the assembled URI in its generated environment file.
 
@@ -237,12 +238,33 @@ The workflow generates each release's `.env` from these GitHub settings and uplo
 
 Prepare the Linux server once:
 
-1. Install Bash, tar, Docker Engine and the Compose plugin. Allow the SSH deployment user to run Docker without an interactive `sudo` prompt, and give that user ownership of the deployment directory. Reserve disk space for the loaded release images. GitHub Actions handles registry access and build downloads.
+1. Install Bash, tar, Docker Engine, Buildx and the Compose plugin. Allow the SSH deployment user to run Docker without an interactive `sudo` prompt, and give that user ownership of the deployment directory. Reserve memory and disk space for the application build and release images. Configure a Docker Hub mirror if the server needs one.
 2. Configure the GitHub Secrets and Variables above. Set up host MongoDB access as described above; the database remains managed by the host.
 3. Allow the runner to reach the SSH port, and configure access to the application through port 3000 or your reverse proxy.
 4. Push to `main`, or select **Actions → Deploy with Docker Compose → Run workflow** on `main`.
 
-The script checks that the release image is loaded before updating the `openstock` Compose project. Compose starts it with `--no-build --pull never`. The script waits for `/sign-in` to return HTTP 200 and verifies MongoDB connectivity from inside the application container. The build and upload finish before the running application is replaced. Failures after replacement require manual recovery. `/opt/openstock/last-successful-release` records the most recent successful release path. To redeploy a retained prebuilt release, keep its tagged local image and run `bash <release-path>/scripts/deploy-compose.sh /opt/openstock`. Releases created with the older workflow use their bundled server-build script.
+The script builds the release image before it updates the `openstock` Compose project. It reuses the image when the release tag is already available locally. Compose starts it with `--no-build --pull never`. The script waits for `/sign-in` to return HTTP 200 and verifies MongoDB connectivity from inside the application container. Failures after replacement require manual recovery. `/opt/openstock/last-successful-release` records the most recent successful release path. To redeploy a retained release, run `bash <release-path>/scripts/deploy-compose.sh /opt/openstock`. Releases from the image-upload workflow require their tagged local image.
+
+### Configure a Docker Hub mirror on the deployment server
+
+On a systemd Linux server with a system-wide Docker Engine, use `sudoedit /etc/docker/daemon.json` to add or update `registry-mirrors`. Keep any existing settings in the same JSON object. Replace this example address with a trusted HTTPS mirror reachable from your server, such as an accelerator supplied by your hosting provider.
+
+```json
+{
+  "registry-mirrors": ["https://docker-mirror.example.com"]
+}
+```
+
+Validate and reload the daemon, then confirm it can pull the base image.
+
+```sh
+sudo dockerd --validate --config-file=/etc/docker/daemon.json
+sudo systemctl reload docker
+docker info --format '{{json .RegistryConfig.Mirrors}}'
+docker pull node:22-alpine
+```
+
+The Docker Engine builder uses this setting for Docker Hub images. `OPENSTOCK_NPM_REGISTRY` controls where `npm ci` fetches the locked packages during the build. [Docker Hub mirror configuration](https://docs.docker.com/docker-hub/image-library/mirror/#configure-the-docker-daemon)
 
 ### Upstream prebuilt image
 
@@ -525,4 +547,4 @@ The migration preserves saved tickers and chart links, including `BINANCE:BTCUSD
 
 Before rollout, follow the [FMP validation and live checklist](docs/fmp-validation.md). Quote, crypto, profile, ratios and news permissions may require different FMP subscriptions. A passing fixture test does not establish live access.
 
-For rollback, find the previous successful directory under `/opt/openstock/releases`, and run `bash /opt/openstock/releases/<previous-release>/scripts/deploy-compose.sh /opt/openstock` on the server. Keep the saved `.env` and the local image for prebuilt releases. Releases deployed before the image upload workflow use their own build script. A pre-migration release requires its original Finnhub credentials; keep its `.env` private. The script's `last-successful-release` file points to the most recently successful deployment, so record the old path before updating. No database or saved threshold migration is performed.
+For rollback, find the previous successful directory under `/opt/openstock/releases`, and run `bash /opt/openstock/releases/<previous-release>/scripts/deploy-compose.sh /opt/openstock` on the server. Keep each release's `.env` private. Releases from the image-upload workflow require their tagged local image. A pre-migration release requires its original Finnhub credentials. The script's `last-successful-release` file points to the most recently successful deployment, so record the old path before updating.

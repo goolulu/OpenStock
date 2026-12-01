@@ -9,8 +9,9 @@ COPY package*.json ./
 # Uncomment the next line if you use pnpm and have pnpm-lock.yaml
 # COPY pnpm-lock.yaml ./
 
-# Install exactly what package-lock.json pins (choose npm or pnpm)
-RUN npm ci
+# Install the locked packages from the chosen npm registry.
+ARG OPENSTOCK_NPM_REGISTRY=https://registry.npmjs.org/
+RUN npm ci --registry="$OPENSTOCK_NPM_REGISTRY" --replace-registry-host=always
 # If using pnpm, replace with:
 # RUN npm install -g pnpm && pnpm install
 

@@ -1,5 +1,13 @@
 @import "tailwindcss";
 @import "tw-animate-css";
+@import "@fontsource-variable/plus-jakarta-sans";
+@import "@fontsource/ibm-plex-mono/400.css";
+@import "@fontsource/ibm-plex-mono/500.css";
+@import "@fontsource/ibm-plex-mono/600.css";
+@import "@fontsource/ibm-plex-sans-arabic/400.css";
+@import "@fontsource/ibm-plex-sans-arabic/500.css";
+@import "@fontsource/ibm-plex-sans-arabic/600.css";
+@import "@fontsource/ibm-plex-sans-arabic/700.css";
 
 @custom-variant dark (&:is(.dark *));
 
@@ -10,6 +18,10 @@
  * Up/down share one lightness (0.70) and chroma % so neither shouts louder.
  */
 :root {
+    --font-jakarta: "Plus Jakarta Sans Variable", system-ui, sans-serif;
+    --font-plex-mono: "IBM Plex Mono", ui-monospace, monospace;
+    --font-arabic: "IBM Plex Sans Arabic";
+
     --page:        oklch(0.13 0.006 95);    /* near-black behind the floated app */
     --side:        oklch(0.165 0.007 95);   /* sidebar + tab chrome */
     --frame:       oklch(0.185 0.007 95);   /* hatch shell frame (recessed) */

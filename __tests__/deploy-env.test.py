@@ -68,7 +68,8 @@ class DeploymentEnvironment(unittest.TestCase):
                 out.write(rendered.stdout)
             shutil.copy(ROOT / 'docker-compose.yml', Path(directory) / 'docker-compose.yml')
             compose_args = [compose, '--project-directory', directory, '--env-file', str(env_file), 'config']
-            compose_env = {key: value for key, value in os.environ.items() if key != 'OPENSTOCK_IMAGE'}
+            release_vars = {'OPENSTOCK_IMAGE', 'OPENSTOCK_NPM_REGISTRY', 'NEXT_PUBLIC_OPENSTOCK_DATA_MODE'}
+            compose_env = {key: value for key, value in os.environ.items() if key not in release_vars}
             result = subprocess.run([*compose_args, '--format', 'json'], env=compose_env, text=True, capture_output=True)
             self.assertEqual(result.returncode, 0, result.stderr)
             config = json.loads(result.stdout)['services']['openstock']
@@ -77,7 +78,10 @@ class DeploymentEnvironment(unittest.TestCase):
             environment = subprocess.run([*compose_args, '--environment'], env=compose_env, text=True, capture_output=True)
             self.assertEqual(environment.returncode, 0)
             self.assertIn('\nFMP_API_KEY=' + settings['APP_FMP_API_KEY'] + '\n', '\n' + environment.stdout)
-            self.assertEqual(set(config['build']['args']), {'NEXT_PUBLIC_OPENSTOCK_DATA_MODE'})
+            self.assertEqual(config['build']['args'], {
+                'NEXT_PUBLIC_OPENSTOCK_DATA_MODE': 'cached',
+                'OPENSTOCK_NPM_REGISTRY': 'https://registry.npmjs.org/',
+            })
             self.assertFalse(config.get('image'))
             self.assertEqual(env_file.stat().st_mode & 0o777, 0o600)
             hosts = config['extra_hosts']
@@ -86,22 +90,33 @@ class DeploymentEnvironment(unittest.TestCase):
             else:
                 self.assertIn('host.docker.internal=host-gateway', hosts)
 
-            rendered = self.render({**settings, 'APP_OPENSTOCK_IMAGE': RELEASE_IMAGE})
+            rendered = self.render({
+                **settings,
+                'APP_OPENSTOCK_IMAGE': RELEASE_IMAGE,
+                'APP_OPENSTOCK_NPM_REGISTRY': 'https://npm.example.test/',
+                'APP_NEXT_PUBLIC_OPENSTOCK_DATA_MODE': 'realtime',
+            })
             self.assertEqual(rendered.returncode, 0, rendered.stderr)
             env_file.write_text(rendered.stdout)
-            result = subprocess.run([*compose_args, '--images', 'openstock'], env=compose_env, text=True, capture_output=True)
+            result = subprocess.run([*compose_args, '--format', 'json'], env=compose_env, text=True, capture_output=True)
             self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertEqual(result.stdout.strip(), RELEASE_IMAGE)
+            config = json.loads(result.stdout)['services']['openstock']
+            self.assertEqual(config['image'], RELEASE_IMAGE)
+            self.assertEqual(config['build']['args'], {
+                'NEXT_PUBLIC_OPENSTOCK_DATA_MODE': 'realtime',
+                'OPENSTOCK_NPM_REGISTRY': 'https://npm.example.test/',
+            })
         self.assertIn('.env*', (ROOT / '.dockerignore').read_text())
         self.assertNotIn('ARG FMP_API_KEY', (ROOT / 'Dockerfile').read_text())
         workflow = (ROOT / '.github/workflows/docker-image.yml').read_text()
         self.assertIn('umask 077; cat >', workflow)
         self.assertIn('APP_OPENSTOCK_IMAGE: openstock:${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}', workflow)
-        self.assertIn('docker buildx build --platform "$target_platform" --load --tag "$APP_OPENSTOCK_IMAGE"', workflow)
-        self.assertLess(workflow.index('docker image save'), workflow.index("bash '$release_path/scripts/deploy-compose.sh'"))
-        self.assertIn("'docker image load'", workflow)
+        self.assertIn("APP_OPENSTOCK_NPM_REGISTRY: ${{ vars.OPENSTOCK_NPM_REGISTRY || 'https://registry.npmmirror.com/' }}", workflow)
+        self.assertLess(workflow.index('git archive'), workflow.index("bash '$release_path/scripts/deploy-compose.sh'"))
+        self.assertNotIn('docker image save', workflow)
+        self.assertNotIn('docker image load', workflow)
 
-    def test_deploy_uses_the_local_image_before_replacing_the_service(self):
+    def test_deploy_builds_on_the_server_before_replacing_the_service(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             scripts = root / 'release' / 'scripts'
@@ -114,6 +129,8 @@ class DeploymentEnvironment(unittest.TestCase):
                 '#!/usr/bin/env python3\n'
                 'import json, os, sys\n'
                 'assert "OPENSTOCK_IMAGE" not in os.environ\n'
+                'assert "OPENSTOCK_NPM_REGISTRY" not in os.environ\n'
+                'assert "NEXT_PUBLIC_OPENSTOCK_DATA_MODE" not in os.environ\n'
                 'args = sys.argv[1:]\n'
                 'if args[0] == "compose":\n'
                 '    args = args[args.index("-f") + 2:]\n'
@@ -123,6 +140,10 @@ class DeploymentEnvironment(unittest.TestCase):
                 '    print(os.environ["FIXTURE_RELEASE_IMAGE"])\n'
                 'elif args[:2] == ["image", "inspect"]:\n'
                 '    sys.exit(int(os.environ["IMAGE_MISSING"]))\n'
+                'elif args == ["context", "show"]:\n'
+                '    print("server-engine")\n'
+                'elif args[0] == "build":\n'
+                '    sys.exit(int(os.environ["BUILD_EXIT"]))\n'
                 'elif args[:1] not in (["up"], ["exec"], ["ps"]):\n'
                 '    sys.exit(2)\n'
             )
@@ -135,8 +156,8 @@ class DeploymentEnvironment(unittest.TestCase):
                 ['config', '--images', 'openstock'],
                 ['image', 'inspect', '--format', '{{.Id}}', RELEASE_IMAGE],
             ]
-            for missing in (True, False):
-                with self.subTest(missing=missing):
+            for missing, build_exit in ((False, 0), (True, 0), (True, 4)):
+                with self.subTest(missing=missing, build_exit=build_exit):
                     log.write_text('')
                     last_success.write_text('previous-release\n')
                     env = {
@@ -145,19 +166,23 @@ class DeploymentEnvironment(unittest.TestCase):
                         'DOCKER_LOG': str(log),
                         'FIXTURE_RELEASE_IMAGE': RELEASE_IMAGE,
                         'IMAGE_MISSING': str(int(missing)),
+                        'BUILD_EXIT': str(build_exit),
                         'OPENSTOCK_IMAGE': 'openstock:stale-shell-tag',
+                        'OPENSTOCK_NPM_REGISTRY': 'https://stale-shell.test/',
+                        'NEXT_PUBLIC_OPENSTOCK_DATA_MODE': 'stale-shell-mode',
                     }
                     result = subprocess.run(['bash', str(script), str(deploy_path)], env=env, text=True, capture_output=True)
                     calls = [json.loads(line) for line in log.read_text().splitlines()]
-                    self.assertEqual(calls[:2], expected_check)
+                    expected = expected_check.copy()
                     if missing:
-                        self.assertNotEqual(result.returncode, 0)
-                        self.assertIn('not loaded', result.stderr)
-                        self.assertEqual(calls, expected_check)
+                        expected.extend([['context', 'show'], ['build', '--builder', 'server-engine', 'openstock']])
+                    self.assertEqual(result.returncode, build_exit, result.stderr)
+                    if build_exit:
+                        self.assertEqual(calls, expected)
                         self.assertEqual(last_success.read_text(), 'previous-release\n')
                     else:
-                        self.assertEqual(result.returncode, 0, result.stderr)
-                        self.assertEqual(calls[2], ['up', '--detach', '--no-build', '--pull', 'never', 'openstock'])
+                        expected.append(['up', '--detach', '--no-build', '--pull', 'never', 'openstock'])
+                        self.assertEqual(calls[:len(expected)], expected)
                         self.assertEqual(last_success.read_text(), f'{scripts.parent}\n')
 
 
