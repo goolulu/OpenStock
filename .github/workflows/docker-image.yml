@@ -17,6 +17,7 @@ jobs:
     # Manual runs must also select main.
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
+    environment: jd-cloud
     timeout-minutes: 45
     env:
       DEPLOY_HOST: ${{ vars.DEPLOY_HOST || '117.72.25.116' }}
