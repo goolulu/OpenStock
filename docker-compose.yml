@@ -6,7 +6,7 @@ services:
         # Fixed into the app at build time; set it in .env, then rebuild
         NEXT_PUBLIC_OPENSTOCK_DATA_MODE: ${NEXT_PUBLIC_OPENSTOCK_DATA_MODE:-cached}
     ports:
-      - "3000:3000"
+      - "${OPENSTOCK_PORT:-3000}:3000"
     env_file:
       - .env
     # Reach MongoDB running on the host, including on Linux Docker Engine.

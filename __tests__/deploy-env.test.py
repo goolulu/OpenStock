@@ -53,6 +53,21 @@ class DeploymentEnvironment(unittest.TestCase):
         self.assertIn('APP_FMP_API_BASE_URL: ${{ vars.FMP_API_BASE_URL }}', workflow)
         self.assertNotIn('APP_DEPLOY_SSH_KEY', workflow)
 
+    def test_openstock_port_is_optional_and_validated_before_ssh(self):
+        settings = self.settings()
+        result = self.render(settings)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn('OPENSTOCK_PORT=', result.stdout)
+        for port in ('0', '65536', '-1', '8081:3000', 'not-a-port'):
+            with self.subTest(port=port):
+                result = self.render({**settings, 'APP_OPENSTOCK_PORT': port})
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn('OPENSTOCK_PORT', result.stderr)
+                self.assertEqual(result.stdout, '')
+
+        workflow = (ROOT / '.github/workflows/docker-image.yml').read_text()
+        self.assertIn('APP_OPENSTOCK_PORT: ${{ vars.OPENSTOCK_PORT }}', workflow)
+
     def test_compose_parses_the_generated_environment_exactly(self):
         compose = os.environ.get('COMPOSE_TEST_BINARY')
         if not compose:
@@ -66,12 +81,15 @@ class DeploymentEnvironment(unittest.TestCase):
             with os.fdopen(fd, 'w') as out:
                 out.write(rendered.stdout)
             shutil.copy(ROOT / 'docker-compose.yml', Path(directory) / 'docker-compose.yml')
-            result = subprocess.run([compose, '--project-directory', directory, '--env-file', str(env_file), 'config', '--format', 'json'], text=True, capture_output=True)
+            compose_args = [compose, '--project-directory', directory, '--env-file', str(env_file), 'config']
+            compose_env = {key: value for key, value in os.environ.items() if key != 'OPENSTOCK_PORT'}
+            result = subprocess.run([*compose_args, '--format', 'json'], env=compose_env, text=True, capture_output=True)
             self.assertEqual(result.returncode, 0, result.stderr)
             config = json.loads(result.stdout)['services']['openstock']
+            self.assertEqual([(port['published'], port['target']) for port in config['ports']], [('3000', 3000)])
             # config escapes dollars for safe re-serialization; --environment exposes decoded values.
             self.assertEqual(config['environment']['FMP_API_KEY'], settings['APP_FMP_API_KEY'].replace('$', '$$'))
-            environment = subprocess.run([compose, '--project-directory', directory, '--env-file', str(env_file), 'config', '--environment'], text=True, capture_output=True)
+            environment = subprocess.run([*compose_args, '--environment'], env=compose_env, text=True, capture_output=True)
             self.assertEqual(environment.returncode, 0)
             self.assertIn('\nFMP_API_KEY=' + settings['APP_FMP_API_KEY'] + '\n', '\n' + environment.stdout)
             self.assertEqual(set(config['build']['args']), {'NEXT_PUBLIC_OPENSTOCK_DATA_MODE'})
@@ -81,6 +99,14 @@ class DeploymentEnvironment(unittest.TestCase):
                 self.assertEqual(hosts['host.docker.internal'], 'host-gateway')
             else:
                 self.assertIn('host.docker.internal=host-gateway', hosts)
+
+            custom = self.render({**settings, 'APP_OPENSTOCK_PORT': '8081'})
+            self.assertEqual(custom.returncode, 0, custom.stderr)
+            env_file.write_text(custom.stdout)
+            result = subprocess.run([*compose_args, '--format', 'json'], env=compose_env, text=True, capture_output=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            config = json.loads(result.stdout)['services']['openstock']
+            self.assertEqual([(port['published'], port['target']) for port in config['ports']], [('8081', 3000)])
         self.assertIn('.env*', (ROOT / '.dockerignore').read_text())
         self.assertNotIn('ARG FMP_API_KEY', (ROOT / 'Dockerfile').read_text())
         workflow = (ROOT / '.github/workflows/docker-image.yml').read_text()

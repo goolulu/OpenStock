@@ -9,6 +9,11 @@ import sys
 from urllib.parse import quote
 
 
+def validate_port(name, value):
+    if not re.fullmatch(r"[0-9]{1,5}", value) or not 1 <= int(value) <= 65535:
+        sys.exit(f"{name} must be an integer between 1 and 65535.")
+
+
 def mongodb_uri(settings):
     """Consume separate MongoDB settings and return a URI with encoded credentials."""
     host = settings.pop("MONGODB_HOST", "host.docker.internal").strip()
@@ -25,8 +30,7 @@ def mongodb_uri(settings):
             sys.exit("MONGODB_HOST must be a hostname or IP address without a scheme or port.")
     elif not re.fullmatch(r"[a-zA-Z0-9_.-]+", host):
         sys.exit("MONGODB_HOST must be a hostname or IP address without a scheme or port.")
-    if not re.fullmatch(r"[0-9]{1,5}", port) or not 1 <= int(port) <= 65535:
-        sys.exit("MONGODB_PORT must be an integer between 1 and 65535.")
+    validate_port("MONGODB_PORT", port)
     username = quote(settings.pop("MONGODB_USERNAME"), safe="")
     password = quote(settings.pop("MONGODB_PASSWORD"), safe="")
     return (
@@ -47,6 +51,8 @@ def main():
         sys.exit("Configure the missing GitHub Actions settings: " + ", ".join(missing))
     if settings.get("NEXT_PUBLIC_OPENSTOCK_DATA_MODE", "cached") not in ("cached", "realtime"):
         sys.exit("NEXT_PUBLIC_OPENSTOCK_DATA_MODE must be cached or realtime.")
+    if "OPENSTOCK_PORT" in settings:
+        validate_port("OPENSTOCK_PORT", settings["OPENSTOCK_PORT"])
     settings["MONGODB_URI"] = mongodb_uri(settings)
 
     # Compose expands dollars inside double quotes; $$ preserves their literal value.

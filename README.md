@@ -192,6 +192,8 @@ Runs OpenStock in Docker and connects to MongoDB installed on the host. Start an
 3. Start it: `docker compose up -d --build`
 4. Open http://localhost:3000
 
+Set `OPENSTOCK_PORT` in `.env` to publish OpenStock on a different host port, for example `OPENSTOCK_PORT=8080`. Set `BETTER_AUTH_URL` to the URL users open, including the port when they access it directly.
+
 The image build needs no secrets: every variable is read when the container starts, except `NEXT_PUBLIC_OPENSTOCK_DATA_MODE`, which Compose passes to the build from `.env`. Database storage, users, startup and backups are managed on the host.
 
 If upgrading from the previous bundled MongoDB service, migrate any required data to the host database before switching. Existing MongoDB containers and volumes are not automatically migrated or deleted by this configuration change.
@@ -221,6 +223,7 @@ Optional repository **Actions variables**:
 | `DEPLOY_HOST` | `117.72.25.116` |
 | `DEPLOY_PORT` | `22` |
 | `DEPLOY_PATH` | `/opt/openstock` |
+| `OPENSTOCK_PORT` | `3000` (the Docker Compose host port) |
 | `MONGODB_HOST` | `host.docker.internal`; a hostname or IP address without a scheme or port |
 | `MONGODB_PORT` | `27017` |
 | `MONGODB_DATABASE` | `openstock`; application database |
@@ -239,10 +242,10 @@ Prepare the Linux server once:
 
 1. Install Bash, tar, Docker Engine with Buildx and the Compose plugin. Allow the SSH deployment user to run Docker without an interactive `sudo` prompt, and give that user ownership of the deployment directory. The server needs outbound access to download the Node base image and npm dependencies, and enough memory and disk space for the build.
 2. Configure the GitHub Secrets and Variables above. Set up host MongoDB access as described above; the database remains managed by the host.
-3. Allow the runner to reach the SSH port, and configure access to the application through port 3000 or your reverse proxy.
+3. Allow the runner to reach the SSH port, and configure access to the application through the host port set by `OPENSTOCK_PORT` or through your reverse proxy.
 4. Push to `main`, or select **Actions → Deploy with Docker Compose → Run workflow** on `main`.
 
-The script builds first, updates the `openstock` Compose project, waits for `/sign-in` to return HTTP 200, and verifies MongoDB connectivity from inside the application container. It reports a failed readiness or database check as a failed deployment. Build failures leave the running application in place; failures after container replacement require manual recovery. Old releases are retained, and `/opt/openstock/last-successful-release` records the most recent successful release path. To redeploy a retained release, run `bash <release-path>/scripts/deploy-compose.sh /opt/openstock`; clean up older releases and unused images when appropriate for your disk capacity.
+The script builds first, updates the `openstock` Compose project, and checks both the `/sign-in` response and MongoDB connectivity from inside the application container. It reports a failed readiness or database check as a failed deployment. Build failures leave the running application in place; failures after container replacement require manual recovery. Old releases are retained, and `/opt/openstock/last-successful-release` records the most recent successful release path. To redeploy a retained release, run `bash <release-path>/scripts/deploy-compose.sh /opt/openstock`; clean up older releases and unused images when appropriate for your disk capacity.
 
 ### Upstream prebuilt image
 

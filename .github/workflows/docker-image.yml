@@ -42,6 +42,7 @@ jobs:
           APP_MONGODB_AUTH_SOURCE: ${{ vars.MONGODB_AUTH_SOURCE || 'admin' }}
           APP_BETTER_AUTH_SECRET: ${{ secrets.BETTER_AUTH_SECRET }}
           APP_BETTER_AUTH_URL: ${{ vars.BETTER_AUTH_URL }}
+          APP_OPENSTOCK_PORT: ${{ vars.OPENSTOCK_PORT }}
           APP_FMP_API_KEY: ${{ secrets.FMP_API_KEY }}
           APP_FMP_API_BASE_URL: ${{ vars.FMP_API_BASE_URL }}
           APP_NEXT_PUBLIC_OPENSTOCK_DATA_MODE: ${{ vars.NEXT_PUBLIC_OPENSTOCK_DATA_MODE || 'cached' }}
