@@ -1,5 +1,6 @@
 services:
   openstock:
+    image: "${OPENSTOCK_IMAGE:-}"
     build:
       context: .
       args:

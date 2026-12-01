@@ -8,6 +8,7 @@ import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
+RELEASE_IMAGE = 'openstock:' + 'a' * 40 + '-123-1'
 
 
 class DeploymentEnvironment(unittest.TestCase):
@@ -66,25 +67,98 @@ class DeploymentEnvironment(unittest.TestCase):
             with os.fdopen(fd, 'w') as out:
                 out.write(rendered.stdout)
             shutil.copy(ROOT / 'docker-compose.yml', Path(directory) / 'docker-compose.yml')
-            result = subprocess.run([compose, '--project-directory', directory, '--env-file', str(env_file), 'config', '--format', 'json'], text=True, capture_output=True)
+            compose_args = [compose, '--project-directory', directory, '--env-file', str(env_file), 'config']
+            compose_env = {key: value for key, value in os.environ.items() if key != 'OPENSTOCK_IMAGE'}
+            result = subprocess.run([*compose_args, '--format', 'json'], env=compose_env, text=True, capture_output=True)
             self.assertEqual(result.returncode, 0, result.stderr)
             config = json.loads(result.stdout)['services']['openstock']
             # config escapes dollars for safe re-serialization; --environment exposes decoded values.
             self.assertEqual(config['environment']['FMP_API_KEY'], settings['APP_FMP_API_KEY'].replace('$', '$$'))
-            environment = subprocess.run([compose, '--project-directory', directory, '--env-file', str(env_file), 'config', '--environment'], text=True, capture_output=True)
+            environment = subprocess.run([*compose_args, '--environment'], env=compose_env, text=True, capture_output=True)
             self.assertEqual(environment.returncode, 0)
             self.assertIn('\nFMP_API_KEY=' + settings['APP_FMP_API_KEY'] + '\n', '\n' + environment.stdout)
             self.assertEqual(set(config['build']['args']), {'NEXT_PUBLIC_OPENSTOCK_DATA_MODE'})
+            self.assertFalse(config.get('image'))
             self.assertEqual(env_file.stat().st_mode & 0o777, 0o600)
             hosts = config['extra_hosts']
             if isinstance(hosts, dict):
                 self.assertEqual(hosts['host.docker.internal'], 'host-gateway')
             else:
                 self.assertIn('host.docker.internal=host-gateway', hosts)
+
+            rendered = self.render({**settings, 'APP_OPENSTOCK_IMAGE': RELEASE_IMAGE})
+            self.assertEqual(rendered.returncode, 0, rendered.stderr)
+            env_file.write_text(rendered.stdout)
+            result = subprocess.run([*compose_args, '--images', 'openstock'], env=compose_env, text=True, capture_output=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(result.stdout.strip(), RELEASE_IMAGE)
         self.assertIn('.env*', (ROOT / '.dockerignore').read_text())
         self.assertNotIn('ARG FMP_API_KEY', (ROOT / 'Dockerfile').read_text())
         workflow = (ROOT / '.github/workflows/docker-image.yml').read_text()
         self.assertIn('umask 077; cat >', workflow)
+        self.assertIn('APP_OPENSTOCK_IMAGE: openstock:${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}', workflow)
+        self.assertIn('docker buildx build --platform "$target_platform" --load --tag "$APP_OPENSTOCK_IMAGE"', workflow)
+        self.assertLess(workflow.index('docker image save'), workflow.index("bash '$release_path/scripts/deploy-compose.sh'"))
+        self.assertIn("'docker image load'", workflow)
+
+    def test_deploy_uses_the_local_image_before_replacing_the_service(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            scripts = root / 'release' / 'scripts'
+            scripts.mkdir(parents=True)
+            script = scripts / 'deploy-compose.sh'
+            shutil.copy(ROOT / 'scripts/deploy-compose.sh', script)
+            (scripts.parent / '.env').write_text(f'OPENSTOCK_IMAGE="{RELEASE_IMAGE}"\n')
+            docker = root / 'docker'
+            docker.write_text(
+                '#!/usr/bin/env python3\n'
+                'import json, os, sys\n'
+                'assert "OPENSTOCK_IMAGE" not in os.environ\n'
+                'args = sys.argv[1:]\n'
+                'if args[0] == "compose":\n'
+                '    args = args[args.index("-f") + 2:]\n'
+                'with open(os.environ["DOCKER_LOG"], "a") as log:\n'
+                '    log.write(json.dumps(args) + "\\n")\n'
+                'if args == ["config", "--images", "openstock"]:\n'
+                '    print(os.environ["FIXTURE_RELEASE_IMAGE"])\n'
+                'elif args[:2] == ["image", "inspect"]:\n'
+                '    sys.exit(int(os.environ["IMAGE_MISSING"]))\n'
+                'elif args[:1] not in (["up"], ["exec"], ["ps"]):\n'
+                '    sys.exit(2)\n'
+            )
+            docker.chmod(0o700)
+            deploy_path = root / 'deploy'
+            deploy_path.mkdir()
+            last_success = deploy_path / 'last-successful-release'
+            log = root / 'docker-log'
+            expected_check = [
+                ['config', '--images', 'openstock'],
+                ['image', 'inspect', '--format', '{{.Id}}', RELEASE_IMAGE],
+            ]
+            for missing in (True, False):
+                with self.subTest(missing=missing):
+                    log.write_text('')
+                    last_success.write_text('previous-release\n')
+                    env = {
+                        **os.environ,
+                        'PATH': f'{root}{os.pathsep}{os.environ["PATH"]}',
+                        'DOCKER_LOG': str(log),
+                        'FIXTURE_RELEASE_IMAGE': RELEASE_IMAGE,
+                        'IMAGE_MISSING': str(int(missing)),
+                        'OPENSTOCK_IMAGE': 'openstock:stale-shell-tag',
+                    }
+                    result = subprocess.run(['bash', str(script), str(deploy_path)], env=env, text=True, capture_output=True)
+                    calls = [json.loads(line) for line in log.read_text().splitlines()]
+                    self.assertEqual(calls[:2], expected_check)
+                    if missing:
+                        self.assertNotEqual(result.returncode, 0)
+                        self.assertIn('not loaded', result.stderr)
+                        self.assertEqual(calls, expected_check)
+                        self.assertEqual(last_success.read_text(), 'previous-release\n')
+                    else:
+                        self.assertEqual(result.returncode, 0, result.stderr)
+                        self.assertEqual(calls[2], ['up', '--detach', '--no-build', '--pull', 'never', 'openstock'])
+                        self.assertEqual(last_success.read_text(), f'{scripts.parent}\n')
 
 
 if __name__ == '__main__':

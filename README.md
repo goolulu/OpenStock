@@ -198,9 +198,9 @@ If upgrading from the previous bundled MongoDB service, migrate any required dat
 
 ### Deploy to your server with GitHub Actions
 
-The [deployment workflow](.github/workflows/docker-image.yml) runs on pushes to `main` and manual runs selecting `main`. It connects over SSH to `117.72.25.116` by default, uploads the exact commit to `/opt/openstock/releases/<commit>-<run>-<attempt>`, and runs [the deployment script](scripts/deploy-compose.sh) there. Docker image builds and Compose startup happen on the server. The workflow uses `contents: read` permission and serializes production deployments with [GitHub Actions concurrency](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#concurrency).
+The [deployment workflow](.github/workflows/docker-image.yml) runs on pushes to `main` and manual runs selecting `main`. It connects over SSH to `117.72.25.116` by default to detect the server's Docker platform. The runner builds a release-tagged image and streams it to `docker image load` on the server. It uploads the exact commit to `/opt/openstock/releases/<commit>-<run>-<attempt>` and runs [the deployment script](scripts/deploy-compose.sh) there. The workflow uses `contents: read` permission and serializes production deployments with [GitHub Actions concurrency](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#concurrency).
 
-Configure these repository **Actions secrets**:
+Configure the following Actions secrets and variables in the `jd-cloud` environment or at the repository level.
 
 | Secret | Value |
 |---|---|
@@ -212,9 +212,9 @@ Configure these repository **Actions secrets**:
 | `BETTER_AUTH_SECRET` | Session signing secret; generate once with `openssl rand -hex 32` and keep it stable across deployments |
 | `FMP_API_KEY` | Single FMP Stable API key |
 
-Configure the repository **Actions variable** `BETTER_AUTH_URL` to match the public URL, e.g. `https://stocks.example.com`.
+Set the **Actions variable** `BETTER_AUTH_URL` to match the public URL, e.g. `https://stocks.example.com`.
 
-Optional repository **Actions variables**:
+Optional **Actions variables**:
 
 | Variable | Default |
 |---|---|
@@ -237,16 +237,16 @@ The workflow generates each release's `.env` from these GitHub settings and uplo
 
 Prepare the Linux server once:
 
-1. Install Bash, tar, Docker Engine with Buildx and the Compose plugin. Allow the SSH deployment user to run Docker without an interactive `sudo` prompt, and give that user ownership of the deployment directory. The server needs outbound access to download the Node base image and npm dependencies, and enough memory and disk space for the build.
+1. Install Bash, tar, Docker Engine and the Compose plugin. Allow the SSH deployment user to run Docker without an interactive `sudo` prompt, and give that user ownership of the deployment directory. Reserve disk space for the loaded release images. GitHub Actions handles registry access and build downloads.
 2. Configure the GitHub Secrets and Variables above. Set up host MongoDB access as described above; the database remains managed by the host.
 3. Allow the runner to reach the SSH port, and configure access to the application through port 3000 or your reverse proxy.
 4. Push to `main`, or select **Actions → Deploy with Docker Compose → Run workflow** on `main`.
 
-The script builds first, updates the `openstock` Compose project, waits for `/sign-in` to return HTTP 200, and verifies MongoDB connectivity from inside the application container. It reports a failed readiness or database check as a failed deployment. Build failures leave the running application in place; failures after container replacement require manual recovery. Old releases are retained, and `/opt/openstock/last-successful-release` records the most recent successful release path. To redeploy a retained release, run `bash <release-path>/scripts/deploy-compose.sh /opt/openstock`; clean up older releases and unused images when appropriate for your disk capacity.
+The script checks that the release image is loaded before updating the `openstock` Compose project. Compose starts it with `--no-build --pull never`. The script waits for `/sign-in` to return HTTP 200 and verifies MongoDB connectivity from inside the application container. The build and upload finish before the running application is replaced. Failures after replacement require manual recovery. `/opt/openstock/last-successful-release` records the most recent successful release path. To redeploy a retained prebuilt release, keep its tagged local image and run `bash <release-path>/scripts/deploy-compose.sh /opt/openstock`. Releases created with the older workflow use their bundled server-build script.
 
 ### Upstream prebuilt image
 
-As an alternative to building this checkout, you can use the upstream image `ghcr.io/open-dev-society/openstock`. It does not include your local changes. Replace `build:` under `openstock` in `docker-compose.yml` with:
+To run the upstream release, remove the `build:` section under `openstock` in `docker-compose.yml` and set its `image:` line to:
 
 ```yaml
     image: ghcr.io/open-dev-society/openstock:latest
@@ -525,4 +525,4 @@ The migration preserves saved tickers and chart links, including `BINANCE:BTCUSD
 
 Before rollout, follow the [FMP validation and live checklist](docs/fmp-validation.md). Quote, crypto, profile, ratios and news permissions may require different FMP subscriptions. A passing fixture test does not establish live access.
 
-For rollback, find the previous successful directory under `/opt/openstock/releases`, and run `bash /opt/openstock/releases/<previous-release>/scripts/deploy-compose.sh /opt/openstock` on the server. This uses that release's own environment and source, builds its image on the server, and restarts Compose. A pre-migration release requires its original Finnhub credentials; keep its `.env` private. The script's `last-successful-release` file points to the most recently successful deployment, so record the old path before updating. No database or saved threshold migration is performed.
+For rollback, find the previous successful directory under `/opt/openstock/releases`, and run `bash /opt/openstock/releases/<previous-release>/scripts/deploy-compose.sh /opt/openstock` on the server. Keep the saved `.env` and the local image for prebuilt releases. Releases deployed before the image upload workflow use their own build script. A pre-migration release requires its original Finnhub credentials; keep its `.env` private. The script's `last-successful-release` file points to the most recently successful deployment, so record the old path before updating. No database or saved threshold migration is performed.
