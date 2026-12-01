@@ -1,24 +1,28 @@
 'use client';
 
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import dynamic from "next/dynamic";
-import { SlidersHorizontal } from "lucide-react";
+import { CandlestickChart, Maximize2, Minimize2, SlidersHorizontal } from "lucide-react";
 import { useLocale, useTranslations } from "next-intl";
 import TradingViewWidget from "@/components/TradingViewWidget";
 import Panel from "@/components/Panel";
 import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuLabel, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { CANDLE_CHART_WIDGET_CONFIG } from "@/lib/constants";
-import { chartWeekStartsOn, weeklyChartBars, type ChartBar } from "@/lib/chart-bars";
-import { groupChartSignals, type ChartSignalInterval, type ChartSignalGroup } from "@/lib/chart-signals";
+import { CHART_INTERVALS, chartWeekStartsOn, isExtraChartInterval, weeklyChartBars, type ChartInterval, type ExtraChartInterval } from "@/lib/chart-bars";
+import { groupChartSignals, type ChartSignalGroup } from "@/lib/chart-signals";
+import type { ChartHistory } from "@/lib/services/chart-history";
+import { isChartEmbeddable, tradingViewSymbolUrl } from "@/lib/utils";
 import TradeSignalPanel from "@/components/stocks/TradeSignalPanel";
 import { FundamentalEventPreview, useFundamentals } from "@/components/stocks/FundamentalResearch";
 import { groupChartEvents, type ChartEventGroup } from "@/lib/chart-fundamentals";
 import type { TradeSignal } from "@/lib/services/trade-signals";
 import type { ChartPattern } from "@/lib/chart-patterns";
 import ChartPatternPanel from "@/components/stocks/ChartPatternPanel";
+import type { ManualChartDrawing } from "@/components/stocks/chart-drawing-primitive";
+
 const CandleHistoryChart = dynamic(() => import('@/components/stocks/CandleHistoryChart'), {
     ssr: false,
-    loading: () => <div className="tv-frame h-[560px]" />,
+    loading: () => <div className="h-[560px] group-fullscreen:flex-1" />,
 });
 
 // The free embed can't save indicators added inside it, so the ones picked here are kept per browser and
@@ -37,6 +41,7 @@ const STORAGE_KEY = 'openstock:chart-indicators';
 const CHART_HEIGHT = 560;
 const noSignalGroups: ChartSignalGroup[] = [];
 const noEventGroups: ChartEventGroup[] = [];
+const noDrawings: ManualChartDrawing[] = [];
 
 const readSaved = (): string[] => {
     try {
@@ -48,15 +53,19 @@ const readSaved = (): string[] => {
 };
 
 type Props = {
+    symbol: string;
     tvSymbol: string;
     scriptUrl: string;
-    history?: { bars: ChartBar[]; source: string; currency?: string };
+    history?: ChartHistory<string>;
     signals: TradeSignal[] | null;
     patterns: ChartPattern[] | null;
 };
 
-export default function StockChart({ tvSymbol, scriptUrl, history, signals, patterns }: Props) {
+type HistoryResult = ChartHistory | 'unavailable' | 'failed';
+
+export default function StockChart({ symbol, tvSymbol, scriptUrl, history, signals, patterns }: Props) {
     const t = useTranslations('StockChart');
+    const pageText = useTranslations('StockPage');
     const tw = useTranslations('TradingViewWidget');
     const signalText = useTranslations('TradeSignals');
     const fundamentalText = useTranslations('Fundamentals');
@@ -66,7 +75,11 @@ export default function StockChart({ tvSymbol, scriptUrl, history, signals, patt
     // null until the browser's saved list is read, so the chart mounts once with the right indicators
     const [studies, setStudies] = useState<string[] | null>(null);
     useEffect(() => setStudies(readSaved()), []);
-    const [interval, setInterval] = useState<ChartSignalInterval>('1d');
+    const [interval, setInterval] = useState<ChartInterval>('1d');
+    const [extraHistory, setExtraHistory] = useState<Partial<Record<ExtraChartInterval, HistoryResult>>>({});
+    const [drawings, setDrawings] = useState<Partial<Record<ChartInterval, ManualChartDrawing[]>>>({});
+    const frame = useRef<HTMLDivElement>(null);
+    const [fullscreen, setFullscreen] = useState(false);
     const [showSignals, setShowSignals] = useState(true);
     const [showPatterns, setShowPatterns] = useState(true);
     const [patternId, setPatternId] = useState<string>();
@@ -74,21 +87,56 @@ export default function StockChart({ tvSymbol, scriptUrl, history, signals, patt
     const daily = history?.bars;
     const weekStart = chartWeekStartsOn(tvSymbol);
     const weekly = useMemo(() => daily && weeklyChartBars(daily, weekStart), [daily, weekStart]);
-    const bars = interval === '1d' ? daily : weekly;
-    const chartEvents = useMemo(() => daily && showEvents
+    const extraInterval = isExtraChartInterval(interval) ? interval : undefined;
+    const result = extraInterval ? extraHistory[extraInterval] : undefined;
+    const activeHistory = extraInterval ? typeof result === 'object' ? result : undefined : history;
+    const bars = extraInterval ? activeHistory?.bars : interval === '1d' ? daily : weekly;
+    const useEmbed = !extraInterval && !bars && isChartEmbeddable(tvSymbol);
+
+    useEffect(() => {
+        if (!extraInterval || result) return;
+        const controller = new AbortController();
+        const params = new URLSearchParams({ symbol, interval: extraInterval });
+        const load = async () => {
+            let history: HistoryResult;
+            try {
+                const response = await fetch(`/api/chart-history?${params}`, { signal: controller.signal });
+                if (response.status === 404) history = 'unavailable';
+                else if (!response.ok) history = 'failed';
+                else history = await response.json() as ChartHistory;
+            } catch {
+                history = 'failed';
+            }
+            if (!controller.signal.aborted) setExtraHistory((previous) => ({ ...previous, [extraInterval]: history }));
+        };
+        void load();
+        return () => controller.abort();
+    }, [extraInterval, result, symbol]);
+
+    useEffect(() => {
+        const update = () => setFullscreen(document.fullscreenElement === frame.current);
+        document.addEventListener('fullscreenchange', update);
+        return () => document.removeEventListener('fullscreenchange', update);
+    }, []);
+
+    const updateDrawings = useCallback((next: ManualChartDrawing[]) => {
+        setDrawings((previous) => ({ ...previous, [interval]: next }));
+    }, [interval]);
+
+    const chartEvents = useMemo(() => daily && showEvents && !extraInterval
         ? groupChartEvents(daily, events, interval === '1w', weekStart)
-        : noEventGroups, [daily, events, interval, showEvents, weekStart]);
+        : noEventGroups, [daily, events, extraInterval, interval, showEvents, weekStart]);
     const groups = useMemo(() => ({
-        '1d': daily && signals ? groupChartSignals(daily, signals, '1d') : [],
-        '1w': weekly && signals ? groupChartSignals(weekly, signals, '1w') : [],
+        '1d': daily && signals ? groupChartSignals(daily, signals, '1d') : noSignalGroups,
+        '1w': weekly && signals ? groupChartSignals(weekly, signals, '1w') : noSignalGroups,
     }), [daily, weekly, signals]);
     const plotted = [...groups['1d'], ...groups['1w']].flatMap((group) => group.signals);
     const unplotted = signals?.filter((signal) => !plotted.includes(signal)) ?? null;
-    const activeGroups = groups[interval];
+    const activeGroups = interval === '1d' || interval === '1w' ? groups[interval] : noSignalGroups;
     const selectedId = selected === undefined ? activeGroups[0]?.signals[0]?.id : selected ?? undefined;
     const selectedPattern = patterns?.find((pattern) => pattern.timeframe === interval && pattern.id === patternId)
         ?? patterns?.find((pattern) => pattern.timeframe === interval);
-    const chartCurrency = history?.currency;
+    const chartCurrency = activeHistory?.currency;
     const currencyMatches = !!chartCurrency && selectedPattern?.currency === chartCurrency;
     const matchingDrawings = useMemo(() => {
         if (!selectedPattern || !bars) return [];
@@ -103,14 +151,17 @@ export default function StockChart({ tvSymbol, scriptUrl, history, signals, patt
         return drawings.length ? { id: selectedPattern.id, drawings } : undefined;
     }, [selectedPattern, showPatterns, matchingDrawings, currencyMatches]);
 
+    const selectInterval = (value: ChartInterval) => {
+        if (interval === value) return;
+        setInterval(value);
+        setSelected(undefined);
+    };
+
     const selectPattern = (id: string) => {
         const pattern = patterns?.find((entry) => entry.id === id);
         if (!pattern) return;
         setPatternId(id);
-        if (pattern.timeframe !== interval) {
-            setInterval(pattern.timeframe);
-            setSelected(undefined);
-        }
+        selectInterval(pattern.timeframe);
     };
 
     const toggle = (id: string) => {
@@ -122,10 +173,10 @@ export default function StockChart({ tvSymbol, scriptUrl, history, signals, patt
 
     const menu = (
         <DropdownMenu>
-            <DropdownMenuTrigger className="btn btn-ghost h-8 px-2.5 text-[13px]" disabled={!studies}>
+            <DropdownMenuTrigger className="btn btn-ghost h-8 px-2.5 text-[13px]" disabled={!studies || (!bars && !useEmbed)}>
                 <SlidersHorizontal /> {t('indicatorsButton')}{studies?.length ? <span className="num text-faint">{studies.length}</span> : null}
             </DropdownMenuTrigger>
-            <DropdownMenuContent align="end" className="w-56">
+            <DropdownMenuContent align="end" className="w-56" container={fullscreen ? frame.current : undefined}>
                 <DropdownMenuLabel className="text-[12px] font-normal text-faint">{t('keptNote')}</DropdownMenuLabel>
                 {INDICATORS.map(({ id, labelKey }) => (
                     <DropdownMenuCheckboxItem key={id} checked={studies?.includes(id) ?? false} onCheckedChange={() => toggle(id)} onSelect={(e) => e.preventDefault()}>
@@ -136,45 +187,88 @@ export default function StockChart({ tvSymbol, scriptUrl, history, signals, patt
         </DropdownMenu>
     );
 
-    const controls = <div className="flex flex-wrap items-center gap-1">
-        {bars && (['1d', '1w'] as const).map((value) => (
-            <button key={value} type="button" aria-pressed={interval === value}
-                className={`btn h-8 px-2.5 text-[13px] ${interval === value ? 'btn-secondary' : 'btn-ghost'}`}
-                onClick={() => { if (interval !== value) { setInterval(value); setSelected(undefined); } }}>
-                {t(value === '1d' ? 'daily' : 'weekly')}
-            </button>
-        ))}
-        {plotted.length > 0 && <button type="button" aria-pressed={showSignals}
-            className={`btn h-8 px-2.5 text-[13px] ${showSignals ? 'btn-secondary' : 'btn-ghost'}`}
-            onClick={() => setShowSignals((enabled) => !enabled)}>{signalText('show')}</button>}
-        {events.length > 0 && <button type="button" aria-pressed={showEvents}
-            className={`btn h-8 px-2.5 text-[13px] ${showEvents ? 'btn-secondary' : 'btn-ghost'}`}
-            onClick={() => setShowEvents((enabled) => !enabled)}>{fundamentalText('toggleEvents')}</button>}
-        {bars && !!patterns?.length && <button type="button" aria-pressed={showPatterns}
-            className={`btn h-8 px-2.5 text-[13px] ${showPatterns ? 'btn-secondary' : 'btn-ghost'}`}
-            onClick={() => setShowPatterns((enabled) => !enabled)}>{patternText('toggle')}</button>}
-        {menu}
-    </div>;
+    const fullscreenLabel = tw(fullscreen ? 'exitFullScreen' : 'fullScreen');
+    const intervalLabel = (value: ChartInterval) => {
+        if (value === '1d') return t('daily');
+        if (value === '1w') return t('weekly');
+        return value === '1y' ? '1Y' : value;
+    };
+    const tradingViewLabels = {
+        fullScreen: tw('fullScreen'), exitFullScreen: tw('exitFullScreen'), exitFullScreenHint: tw('exitFullScreenHint'),
+    };
 
     return (
         <>
-            <Panel title={t('title')} sub={history
-                ? t(tvSymbol.startsWith('BINANCE:') ? 'historyReference' : 'historySource', { source: history.source })
-                : t('sub')} action={controls}>
-                {bars && studies ? (
-                    <CandleHistoryChart bars={bars} studies={studies} currency={history?.currency}
-                        signalGroups={showSignals ? activeGroups : noSignalGroups}
-                        selectedId={selectedId} onSelectSignal={setSelected} eventGroups={chartEvents}
-                        patternDrawing={patternDrawing} />
-                ) : studies ? (
-                    <TradingViewWidget scriptUrl={scriptUrl} config={{ ...CANDLE_CHART_WIDGET_CONFIG(tvSymbol, locale), studies }} height={CHART_HEIGHT} allowExpand
-                        labels={{ fullScreen: tw('fullScreen'), exitFullScreen: tw('exitFullScreen'), exitFullScreenHint: tw('exitFullScreenHint') }} />
-                ) : (
-                    <div className="tv-frame" style={{ height: CHART_HEIGHT }} />
-                )}
-                {!bars && <FundamentalEventPreview />}
+            <Panel title={t('title')} sub={activeHistory
+                ? t(tvSymbol.startsWith('BINANCE:') ? 'historyReference' : 'historySource', { source: activeHistory.source })
+                : useEmbed ? t('sub') : undefined}>
+                <div ref={frame} className="tv-frame group flex flex-col fullscreen:h-dvh fullscreen:rounded-none">
+                    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-2 py-1.5">
+                        <div role="group" aria-label={t('intervals')} className="flex flex-wrap items-center gap-1">
+                            {CHART_INTERVALS.map((value) => (
+                                <button key={value} type="button" aria-pressed={interval === value}
+                                    className="btn h-8 min-w-9 px-1.5 text-[13px] text-muted-foreground hover:bg-hover hover:text-foreground aria-pressed:bg-brand-soft aria-pressed:text-brand-ink"
+                                    onClick={() => selectInterval(value)}>
+                                    <bdi>{intervalLabel(value)}</bdi>
+                                </button>
+                            ))}
+                        </div>
+                        <div className="flex flex-wrap items-center gap-1">
+                            {!extraInterval && plotted.length > 0 && <button type="button" aria-pressed={showSignals}
+                                className={`btn btn-ghost h-8 px-2.5 text-[13px] ${showSignals ? 'is-on' : ''}`}
+                                onClick={() => setShowSignals((enabled) => !enabled)}>{signalText('show')}</button>}
+                            {!extraInterval && bars && events.length > 0 && <button type="button" aria-pressed={showEvents}
+                                className={`btn btn-ghost h-8 px-2.5 text-[13px] ${showEvents ? 'is-on' : ''}`}
+                                onClick={() => setShowEvents((enabled) => !enabled)}>{fundamentalText('toggleEvents')}</button>}
+                            {!extraInterval && bars && !!patterns?.length && <button type="button" aria-pressed={showPatterns}
+                                className={`btn btn-ghost h-8 px-2.5 text-[13px] ${showPatterns ? 'is-on' : ''}`}
+                                onClick={() => setShowPatterns((enabled) => !enabled)}>{patternText('toggle')}</button>}
+                            {menu}
+                            {(bars || fullscreen) && <button type="button" className="icon-btn"
+                                aria-label={fullscreenLabel} title={fullscreenLabel}
+                                onClick={() => {
+                                    if (fullscreen) void document.exitFullscreen().catch(() => {});
+                                    else void frame.current?.requestFullscreen?.().catch(() => {});
+                                }}>
+                                {fullscreen ? <Minimize2 aria-hidden="true" /> : <Maximize2 aria-hidden="true" />}
+                            </button>}
+                        </div>
+                    </div>
+                    {!studies || (extraInterval && !result) ? (
+                        <div role="status" className="grid h-[560px] place-items-center text-sm text-faint group-fullscreen:flex-1">
+                            {t('loadingHistory')}
+                        </div>
+                    ) : bars ? (
+                        <CandleHistoryChart key={interval} bars={bars} interval={interval} timeZone={activeHistory?.timeZone}
+                            studies={studies} currency={chartCurrency} signalGroups={showSignals ? activeGroups : noSignalGroups}
+                            selectedId={selectedId} onSelectSignal={setSelected} eventGroups={chartEvents} patternDrawing={patternDrawing}
+                            drawings={drawings[interval] ?? noDrawings} onDrawingsChange={updateDrawings} />
+                    ) : useEmbed ? (
+                        <TradingViewWidget scriptUrl={scriptUrl}
+                            config={{ ...CANDLE_CHART_WIDGET_CONFIG(tvSymbol, locale), interval: interval === '1w' ? 'W' : 'D', studies }}
+                            height={CHART_HEIGHT} allowExpand labels={tradingViewLabels} />
+                    ) : (
+                        <div className="empty-state min-h-[320px] py-14 text-center group-fullscreen:flex-1">
+                            <span className="empty-icon"><CandlestickChart className="size-5" /></span>
+                            {extraInterval ? <>
+                                <p role="status">{t(result === 'failed' ? 'historyFailed' : 'intervalUnavailable', { interval: intervalLabel(interval) })}</p>
+                                <button type="button" className="btn btn-ghost mt-2"
+                                    onClick={() => setExtraHistory((previous) => ({ ...previous, [extraInterval]: undefined }))}>
+                                    {t('retryHistory')}
+                                </button>
+                            </> : <>
+                                <h3>{pageText('chartUnavailableTitle')}</h3>
+                                <p className="max-w-80 text-[13px]">{pageText('chartUnavailableBody', { exchange: tvSymbol.split(':')[0] })}</p>
+                                <a href={tradingViewSymbolUrl(tvSymbol)} target="_blank" rel="noopener noreferrer" className="btn btn-ghost mt-2">
+                                    {pageText('openOnTradingView')}
+                                </a>
+                            </>}
+                        </div>
+                    )}
+                    {!bars && <FundamentalEventPreview />}
+                </div>
             </Panel>
-            {showPatterns && <ChartPatternPanel patterns={patterns} selection={bars ? {
+            {showPatterns && <ChartPatternPanel patterns={patterns} selection={daily ? {
                 pattern: selectedPattern,
                 onSelect: selectPattern,
                 candlesAvailable: matchingDrawings.length === selectedPattern?.drawings.length,

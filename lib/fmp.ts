@@ -86,9 +86,12 @@ export function tradingViewExchangeForFmp(exchange?: string | null): string | nu
     return exchanges[exchange?.trim().toUpperCase() ?? ''] ?? null;
 }
 
-// Official FMP US-stock news ingestion example localizes zoneless dates to America/New_York.
-// See API_DOCS.md for the source and the endpoint-specific live verification still required.
-export function fmpNewsTimestamp(value: string): number | null {
+const easternTime = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'America/New_York', year: 'numeric', month: '2-digit', day: '2-digit',
+    hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23',
+});
+
+export function fmpTimestamp(value: string, timeZone: 'America/New_York' | 'UTC'): number | null {
     const date = value.trim().replace(' ', 'T');
     const match = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(Z|[+-]\d{2}:?\d{2})?$/i.exec(date);
     if (!match) return null;
@@ -100,19 +103,19 @@ export function fmpNewsTimestamp(value: string): number | null {
         const instant = Date.parse(date);
         return Number.isFinite(instant) ? instant / 1000 : null;
     }
-    const formatter = new Intl.DateTimeFormat('en-CA', {
-        timeZone: 'America/New_York', year: 'numeric', month: '2-digit', day: '2-digit',
-        hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23',
-    });
+    if (timeZone === 'UTC') return wall / 1000;
     // NY uses UTC-4/-5. Test both, including DST boundaries; choose the earlier instant on a fold.
     for (const offset of [4, 5]) {
         const instant = wall + offset * 3600_000;
-        const fields = Object.fromEntries(formatter.formatToParts(instant).map((p) => [p.type, p.value]));
+        const fields = Object.fromEntries(easternTime.formatToParts(instant).map((p) => [p.type, p.value]));
         const actual = ['year', 'month', 'day', 'hour', 'minute', 'second'].map((key) => Number(fields[key]));
         if (actual.every((part, i) => part === parts[i])) return instant / 1000;
     }
     return null; // Nonexistent local time during the spring DST transition.
 }
+
+// See API_DOCS.md for the zone used in FMP's US-stock news ingestion example.
+export const fmpNewsTimestamp = (value: string) => fmpTimestamp(value, 'America/New_York');
 
 export function normalizeFmpNews(row?: FmpNews | null): MarketNewsArticle | null {
     if (typeof row?.title !== 'string' || !row.title.trim() || typeof row.url !== 'string' || typeof row.publishedDate !== 'string') return null;

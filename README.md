@@ -116,7 +116,7 @@
 
 ## ⏱️ How fresh is the data <a name="data-freshness"></a>
 
-Stock charts use up to one year of daily history from FMP or Yahoo Finance, cached for an hour. The chart switches to the TradingView widget when no history is available and the widget supports the symbol. Quotes, watchlist prices and alerts use FMP coverage:
+Stock charts use up to one year of daily history for 1D and 1W. The 15m, 1h, and 4h views load intraday history from FMP or Yahoo Finance as needed. The 1M and 1Y views group daily candles into calendar months and years using up to five calendar years of history. When daily history is unavailable, the 1D and 1W views use the TradingView widget for supported symbols. Quotes, watchlist prices and alerts use FMP coverage:
 
 | | Quotes | Price alerts | Cost |
 |---|---|---|---|

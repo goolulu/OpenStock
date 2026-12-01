@@ -1,5 +1,4 @@
 import { Suspense } from "react";
-import { CandlestickChart } from "lucide-react";
 import { getLocale, getTranslations } from "next-intl/server";
 import TradingViewWidget from "@/components/TradingViewWidget";
 import StockHeader, { StockHeaderSkeleton } from "@/components/stocks/StockHeader";
@@ -7,13 +6,11 @@ import StockSentimentCard from "@/components/stocks/StockSentimentCard";
 import AlphaiNewsCard from "@/components/stocks/AlphaiNewsCard";
 import StockChart from "@/components/stocks/StockChart";
 import { getChartHistory } from "@/lib/services/chart-history";
-import TradeSignalPanel from "@/components/stocks/TradeSignalPanel";
 import { requireUserIdForRead } from "@/lib/better-auth/auth";
 import { readTradeSignals } from "@/lib/services/trade-signals";
 import { readChartPatterns } from "@/lib/services/chart-patterns";
-import ChartPatternPanel from "@/components/stocks/ChartPatternPanel";
 import { readFundamentalAnalyses } from "@/lib/services/fundamental-analyses";
-import { FundamentalResearch, FundamentalSummary, FundamentalEventPreview } from "@/components/stocks/FundamentalResearch";
+import { FundamentalResearch, FundamentalSummary } from "@/components/stocks/FundamentalResearch";
 import Panel from "@/components/Panel";
 import {
     TECHNICAL_ANALYSIS_WIDGET_CONFIG,
@@ -24,7 +21,7 @@ import { getStockSentimentInsights } from '@/lib/actions/adanos.actions';
 import { getAlphaiTickerNews } from '@/lib/actions/alphai.actions';
 import { getStockMetrics, getTradingViewExchange } from '@/lib/actions/fmp.actions';
 import { hasFmpCompanyData } from '@/lib/markets';
-import { formatSymbolForTradingView, isChartEmbeddable, qualifyTradingViewSymbol, tradingViewSymbolUrl } from '@/lib/utils';
+import { formatSymbolForTradingView, qualifyTradingViewSymbol } from '@/lib/utils';
 import type { Locale } from '@/i18n/config';
 
 const scriptUrl = `https://s3.tradingview.com/external-embedding/embed-widget-`;
@@ -91,29 +88,8 @@ async function StockPriceChart({ symbol, tvSymbol }: { symbol: string; tvSymbol:
         getChartHistory(symbol), readTradeSignals(userId, symbol).catch(() => null),
         readChartPatterns(userId, symbol).catch(() => null),
     ]);
-    if (history || isChartEmbeddable(tvSymbol)) {
-        return <StockChart key={symbol} tvSymbol={tvSymbol} scriptUrl={`${scriptUrl}advanced-chart.js`}
-            history={history ?? undefined} signals={signals} patterns={patterns} />;
-    }
-
-    const t = await getTranslations('StockPage');
-    return (
-        <>
-            <Panel title={t('chartTitle')} sub={t('chartUnavailableSub')}>
-                <div className="empty-state py-14">
-                    <span className="empty-icon"><CandlestickChart className="size-5" /></span>
-                    <h3>{t('chartUnavailableTitle')}</h3>
-                    <p className="max-w-80 text-[13px]">{t('chartUnavailableBody', { exchange: tvSymbol.split(':')[0] })}</p>
-                    <a href={tradingViewSymbolUrl(tvSymbol)} target="_blank" rel="noopener noreferrer" className="btn btn-ghost mt-2">
-                        {t('openOnTradingView')}
-                    </a>
-                </div>
-                <FundamentalEventPreview />
-            </Panel>
-            <TradeSignalPanel signals={signals} />
-            <ChartPatternPanel patterns={patterns} />
-        </>
-    );
+    return <StockChart key={symbol} symbol={symbol} tvSymbol={tvSymbol} scriptUrl={`${scriptUrl}advanced-chart.js`}
+        history={history ?? undefined} signals={signals} patterns={patterns} />;
 }
 
 export default async function StockDetails({ params }: StockDetailsPageProps) {
