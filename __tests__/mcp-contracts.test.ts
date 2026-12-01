@@ -32,6 +32,19 @@ describe('MCP input contracts', () => {
         expect(decodeAlertCursor(Buffer.from(JSON.stringify(data)).toString('base64url'))).toEqual(data);
         expect(() => decodeAlertCursor(Buffer.from(JSON.stringify({ ...data, userId: 'victim' })).toString('base64url'))).toThrow();
     });
+    it('normalizes trade analysis time and requires an explicit currency for price levels', () => {
+        const signal = { symbol: ' aapl ', direction: 'BUY', timeframe: '1d', analyzedAt: '2026-11-30T15:00:00+08:00',
+            rationale: ' Breakout setup ', idempotencyKey: 'analysis-1' };
+        const schema = TOOL_SCHEMAS.save_trade_signal;
+        expect(schema.parse({ ...signal, stopLoss: 195, currency: 'usd' })).toMatchObject({
+            symbol: 'AAPL', analyzedAt: '2026-11-30T07:00:00.000Z', rationale: 'Breakout setup', stopLoss: 195, currency: 'USD',
+        });
+        for (const change of [{ entryPrice: 200 }, { timeframe: 'daily' }, { rationale: ' ' }, { barTime: '2026-11-31' },
+            { analyzedAt: '2026-11-30T15:00:00' }, { analyzedAt: '2026-11-30T15:00:00+99:00' },
+            { direction: 'SHORT' }, { takeProfit: -1, currency: 'USD' }, { userId: 'other-user' }]) {
+            expect(schema.safeParse({ ...signal, ...change }).success).toBe(false);
+        }
+    });
     it('does not expose internal exception details', () => {
         expect(JSON.stringify(toolFailure(new Error('mongodb://secret')))).not.toContain('secret');
     });

@@ -12,8 +12,8 @@ if [[ ! -r "$release_path/.env" ]]; then
 fi
 
 # A stable project name ensures each release updates the existing service.
-# Use the image tag and build settings saved with this release.
-unset OPENSTOCK_IMAGE OPENSTOCK_NPM_REGISTRY NEXT_PUBLIC_OPENSTOCK_DATA_MODE
+# Use the image tag, host port and build settings saved with this release.
+unset OPENSTOCK_IMAGE OPENSTOCK_PORT OPENSTOCK_NPM_REGISTRY NEXT_PUBLIC_OPENSTOCK_DATA_MODE
 compose=(docker compose --project-name openstock --env-file "$release_path/.env"
     --project-directory "$release_path" -f "$release_path/docker-compose.yml")
 

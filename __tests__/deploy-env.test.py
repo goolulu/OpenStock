@@ -54,6 +54,21 @@ class DeploymentEnvironment(unittest.TestCase):
         self.assertIn('APP_FMP_API_BASE_URL: ${{ vars.FMP_API_BASE_URL }}', workflow)
         self.assertNotIn('APP_DEPLOY_SSH_KEY', workflow)
 
+    def test_openstock_port_is_optional_and_validated_before_ssh(self):
+        settings = self.settings()
+        result = self.render(settings)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn('OPENSTOCK_PORT=', result.stdout)
+        for port in ('0', '65536', '-1', '8081:3000', 'not-a-port'):
+            with self.subTest(port=port):
+                result = self.render({**settings, 'APP_OPENSTOCK_PORT': port})
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn('OPENSTOCK_PORT', result.stderr)
+                self.assertEqual(result.stdout, '')
+
+        workflow = (ROOT / '.github/workflows/docker-image.yml').read_text()
+        self.assertIn('APP_OPENSTOCK_PORT: ${{ vars.OPENSTOCK_PORT }}', workflow)
+
     def test_compose_parses_the_generated_environment_exactly(self):
         compose = os.environ.get('COMPOSE_TEST_BINARY')
         if not compose:
@@ -68,11 +83,12 @@ class DeploymentEnvironment(unittest.TestCase):
                 out.write(rendered.stdout)
             shutil.copy(ROOT / 'docker-compose.yml', Path(directory) / 'docker-compose.yml')
             compose_args = [compose, '--project-directory', directory, '--env-file', str(env_file), 'config']
-            release_vars = {'OPENSTOCK_IMAGE', 'OPENSTOCK_NPM_REGISTRY', 'NEXT_PUBLIC_OPENSTOCK_DATA_MODE'}
+            release_vars = {'OPENSTOCK_IMAGE', 'OPENSTOCK_PORT', 'OPENSTOCK_NPM_REGISTRY', 'NEXT_PUBLIC_OPENSTOCK_DATA_MODE'}
             compose_env = {key: value for key, value in os.environ.items() if key not in release_vars}
             result = subprocess.run([*compose_args, '--format', 'json'], env=compose_env, text=True, capture_output=True)
             self.assertEqual(result.returncode, 0, result.stderr)
             config = json.loads(result.stdout)['services']['openstock']
+            self.assertEqual([(str(port['published']), port['target']) for port in config['ports']], [('3000', 3000)])
             # config escapes dollars for safe re-serialization; --environment exposes decoded values.
             self.assertEqual(config['environment']['FMP_API_KEY'], settings['APP_FMP_API_KEY'].replace('$', '$$'))
             environment = subprocess.run([*compose_args, '--environment'], env=compose_env, text=True, capture_output=True)
@@ -93,6 +109,7 @@ class DeploymentEnvironment(unittest.TestCase):
             rendered = self.render({
                 **settings,
                 'APP_OPENSTOCK_IMAGE': RELEASE_IMAGE,
+                'APP_OPENSTOCK_PORT': '8081',
                 'APP_OPENSTOCK_NPM_REGISTRY': 'https://npm.example.test/',
                 'APP_NEXT_PUBLIC_OPENSTOCK_DATA_MODE': 'realtime',
             })
@@ -102,6 +119,7 @@ class DeploymentEnvironment(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stderr)
             config = json.loads(result.stdout)['services']['openstock']
             self.assertEqual(config['image'], RELEASE_IMAGE)
+            self.assertEqual([(str(port['published']), port['target']) for port in config['ports']], [('8081', 3000)])
             self.assertEqual(config['build']['args'], {
                 'NEXT_PUBLIC_OPENSTOCK_DATA_MODE': 'realtime',
                 'OPENSTOCK_NPM_REGISTRY': 'https://npm.example.test/',
@@ -129,6 +147,7 @@ class DeploymentEnvironment(unittest.TestCase):
                 '#!/usr/bin/env python3\n'
                 'import json, os, sys\n'
                 'assert "OPENSTOCK_IMAGE" not in os.environ\n'
+                'assert "OPENSTOCK_PORT" not in os.environ\n'
                 'assert "OPENSTOCK_NPM_REGISTRY" not in os.environ\n'
                 'assert "NEXT_PUBLIC_OPENSTOCK_DATA_MODE" not in os.environ\n'
                 'args = sys.argv[1:]\n'
@@ -168,6 +187,7 @@ class DeploymentEnvironment(unittest.TestCase):
                         'IMAGE_MISSING': str(int(missing)),
                         'BUILD_EXIT': str(build_exit),
                         'OPENSTOCK_IMAGE': 'openstock:stale-shell-tag',
+                        'OPENSTOCK_PORT': '3000',
                         'OPENSTOCK_NPM_REGISTRY': 'https://stale-shell.test/',
                         'NEXT_PUBLIC_OPENSTOCK_DATA_MODE': 'stale-shell-mode',
                     }

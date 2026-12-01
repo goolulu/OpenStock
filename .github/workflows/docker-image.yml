@@ -43,6 +43,7 @@ jobs:
           APP_MONGODB_AUTH_SOURCE: ${{ vars.MONGODB_AUTH_SOURCE || 'admin' }}
           APP_BETTER_AUTH_SECRET: ${{ secrets.BETTER_AUTH_SECRET }}
           APP_BETTER_AUTH_URL: ${{ vars.BETTER_AUTH_URL }}
+          APP_OPENSTOCK_PORT: ${{ vars.OPENSTOCK_PORT }}
           APP_OPENSTOCK_IMAGE: openstock:${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
           APP_OPENSTOCK_NPM_REGISTRY: ${{ vars.OPENSTOCK_NPM_REGISTRY || 'https://registry.npmmirror.com/' }}
           APP_FMP_API_KEY: ${{ secrets.FMP_API_KEY }}

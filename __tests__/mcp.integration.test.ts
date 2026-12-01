@@ -6,7 +6,13 @@ import { createServer, type Server } from 'node:http';
 import { once } from 'node:events';
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
 
-const flags = vi.hoisted(() => ({ alertsEnabled: true, userId: '', unauthorized: false }));
+const flags = vi.hoisted(() => ({ alertsEnabled: true, userId: '', unauthorized: false, chartHistoryAvailable: true }));
+const chartBars = vi.hoisted(() => [
+    { time: '2026-11-23', open: 100, high: 103, low: 99, close: 102, volume: 10 },
+    { time: '2026-11-24', open: 102, high: 104, low: 96, close: 101, volume: 20 },
+    { time: '2026-11-27', open: 101, high: 110, low: 100, close: 108, volume: 30 },
+    { time: '2026-11-30', open: 108, high: 112, low: 106, close: 110, volume: 25 },
+]);
 vi.mock('@/database/mongoose', async () => {
     const { default: mongo } = await import('mongoose');
     return { connectToDatabase: async () => mongo, isWorkersRuntime: () => false };
@@ -17,10 +23,15 @@ vi.mock('@/lib/better-auth/auth', () => ({
     requireUserIdForRead: async () => flags.userId,
 }));
 vi.mock('@/lib/market-data', () => ({ get alertsEnabled() { return flags.alertsEnabled; } }));
+vi.mock('@/lib/services/chart-history', () => ({
+    getChartHistory: async (symbol: string) => flags.chartHistoryAvailable && symbol === 'AAPL'
+        ? { bars: chartBars, source: 'FMP', currency: 'USD' } : null,
+}));
 vi.mock('next-intl/server', () => ({ getTranslations: async () => (key: string) => key }));
 vi.mock('@/i18n/errors', () => ({ getErrorTranslator: async () => (key: string) => key }));
 
 import { issueToken, listTokens, revokeToken, tokenDigest, authenticateMcp } from '@/lib/mcp/tokens';
+import { MCP_SCOPES } from '@/lib/mcp/scopes';
 import { mcpTokenModel } from '@/database/models/mcp-token.model';
 import { createMcpToken, getMcpTokens, revokeMcpToken } from '@/lib/actions/mcp-tokens.actions';
 import { ensureWatchlistItem, readWatchlist, createGroup, readGroups, ensureGroupItem } from '@/lib/services/watchlist';
@@ -32,6 +43,9 @@ import { getUserWatchlist } from '@/lib/actions/watchlist.actions';
 import { getUserAlerts } from '@/lib/actions/alert.actions';
 import { POST, GET, OPTIONS } from '@/app/api/mcp/route';
 import { consumeMcpBudget } from '@/lib/mcp/rate-limit';
+import { readTradeSignals } from '@/lib/services/trade-signals';
+import { readFundamentalAnalyses } from '@/lib/services/fundamental-analyses';
+import { readChartPatterns } from '@/lib/services/chart-patterns';
 
 let instance: MongoMemoryServer;
 let http: Server;
@@ -68,6 +82,7 @@ afterAll(async () => { http?.close(); if (http?.listening) await once(http, 'clo
 beforeEach(async () => {
     vi.restoreAllMocks();
     flags.alertsEnabled = true; flags.userId = alice.toHexString(); flags.unauthorized = false;
+    flags.chartHistoryAvailable = true;
     process.env.BETTER_AUTH_URL = 'https://openstock.example';
     delete process.env.MCP_ALLOWED_ORIGINS;
     for (const collection of await mongoose.connection.db!.listCollections().toArray()) {
@@ -81,7 +96,7 @@ async function clientFor(token: string) {
     await client.connect(new StreamableHTTPClientTransport(new URL(`${endpoint}/api/mcp`), { requestInit: { headers: { authorization: `Bearer ${token}` } } }));
     return client;
 }
-const allScopes = ['watchlist:read', 'watchlist:create', 'alerts:read', 'alerts:create'];
+const allScopes = [...MCP_SCOPES];
 function rpc(token: string, body: unknown, headers: Record<string, string> = {}) {
     return fetch(`${endpoint}/api/mcp`, {
         method: 'POST', headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json', accept: 'application/json, text/event-stream', 'mcp-protocol-version': '2025-11-25', ...headers },
@@ -90,12 +105,131 @@ function rpc(token: string, body: unknown, headers: Record<string, string> = {})
 }
 
 describe('Streamable HTTP route with official client and real MongoDB', () => {
-    it('discovers exactly seven authorized tools and creates data visible on the website', async () => {
-        const issued = await createMcpToken({ name: 'AI', scopes: allScopes as never });
+    it('reads the stock chart candles with inclusive filters, chronological results and weekly aggregation', async () => {
+        const readOnly = await issueToken(String(alice), { name: 'Candles', scopes: ['market:read'] });
+        const client = await clientFor(readOnly.token);
+        try {
+            expect((await client.listTools()).tools.map(({ name }) => name)).toEqual(['get_candles']);
+            const read = (input: Record<string, unknown>) => client.callTool({ name: 'get_candles', arguments: input });
+            expect((await read({ symbol: ' aapl ', timeframe: '1d', from: '2026-11-23', to: '2026-11-27', limit: 2 }))
+                .structuredContent).toMatchObject({
+                symbol: 'AAPL', timeframe: '1d', source: 'FMP', currency: 'USD',
+                bars: chartBars.slice(1, 3), hasMore: true,
+            });
+            expect((await read({ symbol: 'AAPL', timeframe: '1w' })).structuredContent).toMatchObject({
+                symbol: 'AAPL', timeframe: '1w', source: 'FMP', currency: 'USD', hasMore: false,
+                bars: [
+                    { time: '2026-11-23', open: 100, high: 110, low: 96, close: 108, volume: 60 },
+                    chartBars[3],
+                ],
+            });
+            expect((await read({ symbol: 'AAPL', timeframe: '1d', from: '2026-11-30', to: '2026-11-23' })).isError)
+                .toBe(true);
+            expect((await read({ symbol: 'AAPL', timeframe: '1d', from: '2026-11-28', to: '2026-11-29' }))
+                .structuredContent).toMatchObject({ bars: [], hasMore: false });
+            expect((await read({ symbol: 'MSFT', timeframe: '1d' })).structuredContent)
+                .toMatchObject({ error: { code: 'NOT_FOUND' } });
+            const denied = await rpc(readOnly.token, {
+                jsonrpc: '2.0', id: 1, method: 'tools/call',
+                params: { name: 'save_chart_pattern', arguments: { symbol: 'AAPL' } },
+            });
+            expect((await denied.json()).result.structuredContent.error.code).toBe('FORBIDDEN');
+        } finally { await client.close(); }
+    });
+
+    it('validates candle anchors and currency, and saves chart patterns privately with idempotent retries', async () => {
+        const writer = await issueToken(String(alice), { name: 'Patterns', scopes: ['patterns:create'] });
+        const client = await clientFor(writer.token);
+        try {
+            expect((await client.listTools()).tools.map(({ name }) => name)).toEqual(['save_chart_pattern']);
+            const input = {
+                symbol: ' aapl ', timeframe: '1d', label: 'Rising support', note: 'Watch the next close', currency: 'USD',
+                drawings: [
+                    { type: 'trend_line', start: { time: '2026-11-23', price: 99 }, end: { time: '2026-11-27', price: 100 } },
+                    { type: 'price_zone', startTime: '2026-11-23', endTime: '2026-11-30', low: 109, high: 110 },
+                    { type: 'candle_range', startTime: '2026-11-24', endTime: '2026-11-27' },
+                ],
+                idempotencyKey: 'pattern-1',
+            };
+            const save = (args: Record<string, unknown>) => client.callTool({ name: 'save_chart_pattern', arguments: args });
+            const missingAnchor = { type: 'candle_range', startTime: '2026-11-25', endTime: '2026-11-27' };
+            expect((await save({ ...input, drawings: [missingAnchor] })).isError).toBe(true);
+            expect((await save({ ...input, currency: 'EUR' })).isError).toBe(true);
+            expect((await save({ ...input, userId: String(bob) })).isError).toBe(true);
+            expect(await readChartPatterns(String(alice), 'AAPL')).toEqual([]);
+            const [first, retry] = await Promise.all([save(input), save(input)]);
+            expect(first.isError).not.toBe(true);
+            expect(retry.isError).not.toBe(true);
+            const saved = await readChartPatterns(String(alice), 'AAPL');
+            expect(saved).toHaveLength(1);
+            expect(saved[0]).toMatchObject({ symbol: 'AAPL', label: input.label, drawings: input.drawings, currency: 'USD' });
+            expect([first.structuredContent, retry.structuredContent]).toEqual(expect.arrayContaining([
+                expect.objectContaining({ pattern: expect.objectContaining({ id: saved[0].id }), replayed: false, stockPath: '/stocks/AAPL' }),
+                expect.objectContaining({ pattern: expect.objectContaining({ id: saved[0].id }), replayed: true, stockPath: '/stocks/AAPL' }),
+            ]));
+            expect(JSON.stringify(first.structuredContent)).not.toMatch(/userId|idempotencyKey|requestHash/);
+            expect(await readChartPatterns(String(bob), 'AAPL')).toEqual([]);
+            expect(await readChartPatterns(String(alice), 'MSFT')).toEqual([]);
+            flags.chartHistoryAvailable = false;
+            expect((await save(input)).structuredContent).toMatchObject({ replayed: true });
+            expect((await save({ ...input, label: 'A different drawing' })).structuredContent)
+                .toMatchObject({ error: { code: 'IDEMPOTENCY_CONFLICT' } });
+            flags.chartHistoryAvailable = true;
+            const weekly = await save({
+                ...input, timeframe: '1w', currency: undefined, idempotencyKey: 'pattern-2',
+                drawings: [{ type: 'candle_range', startTime: '2026-11-23', endTime: '2026-11-30' }],
+            });
+            expect(weekly.isError).not.toBe(true);
+            expect(weekly.structuredContent).toMatchObject({ pattern: { timeframe: '1w' }, replayed: false });
+        } finally { await client.close(); }
+    });
+
+    it('saves independent, private fundamental snapshots and replays concurrent retries', async () => {
+        const [writer, oldToken] = await Promise.all([
+            issueToken(String(alice), { name: 'Fundamentals', scopes: ['fundamentals:create'] }),
+            issueToken(String(alice), { name: 'Existing token', scopes: ['signals:create'] }),
+        ]);
+        const body = {
+            symbol: ' aapl ', analyzedAt: '2026-11-29T12:00:00+08:00', thesis: 'Initial analysis',
+            event: { kind: 'EARNINGS', date: '2026-10-29', title: 'Earnings', summary: 'Event summary' },
+            sources: [{ label: 'Filing', url: 'https://www.sec.gov/example' }],
+            idempotencyKey: 'analysis-1',
+        };
+        const deny = await rpc(oldToken.token, {
+            jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'save_fundamental_analysis', arguments: body },
+        });
+        expect((await deny.json()).result.structuredContent.error.code).toBe('FORBIDDEN');
+        const client = await clientFor(writer.token);
+        try {
+            expect((await client.listTools()).tools.map(({ name }) => name)).toEqual(['save_fundamental_analysis']);
+            const save = (args: Record<string, unknown>) => client.callTool({
+                name: 'save_fundamental_analysis', arguments: args,
+            });
+            const outcomes = await Promise.all([save(body), save(body)]);
+            expect(outcomes.map(({ structuredContent }) =>
+                (structuredContent as { replayed: boolean } | undefined)?.replayed).sort()).toEqual([false, true]);
+            expect(outcomes[0].structuredContent).toMatchObject({
+                stockPath: '/stocks/AAPL', analysis: { symbol: 'AAPL', event: { date: '2026-10-29' } },
+            });
+            expect((await save({ ...body, thesis: 'Different content' })).structuredContent)
+                .toMatchObject({ error: { code: 'IDEMPOTENCY_CONFLICT' } });
+            const latest = await save({ ...body, event: undefined, analyzedAt: '2026-11-30T00:00:00Z',
+                thesis: 'Latest review', idempotencyKey: 'analysis-2' });
+            expect(latest.isError).not.toBe(true);
+            const analyses = await readFundamentalAnalyses(String(alice), 'AAPL');
+            expect(analyses.map((row) => row.thesis)).toEqual(['Latest review', 'Initial analysis']);
+            expect(analyses[0].event).toBeUndefined();
+            expect(analyses[1].sources).toEqual(body.sources);
+            expect(await readFundamentalAnalyses(String(bob), 'AAPL')).toEqual([]);
+            expect(await readFundamentalAnalyses(String(alice), 'MSFT')).toEqual([]);
+        } finally { await client.close(); }
+    });
+    it('discovers all eleven authorized tools and creates data visible on the website', async () => {
+        const issued = await createMcpToken({ name: 'AI', scopes: allScopes });
         if (!issued.success) throw new Error(issued.error);
         const client = await clientFor(issued.token);
         try {
-            expect((await client.listTools()).tools).toHaveLength(7);
+            expect((await client.listTools()).tools).toHaveLength(11);
             const added = await client.callTool({ name: 'add_to_watchlist', arguments: { symbol: 'AAPL', company: 'Apple' } });
             expect(added.isError).not.toBe(true);
             expect((await getUserWatchlist())[0].company).toBe('Apple');
@@ -115,6 +249,49 @@ describe('Streamable HTTP route with official client and real MongoDB', () => {
             expect(response.headers.get('www-authenticate')).toContain('Bearer');
             expect(response.headers.get('cache-control')).toBe('no-store');
         } finally { await client.close(); }
+    });
+    it('saves private signals through MCP in cached mode and deduplicates retries', async () => {
+        flags.alertsEnabled = false;
+        const [writer, retryWriter, reader] = await Promise.all([
+            issueToken(String(alice), { name: 'Signals', scopes: ['signals:create'] }),
+            issueToken(String(alice), { name: 'Signals retry', scopes: ['signals:create'] }),
+            issueToken(String(alice), { name: 'Read', scopes: ['watchlist:read'] }),
+        ]);
+        const clients = await Promise.all([clientFor(writer.token), clientFor(retryWriter.token)]);
+        try {
+            expect((await clients[0].listTools()).tools.map((tool) => tool.name)).toEqual(['save_trade_signal']);
+            const args = {
+                symbol: ' aapl ', direction: 'BUY', timeframe: '1d', barTime: '2026-11-27', analyzedAt: '2026-11-30T15:00:00+08:00',
+                rationale: 'Daily close above resistance', entryPrice: 200, currency: 'USD', idempotencyKey: 'signal-1',
+            };
+            const denied = await rpc(reader.token, {
+                jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'save_trade_signal', arguments: args },
+            });
+            expect((await denied.json()).result.structuredContent.error.code).toBe('FORBIDDEN');
+            const results = await Promise.all(clients.map((client) =>
+                client.callTool({ name: 'save_trade_signal', arguments: args })));
+            for (const result of results) {
+                expect(result.isError).not.toBe(true);
+                expect(result.structuredContent).toMatchObject({ stockPath: '/stocks/AAPL' });
+            }
+            const signals = await readTradeSignals(String(alice), 'AAPL');
+            expect(signals).toHaveLength(1);
+            expect(signals[0]).toMatchObject({ direction: 'BUY', barTime: '2026-11-27', analyzedAt: '2026-11-30T07:00:00.000Z', entryPrice: 200 });
+            expect(results.map((result) => result.structuredContent)).toEqual(expect.arrayContaining([
+                expect.objectContaining({ signal: expect.objectContaining({ id: signals[0].id }), replayed: true }),
+                expect.objectContaining({ signal: expect.objectContaining({ id: signals[0].id }), replayed: false }),
+            ]));
+            expect(JSON.stringify(results)).not.toMatch(/userId|requestHash|idempotencyKey/);
+            expect(await readTradeSignals(String(bob), 'AAPL')).toEqual([]);
+            expect(await readTradeSignals(String(alice), 'MSFT')).toEqual([]);
+            const older = await clients[0].callTool({ name: 'save_trade_signal', arguments: {
+                ...args, idempotencyKey: 'older-signal', analyzedAt: '2026-11-29T15:00:00+08:00', direction: 'HOLD',
+            } });
+            expect(older.isError).not.toBe(true);
+            expect((await readTradeSignals(String(alice), 'AAPL')).map((signal) => signal.direction)).toEqual(['BUY', 'HOLD']);
+            const conflict = await clients[0].callTool({ name: 'save_trade_signal', arguments: { ...args, direction: 'SELL' } });
+            expect(conflict.structuredContent).toMatchObject({ error: { code: 'IDEMPOTENCY_CONFLICT' } });
+        } finally { await Promise.all(clients.map((client) => client.close())); }
     });
     it('filters read-only scopes, denies direct hidden calls and permits creation-only tokens', async () => {
         const token = await issueToken(String(alice), { name: 'Read', scopes: ['watchlist:read'] });

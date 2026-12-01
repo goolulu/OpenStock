@@ -9,6 +9,10 @@ import { DEFAULT_MCP_SCOPES, MCP_SCOPES, type McpScope, type TokenMetadata } fro
 const labels = {
     'watchlist:read': 'readWatchlist', 'watchlist:create': 'createWatchlist',
     'alerts:read': 'readAlerts', 'alerts:create': 'createAlerts',
+    'signals:create': 'saveSignals',
+    'fundamentals:create': 'saveFundamentals',
+    'market:read': 'readCandles',
+    'patterns:create': 'saveChartPatterns',
 } as const satisfies Record<McpScope, string>;
 
 export default function McpTokenPanel({ initialTokens }: { initialTokens: TokenMetadata[] | null }) {

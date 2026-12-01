@@ -89,7 +89,7 @@
 - Search every exchange FMP covers with **⌘K**, and keep stocks open as browser-style tabs.
 
 **Stock pages**
-- TradingView candles with drawing tools (trend lines, Fibonacci, shapes, text) and fullscreen.
+- TradingView Lightweight Charts with daily and weekly candles, available volume and fullscreen. Where historical prices are unavailable, supported symbols fall back to the TradingView widget with its drawing tools.
 - Pick indicators once (SMA, EMA, Bollinger Bands, VWAP, RSI, MACD, Stochastic, ATR) and they stay on every chart.
 - Financials, technicals, the company profile and the dividend yield.
 - Sentiment from Reddit, X, news and Polymarket (with an Adanos key).
@@ -116,7 +116,7 @@
 
 ## ⏱️ How fresh is the data <a name="data-freshness"></a>
 
-Charts come from TradingView: live for most markets, end of day for some. Quotes, watchlist prices and alerts come from FMP:
+Stock charts use up to one year of daily history from FMP or Yahoo Finance, cached for an hour. The chart switches to the TradingView widget when no history is available and the widget supports the symbol. Quotes, watchlist prices and alerts use FMP coverage:
 
 | | Quotes | Price alerts | Cost |
 |---|---|---|---|
@@ -124,7 +124,7 @@ Charts come from TradingView: live for most markets, end of day for some. Quotes
 | **OpenStock Cloud** (coming soon) | Every 15 seconds | By email | $5 a month |
 | **Self-hosted** | Every hour, or every 15 seconds with `NEXT_PUBLIC_OPENSTOCK_DATA_MODE=realtime` and your own FMP key and suitable plan | By email, in realtime mode | App is free; data plan may cost extra |
 
-FMP refresh intervals describe application caching, not an exchange real-time guarantee. Data access and licensing depend on your FMP plan. Crypto quotes are FMP **USD reference prices**; charts retain Binance USDT pairs. Saudi and Polish prices still come from Yahoo Finance, delayed.
+FMP refresh intervals describe application caching, not an exchange real-time guarantee. Data access and licensing depend on your FMP plan. Programmable crypto charts and crypto quotes use **USD reference prices**. TradingView fallback charts keep Binance USDT pairs. Saudi and Polish quotes still come from Yahoo Finance, delayed.
 
 ## ⚙️ Tech stack <a name="tech-stack"></a>
 
@@ -192,6 +192,8 @@ Runs OpenStock in Docker and connects to MongoDB installed on the host. Start an
 3. Start it: `docker compose up -d --build`
 4. Open http://localhost:3000
 
+Set `OPENSTOCK_PORT` in `.env` to publish OpenStock on a different host port, for example `OPENSTOCK_PORT=8080`. Set `BETTER_AUTH_URL` to the URL users open, including the port when they access it directly.
+
 The image build uses `NEXT_PUBLIC_OPENSTOCK_DATA_MODE` and `OPENSTOCK_NPM_REGISTRY` from `.env`. Application secrets are read at runtime. Database storage, users, startup and backups are managed on the host.
 
 If upgrading from the previous bundled MongoDB service, migrate any required data to the host database before switching. Existing MongoDB containers and volumes are not automatically migrated or deleted by this configuration change.
@@ -221,6 +223,7 @@ Optional **Actions variables**:
 | `DEPLOY_HOST` | `117.72.25.116` |
 | `DEPLOY_PORT` | `22` |
 | `DEPLOY_PATH` | `/opt/openstock` |
+| `OPENSTOCK_PORT` | `3000` (the Docker Compose host port) |
 | `MONGODB_HOST` | `host.docker.internal`; a hostname or IP address without a scheme or port |
 | `MONGODB_PORT` | `27017` |
 | `MONGODB_DATABASE` | `openstock`; application database |
@@ -240,7 +243,7 @@ Prepare the Linux server once:
 
 1. Install Bash, tar, Docker Engine, Buildx and the Compose plugin. Allow the SSH deployment user to run Docker without an interactive `sudo` prompt, and give that user ownership of the deployment directory. Reserve memory and disk space for the application build and release images. Configure a Docker Hub mirror if the server needs one.
 2. Configure the GitHub Secrets and Variables above. Set up host MongoDB access as described above; the database remains managed by the host.
-3. Allow the runner to reach the SSH port, and configure access to the application through port 3000 or your reverse proxy.
+3. Allow the runner to reach the SSH port, and configure access to the application through the host port set by `OPENSTOCK_PORT` or through your reverse proxy.
 4. Push to `main`, or select **Actions → Deploy with Docker Compose → Run workflow** on `main`.
 
 The script builds the release image before it updates the `openstock` Compose project. It reuses the image when the release tag is already available locally. Compose starts it with `--no-build --pull never`. The script waits for `/sign-in` to return HTTP 200 and verifies MongoDB connectivity from inside the application container. Failures after replacement require manual recovery. `/opt/openstock/last-successful-release` records the most recent successful release path. To redeploy a retained release, run `bash <release-path>/scripts/deploy-compose.sh /opt/openstock`. Releases from the image-upload workflow require their tagged local image.
@@ -346,8 +349,8 @@ __tests__/        Vitest tests
 ## 📡 How it works <a name="data--integrations"></a>
 
 - **FMP**: search, quotes, company profiles and news. Responses are cached and shared (for an hour, or 15 seconds in realtime mode), with a five-second timeout, at most two concurrent requests and failure cooldown, so a slow upstream never hangs a page.
-- **TradingView**: the chart, heatmap, financials, technicals and profile widgets.
-- **Yahoo Finance**: delayed quotes for Saudi Arabia and Poland on the dashboard, stock pages and watchlist.
+- **TradingView**: Lightweight Charts renders stock candles. The embedded widgets provide the chart fallback, heatmap, financials, technicals and company profiles.
+- **Yahoo Finance**: daily chart history and delayed quotes for Saudi Arabia and Poland on the dashboard, stock pages and watchlist.
 - **Adanos** (optional): the sentiment card.
 - **AlphAI** (optional): the scored news card.
 - **Better Auth with MongoDB**: accounts and sessions. Pages and server actions check the session on the server; the middleware only redirects signed-out visitors.
