@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { normalizeListName, normalizeSymbol } from '@/lib/watchlist-lists';
+import { chartPatternCurrencyIsValid, chartPatternFields } from '@/lib/chart-patterns';
 
 import { MCP_SCOPES, type McpScope } from '@/lib/mcp/scopes';
 export { MCP_SCOPES, DEFAULT_MCP_SCOPES, type McpScope, type TokenMetadata } from '@/lib/mcp/scopes';
@@ -12,6 +13,14 @@ const symbol = z.string().transform((value, ctx) => {
     return z.NEVER;
 });
 const company = z.string().transform((value) => value.trim().slice(0, 120)).optional();
+export const SIGNAL_DIRECTIONS = ['BUY', 'SELL', 'HOLD'] as const;
+export const SIGNAL_TIMEFRAMES = ['1m', '5m', '15m', '30m', '1h', '4h', '1d', '1w', '1mo'] as const;
+const signalPrice = z.number().finite().positive().optional();
+const analysisTime = z.iso.datetime({ offset: true })
+    .refine((value) => Number.isFinite(Date.parse(value)), 'Invalid analysis time')
+    .transform((value) => new Date(value).toISOString());
+export const FUNDAMENTAL_EVENT_KINDS = ['EARNINGS', 'GUIDANCE', 'OTHER'] as const;
+const shortText = z.string().trim().min(1).max(160);
 const cursorData = z.strictObject({ createdAt: z.iso.datetime(), id: z.string().regex(/^[a-f\d]{24}$/i) });
 export function decodeAlertCursor(value: string) {
     if (!/^[A-Za-z0-9_-]+$/.test(value) || value.length > 512) throw new Error('Invalid cursor');
@@ -40,16 +49,70 @@ export const TOOL_SCHEMAS = {
         symbol, targetPrice: z.number().finite().positive(), condition: z.enum(['ABOVE', 'BELOW']),
         idempotencyKey: z.string().min(1).max(128),
     }),
+    save_trade_signal: z.strictObject({
+        symbol,
+        direction: z.enum(SIGNAL_DIRECTIONS),
+        timeframe: z.enum(SIGNAL_TIMEFRAMES),
+        barTime: z.iso.date().describe('For chart placement, use the exact exchange date of the daily candle or the starting date of the weekly candle, as YYYY-MM-DD.').optional(),
+        analyzedAt: analysisTime,
+        rationale: z.string().trim().min(1).max(3000),
+        entryPrice: signalPrice,
+        stopLoss: signalPrice,
+        takeProfit: signalPrice,
+        currency: z.string().trim().toUpperCase().regex(/^[A-Z]{3}$/).optional(),
+        idempotencyKey: z.string().trim().min(1).max(128),
+    }).refine(
+        ({ currency, entryPrice, stopLoss, takeProfit }) =>
+            currency !== undefined || [entryPrice, stopLoss, takeProfit].every((value) => value === undefined),
+        { path: ['currency'], message: 'Supply a currency for price levels' },
+    ),
+    save_fundamental_analysis: z.strictObject({
+        symbol,
+        analyzedAt: analysisTime,
+        thesis: z.string().trim().min(1).max(2000),
+        metrics: z.array(z.strictObject({ label: shortText, value: z.string().trim().min(1).max(48) })).max(6).default([]),
+        risks: z.array(shortText).max(5).default([]),
+        watchNext: z.array(shortText).max(5).default([]),
+        sources: z.array(z.strictObject({
+            label: shortText,
+            url: z.url({ protocol: /^https$/, hostname: z.regexes.domain }).max(2048).optional(),
+        })).max(6).default([]),
+        event: z.strictObject({
+            kind: z.enum(FUNDAMENTAL_EVENT_KINDS),
+            date: z.iso.date().describe('The actual event date in the exchange timezone, not the analysis date.'),
+            title: shortText,
+            summary: z.string().trim().min(1).max(600),
+        }).optional(),
+        idempotencyKey: z.string().trim().min(1).max(128),
+    }),
+    get_candles: z.strictObject({
+        symbol,
+        timeframe: chartPatternFields.timeframe,
+        limit: z.number().int().min(1).max(366).default(120),
+        from: z.iso.date().optional(),
+        to: z.iso.date().optional(),
+    }).refine(({ from, to }) => !from || !to || from <= to, {
+        path: ['to'], message: 'The end date must be on or after the start date',
+    }),
+    save_chart_pattern: z.strictObject({ symbol, ...chartPatternFields }).refine(chartPatternCurrencyIsValid, {
+        path: ['currency'], message: 'Supply the chart currency for price-based drawings',
+    }),
 };
+export type TradeSignalInput = z.output<typeof TOOL_SCHEMAS.save_trade_signal>;
+export type FundamentalAnalysisInput = z.output<typeof TOOL_SCHEMAS.save_fundamental_analysis>;
 export type McpTool = keyof typeof TOOL_SCHEMAS;
 export const TOOL_SCOPES: Record<McpTool, McpScope> = {
     get_watchlist: 'watchlist:read', add_to_watchlist: 'watchlist:create',
     list_watchlist_groups: 'watchlist:read', create_watchlist_group: 'watchlist:create',
     add_to_watchlist_group: 'watchlist:create', list_price_alerts: 'alerts:read', create_price_alert: 'alerts:create',
+    save_trade_signal: 'signals:create',
+    save_fundamental_analysis: 'fundamentals:create',
+    get_candles: 'market:read',
+    save_chart_pattern: 'patterns:create',
 };
 export const tokenInputSchema = z.strictObject({
     name: z.string().trim().min(1).max(60),
-    scopes: z.array(z.enum(MCP_SCOPES)).min(1).max(4).transform((values) => [...new Set(values)]),
+    scopes: z.array(z.enum(MCP_SCOPES)).min(1).max(MCP_SCOPES.length).transform((values) => [...new Set(values)]),
     expiresInDays: z.union([z.literal(30), z.literal(90), z.literal(365)]).default(90),
 });
 export type TokenInput = z.input<typeof tokenInputSchema>;

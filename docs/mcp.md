@@ -1,6 +1,6 @@
 # OpenStock MCP
 
-OpenStock provides a Streamable HTTP MCP server at `https://YOUR_OPENSTOCK_HOST/api/mcp`. It reads and creates the authenticated user's watchlists and fixed-price alerts. There are no quote, search, news, editing, deletion or stdio tools.
+OpenStock provides a Streamable HTTP MCP server at `https://YOUR_OPENSTOCK_HOST/api/mcp`. The tools below cover watchlists, price alerts, trade signals, fundamental analyses, stock chart candles and private chart patterns.
 
 ## Create a personal API Token
 
@@ -34,6 +34,10 @@ The server uses official TypeScript SDK packages pinned to **2.4.0**, validated 
 | `add_to_watchlist_group` | `watchlist:create` | `{"groupId":"GROUP_ID","symbol":"AAPL"}` |
 | `list_price_alerts` | `alerts:read` | `{"limit":50}` or `{"limit":50,"cursor":"CURSOR"}` |
 | `create_price_alert` | `alerts:create` | `{"symbol":"AAPL","targetPrice":200,"condition":"ABOVE","idempotencyKey":"UNIQUE_REQUEST_KEY"}` |
+| `save_trade_signal` | `signals:create` | `{"symbol":"AAPL","direction":"BUY","timeframe":"1d","barTime":"2026-11-27","analyzedAt":"2026-11-30T15:00:00+08:00","rationale":"Illustrative breakout setup with a close above resistance.","entryPrice":200,"stopLoss":195,"takeProfit":210,"currency":"USD","idempotencyKey":"UNIQUE_SIGNAL_KEY"}` |
+| `save_fundamental_analysis` | `fundamentals:create` | `{"symbol":"AAPL","analyzedAt":"2026-11-30T15:00:00+08:00","thesis":"Illustrative analysis of service revenue growth.","metrics":[{"label":"Services revenue YoY","value":"+12%"}],"risks":["Hardware demand slows"],"watchNext":["Next quarter operating cash flow"],"event":{"kind":"EARNINGS","date":"2026-10-29","title":"Quarterly earnings","summary":"Service growth supported the quarter."},"idempotencyKey":"UNIQUE_ANALYSIS_KEY"}` |
+| `get_candles` | `market:read` | `{"symbol":"AAPL","timeframe":"1d","limit":120,"from":"2026-10-01","to":"2026-11-30"}` |
+| `save_chart_pattern` | `patterns:create` | `{"symbol":"AAPL","timeframe":"1d","label":"Rising support","note":"Illustrative trend line along two session lows.","currency":"USD","drawings":[{"type":"trend_line","start":{"time":"2026-11-23","price":200},"end":{"time":"2026-11-27","price":203}}],"idempotencyKey":"UNIQUE_PATTERN_KEY"}` |
 
 All schemas reject unknown fields. Never supply `userId`: the server derives ownership from the token, and all operations remain scoped to that user. Tools unavailable to a token are hidden from discovery and denied if called directly.
 
@@ -57,6 +61,42 @@ Each alert creation requires a 1–128 character `idempotencyKey`. Generate one 
 
 New creation requires `NEXT_PUBLIC_OPENSTOCK_DATA_MODE=realtime` (a build-time setting). A successful result means the record was saved. It does not mean the threshold has been met or an email was delivered. The existing Inngest alert-checking jobs, FMP credentials/entitlements, and mail configuration must be operational for notifications; MCP does not send immediate email or fetch the current price when saving.
 
+### Trade signals
+
+Create a token with **Save trade signals** enabled. After completing a K-line analysis in a compatible assistant, ask it to save the result to OpenStock using `save_trade_signal`. Refresh the signed-in stock page (for example, `/stocks/AAPL`) to see the ten latest signals for that symbol and account. Click a chart marker to see the analysis and available price lines for that signal.
+
+Use `barTime` to select the candle. Supply the exchange session date in `YYYY-MM-DD` for `1d`, or the chart's week start for `1w` (Monday by default, Sunday for Tadawul). This date can be earlier than `analyzedAt`. Signals without a matching candle, including legacy signals without `barTime`, remain under **Other saved trade signals**. Price lines appear only when the signal currency matches the chart currency.
+
+Use the ticker as it appears in OpenStock, an analysis timestamp with timezone, and a short rationale (up to 3,000 characters). Directions are `BUY`, `SELL` and `HOLD`. Intervals are `1m`, `5m`, `15m`, `30m`, `1h`, `4h`, `1d`, `1w` and `1mo`. Entry, stop-loss and take-profit are optional positive prices. Include a three-letter currency whenever you provide any price. The saved record can contain conditional levels or invalidation criteria in the rationale.
+
+The tool returns `signal`, `replayed` and the `stockPath` within OpenStock. Reuse the same idempotency key and content for a retry. A different analysis, including a revision, needs a new key. Saving works in either market data mode and records the assistant's analysis for later viewing. It places no order and creates no price alert.
+
+For an OpenAI API integration, the [remote MCP tool](https://platform.openai.com/docs/guides/tools-remote-mcp) can pass the personal token through its `authorization` option. A ChatGPT custom app configured for OAuth requires an OAuth integration for OpenStock.
+
+### Fundamental analyses
+
+Create a token with **Save fundamental analyses** enabled. Ask a compatible assistant to save its fundamental analysis using `save_fundamental_analysis`. The stock page sidebar defaults to the latest saved analysis by `analyzedAt` and displays its thesis, metrics, risks, follow-up checks and source labels or HTTPS links. Only the owning account can view its analyses.
+
+Supply `event` for a dated earnings release, guidance update or other event (`EARNINGS`, `GUIDANCE` or `OTHER`). Its date is the actual exchange-local event date. The marker uses that session or the next available session within seven days, and the corresponding week in weekly view. Picking a marker previews the event below the chart. **View historical analysis** opens its original snapshot in the sidebar. A dated event without an available candle can still be selected in the event preview. Omit `event` to save a general analysis without a marker.
+
+The page shows the latest 20 snapshots. The tool returns `analysis`, `replayed` and `stockPath`. Reuse the same idempotency key and content for retries. Save a revised analysis with a new key to preserve the earlier snapshot.
+
+### Candles and chart patterns
+
+Enable **Read historical candles** to call `get_candles`. Use the same symbol as the stock page and select `1d` (daily) or `1w` (weekly). This tool shares the chart's historical series and aggregation. Daily candle times are exchange session keys. Weekly keys are the start of the chart week, Monday by default and Sunday for Tadawul.
+
+Optional `from` and `to` are inclusive `YYYY-MM-DD` candle-key filters. The result includes `symbol`, `timeframe`, `source`, `currency`, `bars` and `hasMore`. Each bar has `time`, `open`, `high`, `low`, `close`, and `volume` when available. Currency can be null if the chart's price currency is unknown. The tool returns the most recent matching bars, ordered oldest to newest. The default limit is 120 and the maximum is 366. `hasMore` indicates older matching bars within the available history. To page backward, set `to` before the first returned key. The latest candle can still be in progress. A date filter with no matches returns an empty array. Unavailable chart history returns `NOT_FOUND`.
+
+Enable **Save chart patterns** to call `save_chart_pattern` after analyzing the candle series. Supply a label, an optional note, and one to twelve drawings. Use the exact candle keys returned for the same symbol and timeframe:
+
+| Drawing type | Required fields |
+| --- | --- |
+| `trend_line` | `start` and `end`, each with a `time` and a positive numeric `price`. The end must be later than the start. |
+| `price_zone` | `startTime`, `endTime`, and positive numeric `low` and `high`. The high must exceed the low. |
+| `candle_range` | `startTime` and `endTime` |
+
+Price-based drawings require the same `currency` as the candle response. A candle range can be saved without a currency. The result includes `pattern`, `replayed` and `stockPath`. Reuse the same idempotency key and content when retrying. The signed-in owner can choose from their ten most recent saved patterns per timeframe on that stock chart and see each pattern's label and note.
+
 ## HTTP controls and errors
 
 Configure `BETTER_AUTH_URL` with the canonical public site URL. Native clients without an Origin header are allowed. Browser clients must use that origin or an exact entry from optional `MCP_ALLOWED_ORIGINS` (comma-separated HTTP(S) origins). Do not configure `*`. Browser preflights allow only the required MCP headers; cross-origin cookies are not used.
@@ -72,7 +112,7 @@ The body limit is 64 KiB, including bodies with absent or misleading Content-Len
 | HTTP 503 / `SERVICE_UNAVAILABLE` | Authentication or rate-limit storage unavailable; request fails closed |
 | `INVALID_ARGUMENT` or protocol parameter error | Invalid input, extra field, price or cursor |
 | `FORBIDDEN` | Token lacks the required scope |
-| `NOT_FOUND` | Invalid, absent or other-user group ID |
+| `NOT_FOUND` | Invalid, absent or other-user group ID, or unavailable chart history |
 | `ALREADY_EXISTS` | Duplicate group name |
 | `LIMIT_EXCEEDED` | Watchlist, group or active-alert capacity reached |
 | `FEATURE_DISABLED` | New price-alert creation is disabled |

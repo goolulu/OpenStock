@@ -1,6 +1,7 @@
 import { WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/server';
 import { authenticateMcp, McpHttpError } from '@/lib/mcp/tokens';
 import { createMcpServer, canCall, isTool } from '@/lib/mcp/server';
+import { TOOL_SCOPES } from '@/lib/mcp/contracts';
 import { consumeMcpBudget } from '@/lib/mcp/rate-limit';
 import { DomainError, toolFailure } from '@/lib/services/errors';
 
@@ -75,7 +76,7 @@ export async function POST(request: Request) {
             if (!canCall(identity, name)) {
                 return Response.json({ jsonrpc: '2.0', id: message.id, result: toolFailure(new DomainError('FORBIDDEN', 'This token does not grant the required permission')) }, { headers: responseHeaders(request) });
             }
-            if (name !== 'get_watchlist' && name !== 'list_watchlist_groups' && name !== 'list_price_alerts') {
+            if (TOOL_SCOPES[name].endsWith(':create')) {
                 await consumeMcpBudget(identity.userId, 'creates');
             }
         }

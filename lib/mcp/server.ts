@@ -3,6 +3,10 @@ import { revalidatePath } from 'next/cache';
 import { TOOL_SCHEMAS, TOOL_SCOPES, type McpIdentity, type McpTool } from '@/lib/mcp/contracts';
 import { ensureWatchlistItem, watchlistDto, readWatchlist, readGroups, groupDto, createGroup, ensureGroupItem } from '@/lib/services/watchlist';
 import { createFixedAlert, listAlertPage } from '@/lib/services/alerts';
+import { saveTradeSignal } from '@/lib/services/trade-signals';
+import { saveFundamentalAnalysis } from '@/lib/services/fundamental-analyses';
+import { getCandles, validateChartAnchors } from '@/lib/services/mcp-chart-history';
+import { saveChartPattern } from '@/lib/services/chart-patterns';
 import { DomainError, toolFailure } from '@/lib/services/errors';
 
 export const MCP_PROTOCOL_VERSION = '2025-11-25';
@@ -14,6 +18,10 @@ const descriptions: Record<McpTool, string> = {
     add_to_watchlist_group: 'Add a symbol to one of your groups. Existing members are preserved.',
     list_price_alerts: 'Read your fixed-price and SMA alerts, including triggered and expired records. Does not fetch quotes.',
     create_price_alert: 'Create a fixed-price alert in USD. Requires realtime data mode and a unique idempotencyKey; reuse that key with the same parameters when retrying. Saving does not mean a notification has been sent.',
+    save_trade_signal: 'Save a K-line analysis signal to your private OpenStock stock page. Call when the user asks to save or publish a signal to OpenStock. Use the OpenStock symbol, analysis time with timezone, direction, timeframe and rationale. Supply barTime for chart placement on daily or weekly candles and a currency with any price levels. Reuse the same idempotencyKey and arguments on retry. This tool only saves a record.',
+    save_fundamental_analysis: 'Save a fundamental analysis to your private OpenStock stock page when the user asks. Include the analysis time with timezone, thesis, material metrics with units and periods in the labels or values, risks, what to verify next, and available sources. Supply event only for an analysis tied to an actual dated event; it anchors a chart marker. Reuse the same idempotencyKey and content on retry.',
+    get_candles: 'Read the historical OHLCV shown on the OpenStock stock chart in daily or weekly resolution. Dates are inclusive candle keys in YYYY-MM-DD, with the latest matching bars returned oldest to newest. Volume can be absent. Use the exact returned candle dates and chart currency when drawing a pattern.',
+    save_chart_pattern: 'Draw a K-line pattern on your private OpenStock stock chart when the user asks. Read the relevant candles first with get_candles. Use exact candle dates for all drawing anchors, and supply the chart currency for trend lines or price zones. Use candle ranges to highlight bars. Reuse the same idempotencyKey and arguments on retry.',
 };
 export const isTool = (value: string): value is McpTool => Object.hasOwn(TOOL_SCOPES, value);
 export const canCall = (identity: McpIdentity, name: McpTool) => identity.scopes.includes(TOOL_SCOPES[name]);
@@ -53,6 +61,29 @@ async function execute(identity: McpIdentity, name: McpTool, input: unknown) {
             revalidatePath('/watchlist');
             return result;
         }
+        case 'save_trade_signal': {
+            const args = TOOL_SCHEMAS.save_trade_signal.parse(input);
+            const result = await saveTradeSignal(userId, args);
+            const stockPath = `/stocks/${encodeURIComponent(args.symbol)}`;
+            revalidatePath(stockPath);
+            return { ...result, stockPath };
+        }
+        case 'save_fundamental_analysis': {
+            const args = TOOL_SCHEMAS.save_fundamental_analysis.parse(input);
+            const result = await saveFundamentalAnalysis(userId, args);
+            const stockPath = `/stocks/${encodeURIComponent(args.symbol)}`;
+            revalidatePath(stockPath);
+            return { ...result, stockPath };
+        }
+        case 'get_candles':
+            return getCandles(TOOL_SCHEMAS.get_candles.parse(input));
+        case 'save_chart_pattern': {
+            const args = TOOL_SCHEMAS.save_chart_pattern.parse(input);
+            const result = await saveChartPattern(userId, args, () => validateChartAnchors(args));
+            const stockPath = `/stocks/${encodeURIComponent(args.symbol)}`;
+            revalidatePath(stockPath);
+            return { ...result, stockPath };
+        }
     }
 }
 
@@ -63,7 +94,11 @@ export function createMcpServer(identity: McpIdentity) {
         const readOnly = TOOL_SCOPES[name].endsWith(':read');
         server.registerTool(name, {
             description: descriptions[name], inputSchema: TOOL_SCHEMAS[name],
-            annotations: { readOnlyHint: readOnly, destructiveHint: false, openWorldHint: false },
+            annotations: {
+                readOnlyHint: readOnly, destructiveHint: false, openWorldHint: false,
+                ...(name === 'save_trade_signal' || name === 'save_fundamental_analysis' || name === 'save_chart_pattern'
+                    ? { idempotentHint: true } : {}),
+            },
         }, async (input: unknown) => {
             try {
                 const result = await execute(identity, name, input);
