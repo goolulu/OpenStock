@@ -1,20 +1,25 @@
 'use client';
 
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import {
     CandlestickSeries, ColorType, createChart, HistogramSeries, LineSeries, TickMarkType,
     type IChartApi, type ISeriesApi, type MouseEventParams, type Time,
 } from 'lightweight-charts';
 import { atr, bollingerbands, ema, macd, rsi, sma, stochastic, vwap } from 'technicalindicators';
 import { useLocale, useTranslations } from 'next-intl';
-import { Minus, MousePointer2, Scan, Square, TrendingUp, Undo2 } from 'lucide-react';
+import {
+    Brush, ChartBarBig, Eye, EyeOff, ListFilter, Lock, LockOpen, Magnet, Minus, MousePointer2,
+    Ruler, Scan, Square, Trash2, TrendingUp, Type, Undo2,
+} from 'lucide-react';
 import type { ChartBar, ChartInterval, ChartTime } from '@/lib/chart-bars';
 import { SIGNAL_LEVELS, SIGNAL_STYLES, type ChartSignalGroup } from '@/lib/chart-signals';
 import { TradeSignalDetails } from '@/components/stocks/TradeSignalPanel';
 import { FundamentalEventPreview, useFundamentals } from '@/components/stocks/FundamentalResearch';
 import type { ChartEventGroup } from '@/lib/chart-fundamentals';
+import { calculateVolumeProfile } from '@/lib/chart-volume-profile';
 import {
-    createChartDrawingPrimitive, fromSeriesTime, toSeriesTime, type DrawingPoint, type ManualChartDrawing,
+    chartBarSpacing, createChartDrawingPrimitive, DrawingTool, fromSeriesTime, toSeriesTime,
+    type DrawingPoint, type ManualChartDrawing,
 } from '@/components/stocks/chart-drawing-primitive';
 import type { ChartPattern } from '@/lib/chart-patterns';
 
@@ -51,19 +56,26 @@ type Overlay = {
 const noOverlay: Overlay = { width: 0, height: 0, markers: [], levels: [], events: [] };
 const signalDirections = Object.keys(SIGNAL_STYLES) as (keyof typeof SIGNAL_STYLES)[];
 const drawingTools = [
-    { id: 'cursor', label: 'cursor', Icon: MousePointer2 },
-    { id: 'trend_line', label: 'trendLine', Icon: TrendingUp },
-    { id: 'horizontal_line', label: 'horizontalLine', Icon: Minus },
-    { id: 'price_zone', label: 'priceZone', Icon: Square },
+    { id: DrawingTool.Cursor, label: 'cursor', Icon: MousePointer2 },
+    { id: DrawingTool.TrendLine, label: 'trendLine', Icon: TrendingUp },
+    { id: DrawingTool.HorizontalLine, label: 'horizontalLine', Icon: Minus },
+    { id: DrawingTool.PriceZone, label: 'priceZone', Icon: Square },
+    { id: DrawingTool.Fibonacci, label: 'fibonacci', Icon: ListFilter },
+    { id: DrawingTool.VolumeProfile, label: 'volumeProfile', Icon: ChartBarBig },
+    { id: DrawingTool.Measure, label: 'measure', Icon: Ruler },
+    { id: DrawingTool.Brush, label: 'brush', Icon: Brush },
+    { id: DrawingTool.Note, label: 'note', Icon: Type },
 ] as const;
-type DrawingTool = (typeof drawingTools)[number]['id'];
 
 function drawingFromPoints(tool: DrawingTool, end: DrawingPoint, anchor?: DrawingPoint): ManualChartDrawing | undefined {
-    if (tool === 'horizontal_line') return { type: 'horizontal_line', price: end.price };
+    if (tool === DrawingTool.HorizontalLine) return { type: 'horizontal_line', price: end.price };
     if (!anchor || anchor.time === end.time) return;
+    if (tool === DrawingTool.Fibonacci && anchor.price !== end.price) {
+        return { type: DrawingTool.Fibonacci, start: anchor, end };
+    }
     const [left, right] = anchor.time < end.time ? [anchor, end] : [end, anchor];
-    if (tool === 'trend_line') return { type: 'trend_line', start: left, end: right };
-    if (tool === 'price_zone' && anchor.price !== end.price) {
+    if (tool === DrawingTool.TrendLine) return { type: 'trend_line', start: left, end: right };
+    if (tool === DrawingTool.PriceZone && anchor.price !== end.price) {
         return {
             type: 'price_zone', startTime: left.time, endTime: right.time,
             low: Math.min(anchor.price, end.price), high: Math.max(anchor.price, end.price),
@@ -132,18 +144,28 @@ export default function CandleHistoryChart({
 }: Props) {
     const locale = useLocale();
     const t = useTranslations('StockChart.tools');
+    const common = useTranslations('Common');
     const signalsText = useTranslations('TradeSignals');
     const fundamentalText = useTranslations('Fundamentals');
     const { activeEvent, selectEvent } = useFundamentals();
     const host = useRef<HTMLDivElement>(null);
+    const noteInput = useRef<HTMLInputElement>(null);
     const chart = useRef<IChartApi | null>(null);
     const candles = useRef<ISeriesApi<'Candlestick'> | null>(null);
     const volume = useRef<ISeriesApi<'Histogram'> | null>(null);
     const [hovered, setHovered] = useState<ChartTime>();
     const [overlay, setOverlay] = useState<Overlay>(noOverlay);
-    const [tool, setTool] = useState<DrawingTool>('cursor');
+    const [tool, setTool] = useState(DrawingTool.Cursor);
     const [anchor, setAnchor] = useState<DrawingPoint>();
+    const [snap, setSnap] = useState(false);
+    const [drawingsHidden, setDrawingsHidden] = useState(false);
+    const [drawingsLocked, setDrawingsLocked] = useState(false);
+    const [rangeWithoutVolume, setRangeWithoutVolume] = useState(false);
     const price = useMemo(() => new Intl.NumberFormat(locale, { maximumSignificantDigits: 8 }), [locale]);
+    const percentChange = useMemo(() => new Intl.NumberFormat(locale, {
+        style: 'percent', maximumFractionDigits: 2, signDisplay: 'exceptZero',
+    }), [locale]);
+    const barIndices = useMemo(() => new Map(bars.map(({ time }, index) => [time, index])), [bars]);
     const timeLabels = useMemo(() => {
         if (!timeZone) return;
         const clock = { timeZone, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' } as const;
@@ -158,8 +180,37 @@ export default function CandleHistoryChart({
         };
     }, [locale, timeZone]);
     const hasVolume = bars.some((bar) => bar.volume !== undefined);
+    const canProfile = bars.some((bar) => (bar.volume ?? 0) > 0);
     const selectedGroup = signalGroups.find(({ signals }) => signals.some(({ id }) => id === selectedId));
     const selected = selectedGroup?.signals.find(({ id }) => id === selectedId);
+
+    const stopDrawing = useCallback(() => {
+        setTool(DrawingTool.Cursor);
+        setAnchor(undefined);
+        setRangeWithoutVolume(false);
+    }, []);
+
+    const addDrawing = useCallback((drawing: ManualChartDrawing) => {
+        onDrawingsChange([...drawings, drawing]);
+        stopDrawing();
+    }, [drawings, onDrawingsChange, stopDrawing]);
+
+    const selectTool = (next: DrawingTool) => {
+        setAnchor(undefined);
+        setRangeWithoutVolume(false);
+        setTool(next === tool ? DrawingTool.Cursor : next);
+        if (next !== DrawingTool.Cursor) setDrawingsHidden(false);
+    };
+
+    const saveNote = (event: FormEvent<HTMLFormElement>) => {
+        event.preventDefault();
+        const text = String(new FormData(event.currentTarget).get('note') ?? '').trim();
+        if (text && anchor) addDrawing({ type: DrawingTool.Note, point: anchor, text });
+    };
+
+    useEffect(() => {
+        if (tool === DrawingTool.Note && anchor) noteInput.current?.focus({ preventScroll: true });
+    }, [tool, anchor]);
 
     useEffect(() => {
         if (!host.current) return;
@@ -237,69 +288,167 @@ export default function CandleHistoryChart({
         const api = chart.current;
         const series = candles.current;
         const surface = host.current;
-        if (!api || !series || !surface || (tool === 'cursor' && !drawings.length)) return;
+        const visibleDrawings = drawingsHidden ? [] : drawings;
+        if (!api || !series || !surface || (tool === DrawingTool.Cursor && !visibleDrawings.length)) return;
 
-        const primitive = createChartDrawingPrimitive(api, series, drawings, true);
+        const primitive = createChartDrawingPrimitive(api, series, visibleDrawings, true);
         series.attachPrimitive(primitive);
         primitive.setPreview({ anchor });
         const scale = api.timeScale();
         let down: PointerEvent | undefined;
+        let stroke: { points: DrawingPoint[]; lastX: number; lastY: number } | undefined;
+        const scrollOptions = api.options().handleScroll;
+        const originalScroll = typeof scrollOptions === 'object' ? { ...scrollOptions } : scrollOptions;
+        if (tool === DrawingTool.Brush) {
+            // A freehand drag belongs to the drawing. The other tools still allow chart panning.
+            api.applyOptions({ handleScroll: { pressedMouseMove: false, horzTouchDrag: false, vertTouchDrag: false } });
+        }
 
-        const pointAt = (time: Time | undefined, y: number): DrawingPoint | undefined => {
-            const barTime = fromSeriesTime(time);
+        const pointAt = (x: number, y: number): DrawingPoint | undefined => {
+            if (x < 0 || x >= scale.width() || y < 0 || y >= api.panes()[0].getHeight()) return;
+            const barTime = fromSeriesTime(scale.coordinateToTime(x) ?? undefined);
             const value = series.coordinateToPrice(y);
-            if (barTime !== undefined && value !== null && Number.isFinite(value) && value > 0) {
-                return { time: barTime, price: value };
+            if (barTime === undefined || value === null || !Number.isFinite(value) || value <= 0) return;
+            if (tool === DrawingTool.Brush) {
+                const center = scale.timeToCoordinate(toSeriesTime(barTime));
+                const barOffset = center === null ? 0 : (x - center) / chartBarSpacing(scale);
+                return { time: barTime, price: value, barOffset };
             }
+            let snappedPrice: number = value;
+            const index = barIndices.get(barTime);
+            if (snap && index !== undefined) {
+                const { open, high, low, close } = bars[index];
+                let closest = 10;
+                for (const price of [open, high, low, close]) {
+                    const coordinate = series.priceToCoordinate(price);
+                    if (coordinate !== null && Math.abs(coordinate - y) < closest) {
+                        closest = Math.abs(coordinate - y);
+                        snappedPrice = price;
+                    }
+                }
+            }
+            return { time: barTime, price: snappedPrice };
         };
-        const move = ({ time, point, paneIndex }: MouseEventParams) => {
-            const position = point && paneIndex === 0 ? pointAt(time, point.y) : undefined;
-            primitive.setPreview({ anchor, drawing: position && drawingFromPoints(tool, position, anchor) });
+
+        const pointerPoint = (event: PointerEvent) => {
+            const bounds = surface.getBoundingClientRect();
+            return pointAt(event.clientX - bounds.left, event.clientY - bounds.top);
         };
+
+        const draft = (point: DrawingPoint): ManualChartDrawing | undefined => {
+            if (tool !== DrawingTool.Measure) return drawingFromPoints(tool, point, anchor);
+            if (!anchor || (anchor.time === point.time && anchor.price === point.price)) return;
+            const start = barIndices.get(anchor.time);
+            const end = barIndices.get(point.time);
+            if (start === undefined || end === undefined) return;
+            const delta = point.price - anchor.price;
+            return {
+                type: DrawingTool.Measure, start: anchor, end: point,
+                label: t('measurement', {
+                    change: `${delta > 0 ? '+' : ''}${price.format(delta)}`,
+                    percent: percentChange.format(delta / anchor.price),
+                    count: Math.abs(end - start),
+                }),
+            };
+        };
+
+        const move = ({ point, paneIndex }: MouseEventParams) => {
+            const position = point && paneIndex === 0 ? pointAt(point.x, point.y) : undefined;
+            primitive.setPreview({ anchor, drawing: position && draft(position) });
+        };
+
         const start = (event: PointerEvent) => {
-            if (event.isPrimary && event.button === 0) down = event;
+            if (!event.isPrimary || event.button !== 0) return;
+            if (tool === DrawingTool.Brush) {
+                const point = pointerPoint(event);
+                if (!point) return;
+                stroke = { points: [point], lastX: event.clientX, lastY: event.clientY };
+                surface.setPointerCapture(event.pointerId);
+            }
+            down = event;
+        };
+
+        const trace = (event: PointerEvent) => {
+            if (!stroke || down?.pointerId !== event.pointerId
+                || Math.hypot(event.clientX - stroke.lastX, event.clientY - stroke.lastY) < 2) return;
+            const point = pointerPoint(event);
+            if (!point) return;
+            stroke.points.push(point);
+            stroke.lastX = event.clientX;
+            stroke.lastY = event.clientY;
+            primitive.setPreview({ drawing: { type: DrawingTool.Brush, points: stroke.points } });
+        };
+
+        const cancelPointer = () => {
+            down = undefined;
+            stroke = undefined;
+            primitive.setPreview({ anchor });
         };
         const place = (event: PointerEvent) => {
             if (!down || down.pointerId !== event.pointerId) return;
+            if (tool === DrawingTool.Brush) {
+                trace(event);
+                const points = stroke?.points;
+                cancelPointer();
+                if (points && points.length > 1) addDrawing({ type: DrawingTool.Brush, points });
+                return;
+            }
             const distance = Math.hypot(event.clientX - down.clientX, event.clientY - down.clientY);
             down = undefined;
             if (distance > 6) return;
-            const bounds = surface.getBoundingClientRect();
-            const x = event.clientX - bounds.left;
-            const y = event.clientY - bounds.top;
-            if (x < 0 || x >= scale.width() || y < 0 || y >= api.panes()[0].getHeight()) return;
-            const point = pointAt(scale.coordinateToTime(x) ?? undefined, y);
+            const point = pointerPoint(event);
             if (!point) return;
-            const drawing = drawingFromPoints(tool, point, anchor);
-            if (drawing) {
-                onDrawingsChange([...drawings, drawing]);
-                setAnchor(undefined);
-                setTool('cursor');
-            } else if (!anchor) {
+            if (tool === DrawingTool.VolumeProfile && anchor) {
+                const start = barIndices.get(anchor.time);
+                const end = barIndices.get(point.time);
+                if (start === undefined || end === undefined) return;
+                const first = Math.min(start, end);
+                const last = Math.max(start, end);
+                const profile = calculateVolumeProfile(bars.slice(first, last + 1));
+                if (profile) {
+                    addDrawing({ type: DrawingTool.VolumeProfile, profile, label: t('estimatedProfile'),
+                        startTime: bars[first].time, endTime: bars[last].time });
+                } else {
+                    setAnchor(undefined);
+                    setRangeWithoutVolume(true);
+                    console.debug('[StockChart] Selected candles have no usable volume.', {
+                        interval, startTime: bars[first].time, endTime: bars[last].time,
+                    });
+                }
+                return;
+            }
+            const drawing = draft(point);
+            if (drawing) addDrawing(drawing);
+            else if (!anchor || tool === DrawingTool.Note) {
+                setRangeWithoutVolume(false);
                 setAnchor(point);
             }
         };
         const cancel = (event: KeyboardEvent) => {
-            if (event.key !== 'Escape') return;
-            setAnchor(undefined);
-            setTool('cursor');
+            if (event.key === 'Escape') stopDrawing();
         };
-        if (tool !== 'cursor') {
+        if (tool !== DrawingTool.Cursor) {
             // The chart's click callback can swallow a second click within the double-click window.
             surface.addEventListener('pointerdown', start, true);
             surface.addEventListener('pointerup', place, true);
-            api.subscribeCrosshairMove(move);
+            surface.addEventListener('pointercancel', cancelPointer, true);
+            if (tool === DrawingTool.Brush) surface.addEventListener('pointermove', trace, true);
+            else api.subscribeCrosshairMove(move);
             window.addEventListener('keydown', cancel);
         }
         return () => {
             surface.removeEventListener('pointerdown', start, true);
             surface.removeEventListener('pointerup', place, true);
+            surface.removeEventListener('pointercancel', cancelPointer, true);
+            surface.removeEventListener('pointermove', trace, true);
             window.removeEventListener('keydown', cancel);
             if (chart.current !== api) return;
             series.detachPrimitive(primitive);
-            if (tool !== 'cursor') api.unsubscribeCrosshairMove(move);
+            if (tool === DrawingTool.Brush) api.applyOptions({ handleScroll: originalScroll });
+            else if (tool !== DrawingTool.Cursor) api.unsubscribeCrosshairMove(move);
         };
-    }, [anchor, tool, drawings, onDrawingsChange, hasVolume, locale, price, timeLabels]);
+    }, [addDrawing, anchor, barIndices, bars, drawings, drawingsHidden, hasVolume, interval, locale, percentChange,
+        price, snap, stopDrawing, t, timeLabels, tool]);
 
     useEffect(() => {
         const api = chart.current;
@@ -376,30 +525,58 @@ export default function CandleHistoryChart({
     const dateLabel = typeof active?.time === 'string'
         ? active.time.slice(0, interval === '1y' ? 4 : interval === '1M' ? 7 : 10)
         : activeDate && (timeLabels?.full.format(activeDate) ?? activeDate.toISOString());
-    const instruction = tool === 'cursor' ? undefined
-        : tool === 'horizontal_line' ? 'placeLine' : anchor ? 'placeSecondPoint' : 'placeFirstPoint';
+    const editingNote = tool === DrawingTool.Note && !!anchor;
+    const lastDrawing = drawings.at(-1);
+    const measurement = !drawingsHidden && lastDrawing?.type === DrawingTool.Measure ? lastDrawing.label : undefined;
+    let instruction;
+    if (rangeWithoutVolume) instruction = t('noVolumeInRange');
+    else if (tool === DrawingTool.HorizontalLine) instruction = t('placeLine');
+    else if (tool === DrawingTool.Brush) instruction = t('drawStroke');
+    else if (tool === DrawingTool.Note && !anchor) instruction = t('placeNote');
+    else if (tool === DrawingTool.VolumeProfile) instruction = t(anchor ? 'profileEnd' : 'profileStart');
+    else if (tool !== DrawingTool.Cursor && !editingNote) instruction = t(anchor ? 'placeSecondPoint' : 'placeFirstPoint');
     const showSelected = selected && overlay.selectedId === selected.id;
     return (
         <div className="flex min-h-0 flex-col group-[:fullscreen]:flex-1">
             <div className="flex h-[560px] min-h-0 flex-col group-[:fullscreen]:flex-1">
                 <div className="flex min-h-0 flex-1 flex-col sm:flex-row" dir="ltr">
                     <div role="group" aria-label={t('label')}
-                        className="flex shrink-0 items-center gap-1 border-b border-line p-1 sm:flex-col sm:border-r sm:border-b-0">
+                        className="flex shrink-0 items-center gap-1 overflow-auto border-b border-line p-1 sm:flex-col sm:items-stretch sm:border-r sm:border-b-0">
                         {drawingTools.map(({ id, label, Icon }) => (
                             <button key={id} type="button" aria-pressed={tool === id}
-                                aria-label={t(label)} title={t(label)}
+                                aria-label={t(label)} title={id === DrawingTool.VolumeProfile && !canProfile ? t('noVolume') : t(label)}
                                 className="icon-btn aria-pressed:bg-brand-soft aria-pressed:text-brand-ink"
-                                onClick={() => {
-                                    setTool(id === tool ? 'cursor' : id);
-                                    setAnchor(undefined);
-                                }}>
+                                disabled={(drawingsLocked && id !== DrawingTool.Cursor) || (id === DrawingTool.VolumeProfile && !canProfile)}
+                                onClick={() => selectTool(id)}>
                                 <Icon aria-hidden="true" />
                             </button>
                         ))}
-                        <span aria-hidden="true" className="mx-1 h-5 w-px bg-line sm:my-1 sm:h-px sm:w-5" />
-                        <button type="button" className="icon-btn" disabled={!drawings.length} aria-label={t('undo')} title={t('undo')}
+                        <span aria-hidden="true" className="mx-1 h-5 w-px shrink-0 bg-line sm:mx-auto sm:my-1 sm:h-px sm:w-5" />
+                        <button type="button" aria-pressed={snap} aria-label={t('snap')} title={t('snap')}
+                            className="icon-btn aria-pressed:bg-brand-soft aria-pressed:text-brand-ink" onClick={() => setSnap(!snap)}>
+                            <Magnet aria-hidden="true" />
+                        </button>
+                        <button type="button" aria-pressed={drawingsLocked} aria-label={t('lockDrawings')}
+                            title={t(drawingsLocked ? 'unlockDrawings' : 'lockDrawings')}
+                            className="icon-btn aria-pressed:bg-brand-soft aria-pressed:text-brand-ink"
+                            onClick={() => { setDrawingsLocked(!drawingsLocked); stopDrawing(); }}>
+                            {drawingsLocked ? <Lock aria-hidden="true" /> : <LockOpen aria-hidden="true" />}
+                        </button>
+                        <button type="button" aria-pressed={drawingsHidden} aria-label={t('hideDrawings')}
+                            title={t(drawingsHidden ? 'showDrawings' : 'hideDrawings')}
+                            className="icon-btn aria-pressed:bg-brand-soft aria-pressed:text-brand-ink"
+                            disabled={!drawings.length}
+                            onClick={() => { setDrawingsHidden(!drawingsHidden); stopDrawing(); }}>
+                            {drawingsHidden ? <EyeOff aria-hidden="true" /> : <Eye aria-hidden="true" />}
+                        </button>
+                        <button type="button" className="icon-btn" disabled={drawingsLocked || !drawings.length} aria-label={t('undo')} title={t('undo')}
                             onClick={() => onDrawingsChange(drawings.slice(0, -1))}>
                             <Undo2 aria-hidden="true" />
+                        </button>
+                        <button type="button" className="icon-btn" disabled={drawingsLocked || !drawings.length} aria-label={t('clearDrawings')}
+                            title={t('clearDrawings')}
+                            onClick={() => { onDrawingsChange([]); setDrawingsHidden(false); stopDrawing(); }}>
+                            <Trash2 aria-hidden="true" />
                         </button>
                         <button type="button" className="icon-btn" aria-label={t('fit')} title={t('fit')}
                             onClick={() => chart.current?.timeScale().fitContent()}>
@@ -413,12 +590,22 @@ export default function CandleHistoryChart({
                             <span>L {price.format(active.low)}</span><span>C {price.format(active.close)}</span>
                         </div>}
                         <div className="relative min-h-0 flex-1">
-                            <div ref={host} data-stock-candles data-chart-pattern-active={patternDrawing?.id} className="absolute inset-0 z-0" />
+                            <div ref={host} data-stock-candles data-chart-pattern-active={patternDrawing?.id}
+                                className={`absolute inset-0 z-0${tool === DrawingTool.Brush ? ' touch-none' : ''}`} />
                             {instruction && <div role="status" className="pointer-events-none absolute start-2 top-2 z-[3] rounded-md border border-line bg-card px-2 py-1 text-xs text-muted-foreground">
-                                {t(instruction)}
+                                {instruction}
                             </div>}
+                            {measurement && <p className="sr-only" role="status">{measurement}</p>}
+                            {editingNote && (
+                                <form onSubmit={saveNote} className="absolute inset-x-2 top-2 z-[3] flex max-w-sm flex-wrap items-center gap-1.5 rounded-md border border-line bg-card p-2">
+                                    <input ref={noteInput} name="note" required maxLength={160} dir="auto" aria-label={t('note')}
+                                        placeholder={t('notePlaceholder')} className="form-input h-8 min-w-24 flex-1 border px-2 py-1 text-sm" />
+                                    <button type="submit" className="btn btn-primary h-8 px-2.5 text-xs">{common('save')}</button>
+                                    <button type="button" onClick={stopDrawing} className="btn btn-ghost h-8 px-2.5 text-xs">{common('cancel')}</button>
+                                </form>
+                            )}
                             {(signalGroups.length > 0 || eventGroups.length > 0) && <div className="pointer-events-none absolute start-0 top-0 z-[1] overflow-hidden"
-                                inert={tool !== 'cursor'} style={{ width: overlay.width, height: overlay.height }}>
+                                inert={tool !== DrawingTool.Cursor} style={{ width: overlay.width, height: overlay.height }}>
                                 {overlay.events.filter(({ group }) => eventGroups.includes(group)).map(({ group, x }) => {
                                     const current = group.analyses.find(({ id }) => activeEvent?.id === id);
                                     const analysis = current ?? group.analyses[0];
