@@ -229,6 +229,9 @@ export const isChartEmbeddable = (tvSymbol: string) => !CHART_BLOCKED_EXCHANGES.
 
 export const tradingViewSymbolUrl = (tvSymbol: string) => `https://www.tradingview.com/symbols/${tvSymbol.replace(':', '-')}/`;
 
+export const tradingViewFullChartUrl = (tvSymbol: string) =>
+    `https://www.tradingview.com/chart/?${new URLSearchParams({ symbol: tvSymbol })}`;
+
 // Map standard US market identifiers to the names TradingView uses.
 // NYSE Arca listings (SPY) live under AMEX on TradingView, Cboe BZX listings (ARKK) under CBOE.
 const US_MIC_TO_TRADINGVIEW_EXCHANGE: Record<string, string> = {

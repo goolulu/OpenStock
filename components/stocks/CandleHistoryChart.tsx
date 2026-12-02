@@ -380,8 +380,8 @@ export default function CandleHistoryChart({
         : tool === 'horizontal_line' ? 'placeLine' : anchor ? 'placeSecondPoint' : 'placeFirstPoint';
     const showSelected = selected && overlay.selectedId === selected.id;
     return (
-        <div className="flex min-h-0 flex-col group-fullscreen:flex-1">
-            <div className="flex h-[560px] min-h-0 flex-col group-fullscreen:flex-1">
+        <div className="flex min-h-0 flex-col group-[:fullscreen]:flex-1">
+            <div className="flex h-[560px] min-h-0 flex-col group-[:fullscreen]:flex-1">
                 <div className="flex min-h-0 flex-1 flex-col sm:flex-row" dir="ltr">
                     <div role="group" aria-label={t('label')}
                         className="flex shrink-0 items-center gap-1 border-b border-line p-1 sm:flex-col sm:border-r sm:border-b-0">

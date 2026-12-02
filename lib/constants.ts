@@ -156,7 +156,7 @@ export const CANDLE_CHART_WIDGET_CONFIG = (symbol: string, locale: Locale = 'en'
     backgroundColor: '#1f1e1a', // --card
     gridColor: 'rgba(255, 255, 255, 0.04)',
     watchlist: [],
-    withdateranges: false,
+    withdateranges: true, // TradingView's range presets adjust the view in the current chart
     compareSymbols: [],
     studies: [],
     width: '100%',

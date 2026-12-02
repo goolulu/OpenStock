@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import dynamic from "next/dynamic";
-import { CandlestickChart, Maximize2, Minimize2, SlidersHorizontal } from "lucide-react";
+import { CandlestickChart, Maximize2, Minimize2, PenLine, SlidersHorizontal } from "lucide-react";
 import { useLocale, useTranslations } from "next-intl";
 import TradingViewWidget from "@/components/TradingViewWidget";
 import Panel from "@/components/Panel";
@@ -11,7 +11,7 @@ import { CANDLE_CHART_WIDGET_CONFIG } from "@/lib/constants";
 import { CHART_INTERVALS, chartWeekStartsOn, isExtraChartInterval, weeklyChartBars, type ChartInterval, type ExtraChartInterval } from "@/lib/chart-bars";
 import { groupChartSignals, type ChartSignalGroup } from "@/lib/chart-signals";
 import type { ChartHistory } from "@/lib/services/chart-history";
-import { isChartEmbeddable, tradingViewSymbolUrl } from "@/lib/utils";
+import { isChartEmbeddable, tradingViewFullChartUrl, tradingViewSymbolUrl } from "@/lib/utils";
 import TradeSignalPanel from "@/components/stocks/TradeSignalPanel";
 import { FundamentalEventPreview, useFundamentals } from "@/components/stocks/FundamentalResearch";
 import { groupChartEvents, type ChartEventGroup } from "@/lib/chart-fundamentals";
@@ -22,7 +22,7 @@ import type { ManualChartDrawing } from "@/components/stocks/chart-drawing-primi
 
 const CandleHistoryChart = dynamic(() => import('@/components/stocks/CandleHistoryChart'), {
     ssr: false,
-    loading: () => <div className="h-[560px] group-fullscreen:flex-1" />,
+    loading: () => <div className="h-[560px] group-[:fullscreen]:flex-1" />,
 });
 
 // The free embed can't save indicators added inside it, so the ones picked here are kept per browser and
@@ -37,17 +37,19 @@ const INDICATORS = [
     { id: 'STD;Stochastic', labelKey: 'stochastic' },
     { id: 'STD;Average_True_Range', labelKey: 'atr' },
 ] as const;
+type StudyId = (typeof INDICATORS)[number]['id'];
 const STORAGE_KEY = 'openstock:chart-indicators';
 const CHART_HEIGHT = 560;
 const noSignalGroups: ChartSignalGroup[] = [];
 const noEventGroups: ChartEventGroup[] = [];
 const noDrawings: ManualChartDrawing[] = [];
 
-const readSaved = (): string[] => {
+const readSaved = (): StudyId[] => {
     try {
         const saved = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? '[]');
         return Array.isArray(saved) ? INDICATORS.map((i) => i.id).filter((id) => saved.includes(id)) : [];
     } catch {
+        console.warn('[StockChart] Could not read saved indicators. Starting with an empty list.', { storageKey: STORAGE_KEY });
         return [];
     }
 };
@@ -63,6 +65,12 @@ type Props = {
 
 type HistoryResult = ChartHistory | 'unavailable' | 'failed';
 
+enum DrawingWorkspace {
+    Unopened,
+    Open,
+    Closed,
+}
+
 export default function StockChart({ symbol, tvSymbol, scriptUrl, history, signals, patterns }: Props) {
     const t = useTranslations('StockChart');
     const pageText = useTranslations('StockPage');
@@ -73,13 +81,14 @@ export default function StockChart({ symbol, tvSymbol, scriptUrl, history, signa
     const { events, showEvents, setShowEvents } = useFundamentals();
     const locale = useLocale();
     // null until the browser's saved list is read, so the chart mounts once with the right indicators
-    const [studies, setStudies] = useState<string[] | null>(null);
+    const [studies, setStudies] = useState<StudyId[] | null>(null);
     useEffect(() => setStudies(readSaved()), []);
     const [interval, setInterval] = useState<ChartInterval>('1d');
     const [extraHistory, setExtraHistory] = useState<Partial<Record<ExtraChartInterval, HistoryResult>>>({});
     const [drawings, setDrawings] = useState<Partial<Record<ChartInterval, ManualChartDrawing[]>>>({});
     const frame = useRef<HTMLDivElement>(null);
     const [fullscreen, setFullscreen] = useState(false);
+    const [workspace, setWorkspace] = useState(DrawingWorkspace.Unopened);
     const [showSignals, setShowSignals] = useState(true);
     const [showPatterns, setShowPatterns] = useState(true);
     const [patternId, setPatternId] = useState<string>();
@@ -91,7 +100,9 @@ export default function StockChart({ symbol, tvSymbol, scriptUrl, history, signa
     const result = extraInterval ? extraHistory[extraInterval] : undefined;
     const activeHistory = extraInterval ? typeof result === 'object' ? result : undefined : history;
     const bars = extraInterval ? activeHistory?.bars : interval === '1d' ? daily : weekly;
-    const useEmbed = !extraInterval && !bars && isChartEmbeddable(tvSymbol);
+    const canEmbed = isChartEmbeddable(tvSymbol);
+    const useEmbed = !extraInterval && !bars && canEmbed;
+    const workspaceOpen = workspace === DrawingWorkspace.Open;
 
     useEffect(() => {
         if (!extraInterval || result) return;
@@ -160,23 +171,36 @@ export default function StockChart({ symbol, tvSymbol, scriptUrl, history, signa
     const selectPattern = (id: string) => {
         const pattern = patterns?.find((entry) => entry.id === id);
         if (!pattern) return;
+        if (workspaceOpen) setWorkspace(DrawingWorkspace.Closed);
         setPatternId(id);
         selectInterval(pattern.timeframe);
     };
 
-    const toggle = (id: string) => {
+    const toggle = (id: StudyId) => {
         const current = studies ?? [];
         const next = INDICATORS.map((i) => i.id).filter((i) => (i === id ? !current.includes(id) : current.includes(i)));
         setStudies(next);
-        try { localStorage.setItem(STORAGE_KEY, JSON.stringify(next)); } catch { /* private mode: still applies for this visit */ }
+        try {
+            localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
+            console.debug('[StockChart] Saved chart indicator preferences.', { symbol: tvSymbol, count: next.length });
+        } catch {
+            console.warn('[StockChart] Could not save indicators. Changes apply to the current chart.', { symbol: tvSymbol, storageKey: STORAGE_KEY });
+        }
     };
 
-    const menu = (
+    const renderIndicatorMenu = (portalContainer: HTMLDivElement | null) => (
         <DropdownMenu>
-            <DropdownMenuTrigger className="btn btn-ghost h-8 px-2.5 text-[13px]" disabled={!studies || (!bars && !useEmbed)}>
-                <SlidersHorizontal /> {t('indicatorsButton')}{studies?.length ? <span className="num text-faint">{studies.length}</span> : null}
+            <DropdownMenuTrigger
+                aria-label={t('indicatorsButton')}
+                title={t('indicatorsButton')}
+                className="btn btn-ghost h-8 px-2.5 text-[13px] focus-visible:outline-2 data-[state=open]:bg-hover"
+                disabled={studies === null || (!bars && !useEmbed && !workspaceOpen)}
+            >
+                <SlidersHorizontal aria-hidden />
+                <span className="max-sm:sr-only">{t('indicatorsButton')}</span>
+                {studies?.length ? <span aria-hidden className="num text-brand-ink">{studies.length}</span> : null}
             </DropdownMenuTrigger>
-            <DropdownMenuContent align="end" className="w-56" container={fullscreen ? frame.current : undefined}>
+            <DropdownMenuContent align="end" className="w-56" container={portalContainer}>
                 <DropdownMenuLabel className="text-[12px] font-normal text-faint">{t('keptNote')}</DropdownMenuLabel>
                 {INDICATORS.map(({ id, labelKey }) => (
                     <DropdownMenuCheckboxItem key={id} checked={studies?.includes(id) ?? false} onCheckedChange={() => toggle(id)} onSelect={(e) => e.preventDefault()}>
@@ -193,17 +217,21 @@ export default function StockChart({ symbol, tvSymbol, scriptUrl, history, signa
         if (value === '1w') return t('weekly');
         return value === '1y' ? '1Y' : value;
     };
-    const tradingViewLabels = {
-        fullScreen: tw('fullScreen'), exitFullScreen: tw('exitFullScreen'), exitFullScreenHint: tw('exitFullScreenHint'),
-    };
+    const chartSource = useEmbed || workspaceOpen ? t('sub') : activeHistory && t(
+        tvSymbol.startsWith('BINANCE:') ? 'historyReference' : 'historySource', { source: activeHistory.source },
+    );
 
     return (
         <>
-            <Panel title={t('title')} sub={activeHistory
-                ? t(tvSymbol.startsWith('BINANCE:') ? 'historyReference' : 'historySource', { source: activeHistory.source })
-                : useEmbed ? t('sub') : undefined}>
-                <div ref={frame} className="tv-frame group flex flex-col fullscreen:h-dvh fullscreen:rounded-none">
-                    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-2 py-1.5">
+            <Panel title={t('title')} sub={chartSource}>
+                <div ref={frame} className="tv-frame group flex flex-col [&:fullscreen]:h-dvh [&:fullscreen]:rounded-none">
+                    {workspaceOpen && (
+                        <div className="flex items-center border-b border-line px-2 py-1.5">
+                            <button type="button" className="btn btn-ghost h-8 px-2.5 text-[13px]"
+                                onClick={() => setWorkspace(DrawingWorkspace.Closed)}>{t('backToChart')}</button>
+                        </div>
+                    )}
+                    <div hidden={workspaceOpen} className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-2 py-1.5">
                         <div role="group" aria-label={t('intervals')} className="flex flex-wrap items-center gap-1">
                             {CHART_INTERVALS.map((value) => (
                                 <button key={value} type="button" aria-pressed={interval === value}
@@ -223,7 +251,11 @@ export default function StockChart({ symbol, tvSymbol, scriptUrl, history, signa
                             {!extraInterval && bars && !!patterns?.length && <button type="button" aria-pressed={showPatterns}
                                 className={`btn btn-ghost h-8 px-2.5 text-[13px] ${showPatterns ? 'is-on' : ''}`}
                                 onClick={() => setShowPatterns((enabled) => !enabled)}>{patternText('toggle')}</button>}
-                            {menu}
+                            {!useEmbed && renderIndicatorMenu(fullscreen ? frame.current : null)}
+                            {bars && canEmbed && !fullscreen && <button type="button" className="btn btn-ghost h-8 px-2.5 text-[13px]"
+                                onClick={() => setWorkspace(DrawingWorkspace.Open)}>
+                                <PenLine aria-hidden /> {t('tradingViewTools')}
+                            </button>}
                             {(bars || fullscreen) && <button type="button" className="icon-btn"
                                 aria-label={fullscreenLabel} title={fullscreenLabel}
                                 onClick={() => {
@@ -235,20 +267,18 @@ export default function StockChart({ symbol, tvSymbol, scriptUrl, history, signa
                         </div>
                     </div>
                     {!studies || (extraInterval && !result) ? (
-                        <div role="status" className="grid h-[560px] place-items-center text-sm text-faint group-fullscreen:flex-1">
+                        <div role="status" className="grid h-[560px] place-items-center text-sm text-faint group-[:fullscreen]:flex-1">
                             {t('loadingHistory')}
                         </div>
                     ) : bars ? (
-                        <CandleHistoryChart key={interval} bars={bars} interval={interval} timeZone={activeHistory?.timeZone}
-                            studies={studies} currency={chartCurrency} signalGroups={showSignals ? activeGroups : noSignalGroups}
-                            selectedId={selectedId} onSelectSignal={setSelected} eventGroups={chartEvents} patternDrawing={patternDrawing}
-                            drawings={drawings[interval] ?? noDrawings} onDrawingsChange={updateDrawings} />
-                    ) : useEmbed ? (
-                        <TradingViewWidget scriptUrl={scriptUrl}
-                            config={{ ...CANDLE_CHART_WIDGET_CONFIG(tvSymbol, locale), interval: interval === '1w' ? 'W' : 'D', studies }}
-                            height={CHART_HEIGHT} allowExpand labels={tradingViewLabels} />
-                    ) : (
-                        <div className="empty-state min-h-[320px] py-14 text-center group-fullscreen:flex-1">
+                        <div hidden={workspaceOpen} className="flex min-h-0 flex-col group-[:fullscreen]:flex-1">
+                            <CandleHistoryChart key={interval} bars={bars} interval={interval} timeZone={activeHistory?.timeZone}
+                                studies={studies} currency={chartCurrency} signalGroups={showSignals ? activeGroups : noSignalGroups}
+                                selectedId={selectedId} onSelectSignal={setSelected} eventGroups={chartEvents} patternDrawing={patternDrawing}
+                                drawings={drawings[interval] ?? noDrawings} onDrawingsChange={updateDrawings} />
+                        </div>
+                    ) : !useEmbed && (
+                        <div className="empty-state min-h-[320px] py-14 text-center group-[:fullscreen]:flex-1">
                             <span className="empty-icon"><CandlestickChart className="size-5" /></span>
                             {extraInterval ? <>
                                 <p role="status">{t(result === 'failed' ? 'historyFailed' : 'intervalUnavailable', { interval: intervalLabel(interval) })}</p>
@@ -263,6 +293,21 @@ export default function StockChart({ symbol, tvSymbol, scriptUrl, history, signa
                                     {pageText('openOnTradingView')}
                                 </a>
                             </>}
+                        </div>
+                    )}
+                    {/* Once opened, keep the iframe mounted so returning to the history chart preserves its drawings. */}
+                    {studies && (useEmbed || workspace !== DrawingWorkspace.Unopened) && (
+                        <div hidden={!useEmbed && !workspaceOpen}>
+                            <TradingViewWidget scriptUrl={scriptUrl}
+                                config={{ ...CANDLE_CHART_WIDGET_CONFIG(tvSymbol, locale), interval: useEmbed && interval === '1w' ? 'W' : 'D', studies }}
+                                height={CHART_HEIGHT} allowExpand={!fullscreen}
+                                chartHeader={{
+                                    title: t('title'),
+                                    actionsLabel: t('toolbarActions'),
+                                    renderActions: (container) => renderIndicatorMenu(container ?? (fullscreen ? frame.current : null)),
+                                    workspace: { openLabel: t('drawingWorkspace'), closeLabel: t('exitDrawingWorkspace') },
+                                    fullChartLink: { href: tradingViewFullChartUrl(tvSymbol), label: t('fullDrawingTools') },
+                                }} />
                         </div>
                     )}
                     {!bars && <FundamentalEventPreview />}

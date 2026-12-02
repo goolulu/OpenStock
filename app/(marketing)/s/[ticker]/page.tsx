@@ -10,12 +10,11 @@ import { companyBrowseUrl, formatFilingDate, getEdgarCompany, type EdgarFiling }
 import { GUIDES } from '@/lib/seo/comparisons';
 import { siteUrl } from '@/lib/seo/site';
 import { adjacentTickers, findTicker, relatedTickers, sectorAnchor, tickerIntro, tickerPath, type UsTicker } from '@/lib/seo/tickers';
-import { formatSymbolForTradingView, tradingViewSymbolUrl } from '@/lib/utils';
+import { formatSymbolForTradingView, tradingViewFullChartUrl, tradingViewSymbolUrl } from '@/lib/utils';
 
 const WIDGET = 'https://s3.tradingview.com/external-embedding/embed-widget-';
 
 // Public company page. Charts are TradingView widgets. Facts are SEC EDGAR submissions.
-// The signed-in stock page (/stocks/[symbol]) is a different route and is unchanged.
 // ISR, rendered on first visit and kept a day: a crawl of all 518 pages is one render (and one EDGAR call) per
 // company per day instead of a function call per hit. No session read, so the CTA is the same for everyone.
 export const revalidate = 86400;
@@ -103,7 +102,7 @@ export default async function PublicTickerPage({ params }: { params: Promise<Par
                 <Link href="/sign-up" className="btn btn-primary h-11 px-5 text-[15px]">
                     {`Track ${ticker.symbol} free`}
                 </Link>
-                <a href={tvHref} target="_blank" rel="noopener nofollow" className="btn btn-ghost h-11 px-5 text-[15px]">View on TradingView</a>
+                <a href="#price-chart" className="btn btn-ghost h-11 px-5 text-[15px]">Draw on chart</a>
             </div>
 
             <div className="mt-8 flex flex-col gap-3">
@@ -118,12 +117,18 @@ export default async function PublicTickerPage({ params }: { params: Promise<Par
                         />
                     </div>
                 </section>
-                <section className="hatch">
+                <section id="price-chart" className="hatch scroll-mt-20">
                     <div className="card p-1">
                         <TradingViewEmbed
                             scriptUrl={`${WIDGET}advanced-chart.js`}
                             config={CANDLE_CHART_WIDGET_CONFIG(tvSymbol)}
                             height={560}
+                            chartHeader={{
+                                title: 'Chart',
+                                actionsLabel: 'Chart actions',
+                                workspace: { openLabel: 'Drawing workspace', closeLabel: 'Exit workspace' },
+                                fullChartLink: { href: tradingViewFullChartUrl(tvSymbol), label: 'Full drawing tools on TradingView' },
+                            }}
                             creditHref={tvHref}
                             creditLabel={`${ticker.symbol} chart by TradingView`}
                         />
