@@ -7,12 +7,14 @@ export type IntradayChartInterval = (typeof INTRADAY_INTERVALS)[number];
 export type CalendarChartInterval = (typeof CALENDAR_INTERVALS)[number];
 export type ExtraChartInterval = IntradayChartInterval | CalendarChartInterval;
 export type ChartInterval = (typeof CHART_INTERVALS)[number];
+// The weekly chart is derived from the same daily history as the daily chart.
+export type ChartHistoryInterval = Exclude<ChartInterval, '1w'>;
 
 export function isExtraChartInterval(value: unknown): value is ExtraChartInterval {
     return [...INTRADAY_INTERVALS, ...CALENDAR_INTERVALS].some((interval) => interval === value);
 }
 
-export function isIntradayChartInterval(interval: ExtraChartInterval): interval is IntradayChartInterval {
+export function isIntradayChartInterval(interval: ChartInterval): interval is IntradayChartInterval {
     return INTRADAY_INTERVALS.some((value) => value === interval);
 }
 
@@ -31,7 +33,7 @@ type ProviderBar = Partial<Record<keyof ChartBar, unknown>>;
 const DAILY_LIMIT = 366;
 const INTRADAY_LIMIT = 3000;
 
-function normalizeDate(time: unknown): string | undefined {
+export function normalizeChartDate(time: unknown): string | undefined {
     if (typeof time !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(time)) return;
     const date = new Date(time);
     if (Number.isFinite(date.valueOf()) && date.toISOString().slice(0, 10) === time) return time;
@@ -63,7 +65,7 @@ function fmpRows(rows: unknown[]): ProviderBar[] {
 }
 
 export function fmpChartBars(rows: unknown[], limit = DAILY_LIMIT): ChartBar[] {
-    return normalizeBars(fmpRows(rows), normalizeDate, limit);
+    return normalizeBars(fmpRows(rows), normalizeChartDate, limit);
 }
 
 export function fmpIntradayChartBars(rows: unknown[], timeZone: 'America/New_York' | 'UTC'): ChartBar<number>[] {
@@ -99,7 +101,7 @@ function yahooRows(result: YahooHistoryResult): ProviderBar[] {
     }));
 }
 
-function exchangeDateFormatter(timeZone: string) {
+export function exchangeDateFormatter(timeZone: string) {
     const formatter = new Intl.DateTimeFormat('en-CA', {
         timeZone, year: 'numeric', month: '2-digit', day: '2-digit',
     });

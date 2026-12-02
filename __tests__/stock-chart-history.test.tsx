@@ -1,0 +1,146 @@
+// @vitest-environment jsdom
+
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { StrictMode } from 'react';
+import { NextIntlClientProvider } from 'next-intl';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import StockChart from '@/components/stocks/StockChart';
+import { FundamentalResearch } from '@/components/stocks/FundamentalResearch';
+import en from '@/messages/en.json';
+import { weeklyChartBars } from '@/lib/chart-bars';
+import type { ChartHistory } from '@/lib/services/chart-history';
+
+const chart = vi.hoisted(() => {
+    type Range = { from: number; to: number };
+    const view = {
+        range: null as Range | null,
+        listeners: new Set<(range: Range) => void>(),
+        setCandles: vi.fn(),
+        move: (range: Range) => {
+            view.range = range;
+            for (const listener of view.listeners) listener(range);
+        },
+    };
+    return view;
+});
+
+vi.mock('lightweight-charts', async (importOriginal) => {
+    const lib = await importOriginal<typeof import('lightweight-charts')>();
+    return {
+        ...lib,
+        createChart: () => {
+            const scale = {
+                getVisibleLogicalRange: () => chart.range,
+                setVisibleLogicalRange: (range: NonNullable<typeof chart.range>) => {
+                    // Chart layout can publish a wider transient range before the final range is applied.
+                    chart.move({ from: range.from - 125, to: range.to });
+                    chart.move(range);
+                },
+                subscribeVisibleLogicalRangeChange: (listener: Parameters<typeof chart.listeners.add>[0]) => chart.listeners.add(listener),
+                unsubscribeVisibleLogicalRangeChange: (listener: Parameters<typeof chart.listeners.delete>[0]) => chart.listeners.delete(listener),
+            };
+            return {
+                timeScale: () => scale,
+                addSeries: (definition: unknown) => ({
+                    setData: (data: unknown[]) => {
+                        if (definition !== lib.CandlestickSeries) return;
+                        chart.range ??= { from: data.length - 200, to: data.length - 1 };
+                        chart.setCandles(data);
+                    },
+                }),
+                panes: () => [{ setStretchFactor: () => {} }],
+                subscribeCrosshairMove: () => {},
+                remove: () => { chart.listeners.clear(); chart.range = null; },
+            };
+        },
+    };
+});
+
+const bar = (time: string) => ({ time, open: 100, high: 110, low: 99, close: 107 });
+const bars = (from: string, count: number) => Array.from({ length: count }, (_, index) =>
+    bar(new Date(Date.parse(from) + index * 86_400_000).toISOString().slice(0, 10)));
+const initial: ChartHistory<string> = { source: 'FMP', currency: 'USD', bars: bars('2025-12-01', 140) };
+const request = (fetch: ReturnType<typeof vi.fn>, index: number) => new URL(fetch.mock.calls[index][0], 'http://localhost').searchParams;
+const settleChart = () => act(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+
+function renderChart() {
+    return render(<StrictMode><NextIntlClientProvider locale="en" messages={en} timeZone="UTC">
+        <FundamentalResearch analyses={[]}>
+            <StockChart symbol="AAPL" tvSymbol="NASDAQ:AAPL" scriptUrl="" history={initial} signals={[]} patterns={[]} />
+        </FundamentalResearch>
+    </NextIntlClientProvider></StrictMode>);
+}
+
+beforeEach(() => chart.setCandles.mockClear());
+afterEach(() => vi.unstubAllGlobals());
+
+describe('scrolling into older stock chart data', () => {
+    it('loads one page during a drag, preserves the current view, and shares the history with the weekly chart', async () => {
+        let deliver: (response: Response) => void = () => {};
+        const first = new Promise<Response>((resolve) => { deliver = resolve; });
+        const fetch = vi.fn().mockReturnValueOnce(first)
+            .mockResolvedValueOnce(Response.json({ source: 'FMP', bars: [] }));
+        vi.stubGlobal('fetch', fetch);
+
+        renderChart();
+        await screen.findByTitle('Fit all candles');
+        await settleChart();
+        expect(chart.range).toEqual({ from: 49, to: 142 });
+        expect(fetch).not.toHaveBeenCalled();
+
+        act(() => {
+            chart.move({ from: 12, to: 105 });
+            chart.move({ from: 4, to: 97 });
+        });
+        expect(fetch).toHaveBeenCalledTimes(1);
+        expect(request(fetch, 0).get('before')).toBe('2025-12-01');
+        expect(request(fetch, 0).get('source')).toBe('FMP');
+        expect(screen.getByText('Loading earlier candles…')).toBeTruthy();
+
+        const older = bars('2025-10-27', 35).map((item) => ({ ...item, volume: 10 }));
+        await act(async () => {
+            chart.move({ from: 3, to: 96 });
+            deliver(Response.json({ source: 'FMP', bars: [...older, initial.bars[0]] }));
+            await first;
+        });
+        const loaded = [...older, ...initial.bars];
+        expect(chart.setCandles.mock.lastCall?.[0]).toEqual(loaded);
+        expect(chart.range).toEqual({ from: 38, to: 131 });
+        expect(fetch).toHaveBeenCalledTimes(1);
+
+        fireEvent.click(screen.getByRole('button', { name: '1W' }));
+        expect(chart.setCandles.mock.lastCall?.[0]).toEqual(weeklyChartBars(loaded));
+        await settleChart();
+        act(() => chart.move({ from: -4, to: 26 }));
+        await screen.findByText('No earlier candles available.');
+        expect(request(fetch, 1).get('interval')).toBe('1d');
+        expect(request(fetch, 1).get('before')).toBe('2025-10-27');
+        act(() => chart.move({ from: -10, to: 20 }));
+        expect(fetch).toHaveBeenCalledTimes(2);
+    });
+
+    it('retries a failed annual page using the same oldest candle and retains the loaded bars', async () => {
+        const annual = [bar('2025-01-01'), bar('2026-01-01')];
+        const fetch = vi.fn()
+            .mockResolvedValueOnce(Response.json({ source: 'Yahoo Finance', bars: annual }))
+            .mockResolvedValueOnce(new Response(null, { status: 502 }))
+            .mockResolvedValueOnce(Response.json({ source: 'Yahoo Finance', bars: [bar('2024-01-01')] }));
+        vi.stubGlobal('fetch', fetch);
+
+        renderChart();
+        await screen.findByTitle('Fit all candles');
+        fireEvent.click(screen.getByRole('button', { name: '1Y' }));
+        await waitFor(() => expect(chart.setCandles.mock.lastCall?.[0]).toEqual(annual));
+        await settleChart();
+        expect(fetch).toHaveBeenCalledTimes(1);
+
+        act(() => chart.move({ from: -3, to: 2 }));
+        await screen.findByText('Couldn’t load earlier candles.');
+        expect(chart.setCandles.mock.lastCall?.[0]).toEqual(annual);
+        fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+        await waitFor(() => expect(chart.setCandles.mock.lastCall?.[0]).toEqual([bar('2024-01-01'), ...annual]));
+        expect(request(fetch, 1).toString()).toBe(request(fetch, 2).toString());
+        expect(request(fetch, 2).get('before')).toBe('2025-01-01');
+        expect(chart.range).toEqual({ from: -2, to: 3 });
+    });
+});

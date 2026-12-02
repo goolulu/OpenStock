@@ -15,6 +15,7 @@ import { isChartEmbeddable, tradingViewFullChartUrl, tradingViewSymbolUrl } from
 import TradeSignalPanel from "@/components/stocks/TradeSignalPanel";
 import { FundamentalEventPreview, useFundamentals } from "@/components/stocks/FundamentalResearch";
 import { groupChartEvents, type ChartEventGroup } from "@/lib/chart-fundamentals";
+import { ChartHistoryStatus, useChartHistoryPages } from '@/hooks/useChartHistoryPages';
 import type { TradeSignal } from "@/lib/services/trade-signals";
 import type { ChartPattern } from "@/lib/chart-patterns";
 import ChartPatternPanel from "@/components/stocks/ChartPatternPanel";
@@ -86,13 +87,17 @@ export default function StockChart({ symbol, tvSymbol, scriptUrl, history, signa
     const [showPatterns, setShowPatterns] = useState(true);
     const [patternId, setPatternId] = useState<string>();
     const [selected, setSelected] = useState<string | null>();
-    const daily = history?.bars;
-    const weekStart = chartWeekStartsOn(tvSymbol);
-    const weekly = useMemo(() => daily && weeklyChartBars(daily, weekStart), [daily, weekStart]);
     const extraInterval = isExtraChartInterval(interval) ? interval : undefined;
     const result = extraInterval ? extraHistory[extraInterval] : undefined;
-    const activeHistory = extraInterval ? typeof result === 'object' ? result : undefined : history;
-    const bars = extraInterval ? activeHistory?.bars : interval === '1d' ? daily : weekly;
+    const extraSeed = typeof result === 'object' ? result : undefined;
+    const dailyPages = useChartHistoryPages(symbol, '1d', history);
+    const extraPages = useChartHistoryPages(symbol, extraInterval, extraSeed);
+    const daily = dailyPages.bars;
+    const weekStart = chartWeekStartsOn(tvSymbol);
+    const weekly = useMemo(() => daily && weeklyChartBars(daily, weekStart), [daily, weekStart]);
+    const activeHistory = extraInterval ? extraSeed : history;
+    const bars = extraInterval ? extraPages.bars : interval === '1d' ? daily : weekly;
+    const olderHistory = extraInterval ? extraPages : dailyPages;
     const useEmbed = !extraInterval && !bars && isChartEmbeddable(tvSymbol);
 
     useEffect(() => {
@@ -211,6 +216,16 @@ export default function StockChart({ symbol, tvSymbol, scriptUrl, history, signa
     const chartSource = useEmbed ? t('sub') : activeHistory && t(
         tvSymbol.startsWith('BINANCE:') ? 'historyReference' : 'historySource', { source: activeHistory.source },
     );
+    const historyNotice = olderHistory.status === ChartHistoryStatus.Failed ? (
+        <span role="status" className="inline-flex items-center gap-2">
+            {t('olderHistoryFailed')}
+            <button className="text-brand-ink underline" type="button" onClick={olderHistory.loadOlder}>{t('retryHistory')}</button>
+        </span>
+    ) : olderHistory.status === ChartHistoryStatus.Loading ? (
+        <span role="status">{t('loadingOlderHistory')}</span>
+    ) : olderHistory.status === ChartHistoryStatus.Complete ? (
+        <span role="status">{t('olderHistoryComplete')}</span>
+    ) : undefined;
 
     return (
         <>
@@ -255,7 +270,9 @@ export default function StockChart({ symbol, tvSymbol, scriptUrl, history, signa
                         <CandleHistoryChart key={interval} bars={bars} interval={interval} timeZone={activeHistory?.timeZone}
                             studies={studies} currency={chartCurrency} signalGroups={showSignals ? activeGroups : noSignalGroups}
                             selectedId={selectedId} onSelectSignal={setSelected} eventGroups={chartEvents} patternDrawing={patternDrawing}
-                            drawings={drawings[interval] ?? noDrawings} onDrawingsChange={updateDrawings} />
+                            drawings={drawings[interval] ?? noDrawings} onDrawingsChange={updateDrawings}
+                            onLoadOlder={olderHistory.status === ChartHistoryStatus.Ready ? olderHistory.loadOlder : undefined}
+                            historyNotice={historyNotice} />
                     ) : useEmbed ? (
                         // The widget is a fallback for symbols without candle history. Only one chart is mounted.
                         <TradingViewWidget scriptUrl={scriptUrl}

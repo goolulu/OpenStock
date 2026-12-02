@@ -9,6 +9,12 @@ let rateLimitedUntil = 0;
 
 export class RecentFmpFailure extends Error {}
 
+export class FmpHttpError extends Error {
+    constructor(readonly status: number) {
+        super(`FMP request failed (HTTP ${status})`);
+    }
+}
+
 export function hasFmpKey() {
     return Boolean(process.env.FMP_API_KEY?.trim());
 }
@@ -37,7 +43,7 @@ async function request<T>(url: string, ttl: number): Promise<T[]> {
                 throw new Error('FMP request failed or timed out');
             }
             if (response.status === 429) rateLimitedUntil = Date.now() + FAILURE_TTL_MS;
-            if (!response.ok) throw new Error(`FMP request failed (HTTP ${response.status})`);
+            if (!response.ok) throw new FmpHttpError(response.status);
             let data: unknown;
             try { data = await response.json(); } catch { throw new Error('FMP returned invalid JSON'); }
             // Stable endpoints used here return arrays. Error objects may arrive with HTTP 200.

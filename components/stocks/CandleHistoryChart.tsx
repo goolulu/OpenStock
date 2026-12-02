@@ -1,9 +1,9 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import {
     CandlestickSeries, ColorType, createChart, HistogramSeries, LineSeries, TickMarkType,
-    type IChartApi, type ISeriesApi, type MouseEventParams, type Time,
+    type IChartApi, type ISeriesApi, type LogicalRange, type MouseEventParams, type Time,
 } from 'lightweight-charts';
 import { atr, bollingerbands, ema, macd, rsi, sma, stochastic, vwap } from 'technicalindicators';
 import { useLocale, useTranslations } from 'next-intl';
@@ -27,6 +27,7 @@ const UP = '#26a69a';
 const DOWN = '#ef5350';
 const BLUE = '#78a9ff';
 const GOLD = '#f0be59';
+const HISTORY_PREFETCH_BARS = 15;
 
 type Props = {
     bars: ChartBar<ChartTime>[];
@@ -41,6 +42,8 @@ type Props = {
     patternDrawing?: Pick<ChartPattern, 'id' | 'drawings'>;
     drawings: readonly ManualChartDrawing[];
     onDrawingsChange: (drawings: ManualChartDrawing[]) => void;
+    onLoadOlder?: () => void;
+    historyNotice?: ReactNode;
 };
 
 type Overlay = {
@@ -140,7 +143,7 @@ function addStudies(chart: IChartApi, bars: ChartBar<ChartTime>[], studies: read
 
 export default function CandleHistoryChart({
     bars, interval, timeZone, studies, signalGroups, selectedId, onSelectSignal, currency, eventGroups,
-    patternDrawing, drawings, onDrawingsChange,
+    patternDrawing, drawings, onDrawingsChange, onLoadOlder, historyNotice,
 }: Props) {
     const locale = useLocale();
     const t = useTranslations('StockChart.tools');
@@ -153,6 +156,9 @@ export default function CandleHistoryChart({
     const chart = useRef<IChartApi | null>(null);
     const candles = useRef<ISeriesApi<'Candlestick'> | null>(null);
     const volume = useRef<ISeriesApi<'Histogram'> | null>(null);
+    const renderedFirst = useRef<ChartTime>(undefined);
+    const savedRange = useRef<LogicalRange | null>(null);
+    const visibleStart = useRef<number>(undefined);
     const [hovered, setHovered] = useState<ChartTime>();
     const [overlay, setOverlay] = useState<Overlay>(noOverlay);
     const [tool, setTool] = useState(DrawingTool.Cursor);
@@ -228,6 +234,7 @@ export default function CandleHistoryChart({
                 timeFormatter: timeLabels ? (time: Time) => typeof time === 'number' ? timeLabels.full.format(time * 1000) : '' : undefined,
             },
             timeScale: {
+                lockVisibleTimeRangeOnResize: true,
                 timeVisible: !!timeLabels,
                 secondsVisible: false,
                 tickMarkFormatter: timeLabels ? (time: Time, type: TickMarkType) => {
@@ -249,6 +256,8 @@ export default function CandleHistoryChart({
         }
         api.subscribeCrosshairMove(({ time }) => setHovered(fromSeriesTime(time)));
         return () => {
+            // A page with volume can recreate the chart. Preserve the view only after its first layout settled.
+            savedRange.current = visibleStart.current === undefined ? null : api.timeScale().getVisibleLogicalRange();
             api.remove();
             chart.current = null;
             candles.current = null;
@@ -257,12 +266,50 @@ export default function CandleHistoryChart({
     }, [hasVolume, locale, price, timeLabels]);
 
     useEffect(() => {
+        const scale = chart.current?.timeScale();
+        if (!scale || !bars.length) return;
+        const previous = scale.getVisibleLogicalRange() ?? savedRange.current;
+        const anchor = renderedFirst.current;
+        const added = anchor === undefined ? undefined : barIndices.get(anchor);
+        visibleStart.current = undefined;
         candles.current?.setData(bars.map((bar) => ({ ...bar, time: toSeriesTime(bar.time) })));
         volume.current?.setData(bars.flatMap((bar) => bar.volume === undefined ? [] : [{
             time: toSeriesTime(bar.time), value: bar.volume, color: bar.close >= bar.open ? '#26a69a80' : '#ef535080',
         }]));
-        chart.current?.timeScale().setVisibleLogicalRange({ from: Math.max(0, bars.length - 90) - 1, to: bars.length + 2 });
-    }, [bars, hasVolume, locale, price, timeLabels]);
+        // Prepending candles shifts every existing logical index by the same number of bars.
+        renderedFirst.current = bars[0].time;
+        savedRange.current = null;
+        const initialRange = { from: Math.max(0, bars.length - 90) - 1, to: bars.length + 2 };
+        let frame: number;
+        const applyRange = (range: { from: number; to: number }) => {
+            scale.setVisibleLogicalRange(range);
+            // The chart publishes intermediate ranges during a redraw. Use its settled range as the scroll baseline.
+            frame = requestAnimationFrame(() => { visibleStart.current = scale.getVisibleLogicalRange()?.from ?? range.from; });
+        };
+        if (previous && added !== undefined) {
+            applyRange({ from: previous.from + added, to: previous.to + added });
+        } else {
+            // Wait for the first layout so a short series can be scaled to the actual canvas width.
+            frame = requestAnimationFrame(() => applyRange(initialRange));
+        }
+        return () => cancelAnimationFrame(frame);
+    }, [barIndices, bars, hasVolume, locale, price, timeLabels]);
+
+    useEffect(() => {
+        const scale = chart.current?.timeScale();
+        if (!scale || !onLoadOlder) return;
+        const loadOnScroll = (range: LogicalRange | null) => {
+            const previous = visibleStart.current;
+            if (!range || previous === undefined) return;
+            visibleStart.current = range.from;
+            // Wait for movement into older history, even if a short series already fits on the first screen.
+            if (range.from < previous - 0.01 && range.from <= HISTORY_PREFETCH_BARS) onLoadOlder();
+        };
+        scale.subscribeVisibleLogicalRangeChange(loadOnScroll);
+        return () => {
+            if (chart.current?.timeScale() === scale) scale.unsubscribeVisibleLogicalRangeChange(loadOnScroll);
+        };
+    }, [onLoadOlder, hasVolume, locale, price, timeLabels]);
 
     useEffect(() => {
         const api = chart.current;
@@ -661,6 +708,7 @@ export default function CandleHistoryChart({
                 </div>
                 <div className="flex flex-wrap items-center justify-between gap-x-3 px-3 py-1 text-[10px] text-faint">
                     <small className="text-[10px]" dir="ltr">TradingView Lightweight Charts™ · © 2025 TradingView, Inc.</small>
+                    {historyNotice}
                     {(signalGroups.length > 0 || eventGroups.length > 0) && <div className="flex flex-wrap gap-2">
                         {eventGroups.length > 0 && <span className="text-amber-300">◆ {fundamentalText('toggleEvents')}</span>}
                         {signalGroups.length > 0 && signalDirections.map((direction) => (
