@@ -8,6 +8,8 @@ import countryList from "react-select-country-list";
 import { isClientRateLimited, isRateLimited, signUpLimitPerIp } from "@/lib/rate-limit";
 import { getTranslations } from "next-intl/server";
 import { resolveLocale } from "@/i18n/locale";
+import { mcpOAuthRedirect, readMcpOAuthRequest } from '@/lib/mcp/oauth-flow';
+import { MCP_OAUTH_LOGIN_PATH } from '@/lib/mcp/oauth-provider';
 
 const isOption = (options: readonly { value: string }[], value: unknown) => options.some((o) => o.value === value);
 const COUNTRY_CODES = new Set(countryList().getValues()); // the same list the sign-up country picker shows
@@ -52,7 +54,7 @@ export const signUpWithEmail = async ({ email, password, fullName, country, inve
     }
 }
 
-export const signInWithEmail = async ({ email, password }: SignInFormData) => {
+export const signInWithEmail = async ({ email, password }: SignInFormData, signedQuery?: string) => {
     const t = await getTranslations('Errors');
     // Per IP against credential stuffing, per account against guessing one password from many IPs
     if (await isClientRateLimited('sign-in', 20, 10 * 60)
@@ -60,7 +62,10 @@ export const signInWithEmail = async ({ email, password }: SignInFormData) => {
         return { success: false, error: t('tooManyAttempts') };
     }
     try {
-        const response = await auth.api.signInEmail({ body: { email, password } })
+        const oauth = signedQuery ? await readMcpOAuthRequest(signedQuery) : null;
+        if (signedQuery && !oauth) return { success: false, error: t('signInFailed') };
+        const body = { email, password, ...(oauth ? { oauth_query: oauth.signedQuery } : {}) };
+        const response = await auth.api.signInEmail({ body, ...(oauth ? { headers: await headers() } : {}) });
 
         // Update lastActiveAt
         if (response) {
@@ -76,25 +81,39 @@ export const signInWithEmail = async ({ email, password }: SignInFormData) => {
                     );
                 }
             } catch (err) {
-                console.error("Failed to update lastActiveAt", err);
+                if (oauth) console.error('MCP OAuth sign-in could not update last active time. Check MongoDB.');
+                else console.error("Failed to update lastActiveAt", err);
             }
         }
 
+        if (oauth) {
+            const redirectTo = mcpOAuthRedirect(response.url, oauth);
+            return redirectTo ? { success: true, redirectTo } : { success: false, error: t('signInFailed') };
+        }
         return { success: true, data: response }
     } catch (e) {
-        console.log('Sign in failed', e)
+        if (!signedQuery) console.log('Sign in failed', e);
         return { success: false, error: t('signInFailed') }
     }
 }
 
-export const signInWithSocial = async (provider: 'google' | 'github') => {
+export const signInWithSocial = async (provider: 'google' | 'github', signedQuery?: string) => {
     try {
+        const oauth = signedQuery ? await readMcpOAuthRequest(signedQuery) : null;
+        if (signedQuery && !oauth) throw new Error('Invalid OAuth sign-in request');
+        const body = {
+            provider,
+            callbackURL: '/dashboard',
+            errorCallbackURL: oauth ? MCP_OAUTH_LOGIN_PATH + '?' + oauth.signedQuery : '/sign-in',
+            ...(oauth ? { oauth_query: oauth.signedQuery } : {}),
+        };
         const { url } = await auth.api.signInSocial({
-            body: { provider, callbackURL: '/dashboard', errorCallbackURL: '/sign-in' },
+            body,
+            ...(oauth ? { headers: await headers() } : {}),
         });
         return { success: true, url }
     } catch (e) {
-        console.log('Social sign in failed', e)
+        if (!signedQuery) console.log('Social sign in failed', e);
         const t = await getTranslations('Errors');
         return { success: false, error: t('socialSignInUnavailable', { provider: provider === 'google' ? 'Google' : 'GitHub' }) }
     }

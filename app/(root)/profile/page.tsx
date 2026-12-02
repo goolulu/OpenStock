@@ -6,11 +6,13 @@ import Panel from "@/components/Panel";
 import ProfileForm from "@/components/profile/ProfileForm";
 import PasswordForm from "@/components/profile/PasswordForm";
 import McpTokenPanel from "@/components/profile/McpTokenPanel";
+import McpOAuthSetup from "@/components/profile/McpOAuthSetup";
 import { getMcpTokens } from "@/lib/actions/mcp-tokens.actions";
 import { auth, getSession } from "@/lib/better-auth/auth";
 import { getUserWatchlist } from "@/lib/actions/watchlist.actions";
 import { getUserAlerts } from "@/lib/actions/alert.actions";
 import { alertsEnabled } from "@/lib/market-data";
+import { getMcpOAuthConfig, McpOAuthStatus } from "@/lib/mcp/oauth-config";
 
 export async function generateMetadata() {
     const t = await getTranslations('ProfilePage');
@@ -24,6 +26,10 @@ export default async function ProfilePage() {
     const t = await getTranslations('ProfilePage');
     const tMcp = await getTranslations('McpTokens');
     const locale = await getLocale();
+    const oauth = getMcpOAuthConfig();
+    const setupTitle = oauth.status === McpOAuthStatus.Enabled && user.id === oauth.setupUserId
+        ? (await getTranslations('McpOAuthSetup'))('title')
+        : null;
 
     const methodLabels: Record<string, string> = {
         credential: t('methodCredential'),
@@ -103,6 +109,7 @@ export default async function ProfilePage() {
                     <Panel title={tMcp('title')} sub={tMcp('description')}>
                         <McpTokenPanel initialTokens={mcpTokens} />
                     </Panel>
+                    {setupTitle && <Panel title={setupTitle}><McpOAuthSetup /></Panel>}
                 </div>
             </div>
         </>

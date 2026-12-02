@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('@/database/mongoose', () => ({
     connectToDatabase: vi.fn().mockResolvedValue({
-        connection: { db: {} },
+        connection: { db: { collection: () => ({ createIndex: async () => 'fixture-index' }) } },
     }),
     isWorkersRuntime: () => false,
 }));

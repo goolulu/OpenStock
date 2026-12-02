@@ -4,6 +4,9 @@ import { createMcpServer, canCall, isTool } from '@/lib/mcp/server';
 import { TOOL_SCOPES } from '@/lib/mcp/contracts';
 import { consumeMcpBudget } from '@/lib/mcp/rate-limit';
 import { DomainError, toolFailure } from '@/lib/services/errors';
+import { getMcpOAuthConfig, McpOAuthStatus, type McpOAuthConfig } from '@/lib/mcp/oauth-config';
+import { authenticateMcpOAuth, readMcpOAuthBearer } from '@/lib/mcp/oauth-token';
+import type { McpScope } from '@/lib/mcp/scopes';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -30,9 +33,17 @@ function responseHeaders(request: Request) {
     }
     return headers;
 }
-function errorResponse(request: Request, error: McpHttpError) {
+function errorResponse(request: Request, error: McpHttpError, oauth?: McpOAuthConfig, requiredScope?: McpScope) {
     const headers = responseHeaders(request);
-    if (error.status === 401) headers.set('WWW-Authenticate', 'Bearer realm="OpenStock MCP"');
+    if (error.status === 401 || requiredScope) {
+        let challenge = 'Bearer realm="OpenStock MCP"';
+        if (oauth?.status === McpOAuthStatus.Enabled) {
+            if (requiredScope) challenge += ', error="insufficient_scope"';
+            challenge += ', resource_metadata="' + oauth.resourceMetadataUrl
+                + '", scope="' + (requiredScope ?? oauth.scopes.join(' ')) + '"';
+        }
+        headers.set('WWW-Authenticate', challenge);
+    }
     if (error.retryAfter) headers.set('Retry-After', String(error.retryAfter));
     return Response.json({ error: { code: error.code } }, { status: error.status, headers });
 }
@@ -58,9 +69,12 @@ async function readBody(request: Request) {
 }
 
 export async function POST(request: Request) {
+    const oauth = getMcpOAuthConfig();
     try {
         if (!originAllowed(request)) throw new McpHttpError(403, 'ORIGIN_NOT_ALLOWED');
-        const identity = await authenticateMcp(request);
+        const oauthToken = readMcpOAuthBearer(request);
+        // Credentials use disjoint prefixes. A failure in one verifier must never fall back to the other.
+        const identity = oauthToken ? await authenticateMcpOAuth(oauthToken, oauth) : await authenticateMcp(request);
         await consumeMcpBudget(identity.userId, 'requests');
         const body = await readBody(request);
         let parsed: unknown;
@@ -74,6 +88,7 @@ export async function POST(request: Request) {
         if (message?.jsonrpc === '2.0' && message.method === 'tools/call' && typeof name === 'string' && isTool(name)
             && (typeof message.id === 'number' || typeof message.id === 'string')) {
             if (!canCall(identity, name)) {
+                if (oauthToken) return errorResponse(request, new McpHttpError(403, 'FORBIDDEN'), oauth, TOOL_SCOPES[name]);
                 return Response.json({ jsonrpc: '2.0', id: message.id, result: toolFailure(new DomainError('FORBIDDEN', 'This token does not grant the required permission')) }, { headers: responseHeaders(request) });
             }
             if (TOOL_SCOPES[name].endsWith(':create')) {
@@ -91,7 +106,7 @@ export async function POST(request: Request) {
             return new Response(payload, { status: response.status, headers });
         } finally { await server.close(); }
     } catch (error) {
-        return errorResponse(request, error instanceof McpHttpError ? error : new McpHttpError(503, 'SERVICE_UNAVAILABLE'));
+        return errorResponse(request, error instanceof McpHttpError ? error : new McpHttpError(503, 'SERVICE_UNAVAILABLE'), oauth);
     }
 }
 export async function OPTIONS(request: Request) {

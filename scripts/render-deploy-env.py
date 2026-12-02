@@ -53,6 +53,11 @@ def main():
         sys.exit("NEXT_PUBLIC_OPENSTOCK_DATA_MODE must be cached or realtime.")
     if "OPENSTOCK_PORT" in settings:
         validate_port("OPENSTOCK_PORT", settings["OPENSTOCK_PORT"])
+    if settings.get("MCP_OAUTH_ENABLED", "").strip() != "true":
+        # A disabled release does not need the client's secret or registration settings.
+        for key in tuple(settings):
+            if key.startswith("MCP_OAUTH_") and key != "MCP_OAUTH_ENABLED":
+                del settings[key]
     settings["MONGODB_URI"] = mongodb_uri(settings)
 
     # Compose expands dollars inside double quotes; $$ preserves their literal value.

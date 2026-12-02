@@ -40,6 +40,27 @@
     "takeProfit": "Take profit",
     "loadFailed": "Nie udało się wczytać sygnałów transakcyjnych."
   },
+  "McpOAuth": {
+    "signInTitle": "Zaloguj się, aby połączyć ChatGPT",
+    "signInDescription": "Zaloguj się na konto OpenStock, do którego ChatGPT ma uzyskać dostęp.",
+    "invalidRequest": "Żądanie autoryzacji jest nieprawidłowe lub wygasło. Rozpocznij ponownie w ChatGPT.",
+    "consentTitle": "Autoryzuj ChatGPT",
+    "consentDescription": "ChatGPT prosi o następujące uprawnienia w OpenStock.",
+    "account": "Zalogowano jako {email}",
+    "offlineAccess": "Zezwól ChatGPT na odnawianie dostępu bez ponownego logowania",
+    "allow": "Zezwól",
+    "deny": "Odmów",
+    "consentFailed": "Nie udało się zrealizować żądania. Sprawdź konto lub rozpocznij ponownie w ChatGPT."
+  },
+  "McpOAuthSetup": {
+    "title": "Konfiguracja OAuth dla ChatGPT",
+    "register": "Zarejestruj klienta ChatGPT",
+    "registering": "Rejestrowanie…",
+    "registered": "Klient ChatGPT jest zarejestrowany.",
+    "unauthorized": "To konto nie może rejestrować klienta ChatGPT.",
+    "configurationMismatch": "Zapisana rejestracja różni się od ustawień serwera. Sprawdź konfigurację wdrożenia.",
+    "unavailable": "Rejestracja nie powiodła się. Sprawdź dziennik serwera i spróbuj ponownie."
+  },
   "McpTokens": {
     "readCandles": "Odczyt świec historycznych",
     "saveChartPatterns": "Zapisywanie formacji na wykresie",

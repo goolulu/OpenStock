@@ -5,7 +5,7 @@ import {redirect} from "next/navigation";
 import { NextIntlClientProvider } from "next-intl";
 import { getLocale, getTranslations } from "next-intl/server";
 import HtmlLang from "@/components/HtmlLang";
-import {getSession} from "@/lib/better-auth/auth";
+import { getEnabledSocialProviders, getSession } from "@/lib/better-auth/auth";
 import ProductPreview from "@/components/landing/ProductPreview";
 import { SocialProvidersProvider } from "@/components/forms/SocialAuthButtons";
 
@@ -19,10 +19,7 @@ const Layout = async ({ children }: { children : React.ReactNode }) => {
     const t = await getTranslations('AuthLayout');
 
     // Same condition that enables the providers in lib/better-auth/auth.ts
-    const socialProviders = [
-        ...(process.env.GOOGLE_CLIENT_ID ? ['google' as const] : []),
-        ...(process.env.GITHUB_CLIENT_ID ? ['github' as const] : []),
-    ];
+    const socialProviders = getEnabledSocialProviders();
     return (
         <NextIntlClientProvider>
         <HtmlLang locale={locale} />

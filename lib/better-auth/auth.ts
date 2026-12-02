@@ -7,9 +7,19 @@ import { after } from "next/server";
 import { cache } from "react";
 import { sendPasswordResetEmail } from "@/lib/nodemailer/reset-password";
 import { resolveLocale } from "@/i18n/locale";
+import { getMcpOAuthConfig, McpOAuthStatus, type EnabledMcpOAuthConfig } from '@/lib/mcp/oauth-config';
+import { createMcpOAuthPolicy, createMcpOAuthProvider } from '@/lib/mcp/oauth-provider';
+import { ensureMcpOAuthIndexes } from '@/lib/mcp/oauth-indexes';
 
 
 type MongoDb = Parameters<typeof mongodbAdapter>[0];
+
+export function getEnabledSocialProviders() {
+    return [
+        ...(process.env.GOOGLE_CLIENT_ID ? ['google' as const] : []),
+        ...(process.env.GITHUB_CLIENT_ID ? ['github' as const] : []),
+    ];
+}
 
 const resolveAuthSecret = () => process.env.BETTER_AUTH_SECRET || process.env.AUTH_SECRET;
 
@@ -24,7 +34,7 @@ const keepAfterResponse =(task: Promise<unknown>) => {
 };
 
 // Typed from the real config, so additional user fields (country, ...) show up in session types
-const createAuth = (database: MongoDb, secret: string | undefined = resolveAuthSecret()) => betterAuth({
+const createAuth = (database: MongoDb, secret: string | undefined, oauth?: EnabledMcpOAuthConfig) => betterAuth({
         database: mongodbAdapter(database),
         secret,
         baseURL: process.env.BETTER_AUTH_URL,
@@ -95,10 +105,18 @@ const createAuth = (database: MongoDb, secret: string | undefined = resolveAuthS
             // only after SMTP while an unknown one answers at once: the delay would tell who has an account.
             backgroundTasks: { handler: keepAfterResponse },
         },
-        plugins: [nextCookies()],
+        plugins: oauth ? [createMcpOAuthProvider(oauth), nextCookies()] : [nextCookies()],
+        hooks: oauth ? { before: createMcpOAuthPolicy(oauth) } : undefined,
+        // Provider errors can contain OAuth parameters or driver payloads. The OAuth routes
+        // and services record their own operation, status and safe identifiers.
+        logger: oauth ? { log(level) {
+            if (level === 'error') console.error('Better Auth operation failed. Check authentication configuration and storage.');
+            if (level === 'warn') console.warn('Better Auth reported a warning. Check authentication configuration and storage.');
+        } } : undefined,
 });
 
 let authInstance: ReturnType<typeof createAuth> | null = null;
+let reportedOAuthConfig: string | undefined;
 
 export const getAuth = async () => {
     // Better Auth keeps the Db it was given. On Workers that Db is this request's
@@ -119,7 +137,26 @@ export const getAuth = async () => {
         throw new Error("MongoDB connection not found!");
     }
 
-    const instance = createAuth(database, secret);
+    const oauth = getMcpOAuthConfig();
+    if (oauth.status === McpOAuthStatus.Invalid && reportedOAuthConfig !== oauth.setting) {
+        reportedOAuthConfig = oauth.setting;
+        console.warn('MCP OAuth configuration invalid. Correct the indicated runtime setting.', { setting: oauth.setting });
+    }
+    if (oauth.status === McpOAuthStatus.Enabled) {
+        try {
+            await ensureMcpOAuthIndexes(database);
+        } catch {
+            console.error('MCP OAuth indexes unavailable. Verify MongoDB index permissions and duplicate registrations.');
+            // Website sessions still work. Recheck indexes at the next auth request.
+            return createAuth(database, secret);
+        }
+        if (reportedOAuthConfig !== oauth.clientId) {
+            reportedOAuthConfig = oauth.clientId;
+            console.info('MCP OAuth provider enabled', { clientId: oauth.clientId });
+        }
+    }
+    if (!isWorkersRuntime() && authInstance) return authInstance;
+    const instance = createAuth(database, secret, oauth.status === McpOAuthStatus.Enabled ? oauth : undefined);
     if (!isWorkersRuntime()) authInstance = instance;
     return instance;
 }
@@ -145,9 +182,22 @@ export const getSession = cache(async () => auth.api.getSession({ headers: await
 
 // Re-reads the session from MongoDB, skipping the cookie cache. A revoked session gets null here, and Better Auth
 // clears its cookies, so the device is signed out on its next write. Costs one session lookup per action.
-const getAuthoritativeSession = cache(async () =>
-    auth.api.getSession({ headers: await headers(), query: { disableCookieCache: true } })
-);
+export const readAuthoritativeSession = (requestHeaders: Headers) =>
+    auth.api.getSession({ headers: requestHeaders, query: { disableCookieCache: true } });
+
+export async function withoutSessionCache(requestHeaders: Headers): Promise<Headers> {
+    const headers = new Headers(requestHeaders);
+    const cookie = headers.get('cookie');
+    if (!cookie) return headers;
+    const cachedSession = (await (await getAuth()).$context).authCookies.sessionData.name;
+    headers.set('cookie', cookie.split(';').filter((part) => {
+        const name = part.trim().split('=', 1)[0];
+        return name !== cachedSession && !name.startsWith(cachedSession + '.');
+    }).join(';'));
+    return headers;
+}
+
+const getAuthoritativeSession = cache(async () => readAuthoritativeSession(await headers()));
 
 // Server actions are public endpoints: never trust a userId sent from the client.
 // For anything that changes data. Checked against the database, so a revoked session can't write.

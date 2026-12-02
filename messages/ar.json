@@ -40,6 +40,27 @@
     "takeProfit": "جني الأرباح",
     "loadFailed": "تعذّر تحميل إشارات التداول."
   },
+  "McpOAuth": {
+    "signInTitle": "سجّل الدخول لربط ChatGPT",
+    "signInDescription": "سجّل الدخول إلى حساب OpenStock الذي تريد إتاحة الوصول إليه عبر ChatGPT.",
+    "invalidRequest": "طلب التفويض غير صالح أو انتهت صلاحيته. ابدأ من جديد في ChatGPT.",
+    "consentTitle": "تفويض ChatGPT",
+    "consentDescription": "يطلب ChatGPT الأذونات التالية في OpenStock.",
+    "account": "تم تسجيل الدخول باسم {email}",
+    "offlineAccess": "السماح لـ ChatGPT بتجديد الوصول دون تسجيل الدخول مجددًا",
+    "allow": "سماح",
+    "deny": "رفض",
+    "consentFailed": "تعذّر إكمال الطلب. تحقّق من حسابك أو ابدأ من جديد في ChatGPT."
+  },
+  "McpOAuthSetup": {
+    "title": "إعداد OAuth لـ ChatGPT",
+    "register": "تسجيل عميل ChatGPT",
+    "registering": "جارٍ التسجيل…",
+    "registered": "تم تسجيل عميل ChatGPT.",
+    "unauthorized": "لا يمكن لهذا الحساب تسجيل عميل ChatGPT.",
+    "configurationMismatch": "يختلف التسجيل المحفوظ عن إعدادات الخادم. تحقّق من إعدادات النشر.",
+    "unavailable": "تعذّر التسجيل. راجع سجل الخادم وحاول مجددًا."
+  },
   "McpTokens": {
     "readCandles": "قراءة الشموع التاريخية",
     "saveChartPatterns": "حفظ أنماط الرسم البياني",

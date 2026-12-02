@@ -4,6 +4,14 @@ export const MCP_SCOPES = [
     'signals:create', 'fundamentals:create', 'market:read', 'patterns:create',
 ] as const;
 export type McpScope = typeof MCP_SCOPES[number];
+export const MCP_SCOPE_LABELS = {
+    'watchlist:read': 'readWatchlist', 'watchlist:create': 'createWatchlist',
+    'alerts:read': 'readAlerts', 'alerts:create': 'createAlerts',
+    'signals:create': 'saveSignals',
+    'fundamentals:create': 'saveFundamentals',
+    'market:read': 'readCandles',
+    'patterns:create': 'saveChartPatterns',
+} as const satisfies Record<McpScope, string>;
 export const DEFAULT_MCP_SCOPES: McpScope[] = ['watchlist:read', 'alerts:read'];
 export type TokenMetadata = {
     id: string; name: string; prefix: string; scopes: McpScope[];

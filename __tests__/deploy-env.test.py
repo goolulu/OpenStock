@@ -69,6 +69,29 @@ class DeploymentEnvironment(unittest.TestCase):
         workflow = (ROOT / '.github/workflows/docker-image.yml').read_text()
         self.assertIn('APP_OPENSTOCK_PORT: ${{ vars.OPENSTOCK_PORT }}', workflow)
 
+    def test_oauth_settings_are_runtime_only_and_omit_credentials_when_disabled(self):
+        credentials = {
+            'APP_MCP_OAUTH_CLIENT_ID': 'fixture-chatgpt',
+            'APP_MCP_OAUTH_CLIENT_SECRET': 'fixture-oauth-client-secret',
+            'APP_MCP_OAUTH_SCOPES': 'watchlist:read alerts:read',
+        }
+        for enabled in ('false', 'true'):
+            result = self.render({**self.settings(), **credentials, 'APP_MCP_OAUTH_ENABLED': enabled})
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(result.stderr, '')
+            parsed = {key: json.loads(value) for key, value in (line.split('=', 1) for line in result.stdout.splitlines())}
+            self.assertEqual(parsed['MCP_OAUTH_ENABLED'], enabled)
+            if enabled == 'true':
+                self.assertEqual(parsed['MCP_OAUTH_CLIENT_SECRET'], credentials['APP_MCP_OAUTH_CLIENT_SECRET'])
+                self.assertEqual(parsed['MCP_OAUTH_SCOPES'], credentials['APP_MCP_OAUTH_SCOPES'])
+            else:
+                self.assertNotIn('MCP_OAUTH_CLIENT_SECRET', parsed)
+
+        workflow = (ROOT / '.github/workflows/docker-image.yml').read_text()
+        self.assertIn('APP_MCP_OAUTH_CLIENT_SECRET: ${{ secrets.MCP_OAUTH_CLIENT_SECRET }}', workflow)
+        self.assertIn('python3 scripts/render-deploy-env.py > "$ssh_dir/app.env"', workflow)
+        self.assertNotIn('ARG MCP_OAUTH_CLIENT_SECRET', (ROOT / 'Dockerfile').read_text())
+
     def test_compose_parses_the_generated_environment_exactly(self):
         compose = os.environ.get('COMPOSE_TEST_BINARY')
         if not compose:

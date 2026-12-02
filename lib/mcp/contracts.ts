@@ -4,7 +4,13 @@ import { chartPatternCurrencyIsValid, chartPatternFields } from '@/lib/chart-pat
 
 import { MCP_SCOPES, type McpScope } from '@/lib/mcp/scopes';
 export { MCP_SCOPES, DEFAULT_MCP_SCOPES, type McpScope, type TokenMetadata } from '@/lib/mcp/scopes';
-export type McpIdentity = { userId: string; tokenId: string; scopes: McpScope[] };
+/** Server-verified identity shared by MCP tools and per-user quotas. */
+export type McpIdentity = {
+    userId: string;
+    /** Record ID for personal tokens. OAuth access tokens are identified by the provider. */
+    tokenId?: string;
+    scopes: McpScope[];
+};
 
 const symbol = z.string().transform((value, ctx) => {
     const clean = normalizeSymbol(value);

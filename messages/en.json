@@ -40,6 +40,27 @@
     "takeProfit": "Take profit",
     "loadFailed": "Could not load your trade signals."
   },
+  "McpOAuth": {
+    "signInTitle": "Sign in to connect ChatGPT",
+    "signInDescription": "Sign in with the OpenStock account you want ChatGPT to access.",
+    "invalidRequest": "This authorization request is invalid or has expired. Start again in ChatGPT.",
+    "consentTitle": "Authorize ChatGPT",
+    "consentDescription": "ChatGPT is requesting these permissions in OpenStock.",
+    "account": "Signed in as {email}",
+    "offlineAccess": "Allow ChatGPT to renew access without signing in again",
+    "allow": "Allow",
+    "deny": "Deny",
+    "consentFailed": "The request could not be completed. Check your account or start again in ChatGPT."
+  },
+  "McpOAuthSetup": {
+    "title": "ChatGPT OAuth setup",
+    "register": "Register ChatGPT client",
+    "registering": "Registering…",
+    "registered": "The ChatGPT client is registered.",
+    "unauthorized": "This account cannot register the ChatGPT client.",
+    "configurationMismatch": "The stored registration differs from the server settings. Check the deployment configuration.",
+    "unavailable": "Registration failed. Check the server log and try again."
+  },
   "McpTokens": {
     "readCandles": "Read historical candles",
     "saveChartPatterns": "Save chart patterns",

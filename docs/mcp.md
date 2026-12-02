@@ -19,9 +19,43 @@ URL: https://YOUR_OPENSTOCK_HOST/api/mcp
 Authorization: Bearer YOUR_PERSONAL_TOKEN
 ```
 
-Configure the header in the client's credential settings; do not put tokens into URLs or commit them to a configuration file. Client configuration field names vary, so this is a connection example, not a universal JSON configuration. This personal-token integration does not provide OAuth discovery, client registration or a browser authorization flow. OAuth-only clients are not supported.
+Set the header in the client's credential settings and keep the token out of URLs and version control. Client configuration field names vary. For ChatGPT's OAuth option, use a deployment configured as described below.
 
 The server uses official TypeScript SDK packages pinned to **2.4.0**, validated with protocol **2025-11-25**. It has no persistent server session. The official HTTP client handles protocol initialization. Only POST and CORS OPTIONS are supported; GET/DELETE return 405. Responses are JSON over Streamable HTTP and are marked `Cache-Control: no-store`.
+
+## Register a ChatGPT OAuth client
+
+Serve OpenStock at a publicly reachable HTTPS origin and set `BETTER_AUTH_URL` to that origin. The reverse proxy must forward `/api/auth`, `/api/mcp`, `/.well-known/oauth-protected-resource/api/mcp`, and `/.well-known/oauth-authorization-server/api/auth` to the app. Pass the following runtime settings through the deployment environment. In GitHub Actions, `MCP_OAUTH_CLIENT_SECRET` is a Secret and the other `MCP_OAUTH_*` settings are Variables.
+
+| Setting | Value |
+| --- | --- |
+| `MCP_OAUTH_ENABLED` | `true` to enable the provider. The default is `false`. |
+| `MCP_OAUTH_CLIENT_ID` | An operator-chosen ID, for example `openstock-chatgpt`. |
+| `MCP_OAUTH_CLIENT_SECRET` | Generate a high-entropy secret with `openssl rand -hex 32`. |
+| `MCP_OAUTH_REDIRECT_URI` | The exact redirect URI in ChatGPT's configuration. The default is `https://chatgpt.com/connector_platform_oauth_redirect`. |
+| `MCP_OAUTH_SCOPES` | Space-separated tool scopes. The default is `watchlist:read alerts:read`. |
+| `MCP_OAUTH_SETUP_USER_ID` | The OpenStock database user ID for the deployment operator who will register the client. |
+
+After deployment, open **Profile → ChatGPT OAuth setup** as the configured operator and select **Register ChatGPT client**. A successful registration also binds the client to this deployment's MCP resource. Repeat the action after an interrupted registration and remove `MCP_OAUTH_SETUP_USER_ID` once setup succeeds.
+
+For a different callback, scope set, or secret, set a new client ID and secret, register it using the same process, and update the ChatGPT connection. Users approve the new grant. The MCP endpoint uses the active client ID for OAuth, so switching IDs stops OAuth calls from the previous registration.
+
+### Connect from ChatGPT
+
+1. In [ChatGPT Plugins](https://chatgpt.com/plugins), choose **Add custom MCP server**.
+2. Select **Server URL** and enter the full HTTPS URL ending in `/api/mcp`. Select **OAuth** and enter the registered client ID and client secret.
+3. Create the plugin and open its authorization flow. Sign in to the OpenStock account you want to connect, then review and approve the requested scopes.
+4. In a new chat, select the plugin and request a `get_watchlist` call. The result belongs to the account that approved access.
+
+The OpenStock authorization server advertises S256 PKCE and authorization-code and refresh-token grants. Access tokens are bound to the full MCP URL. The configured tool scopes also limit discovery and execution. The `offline_access` scope allows refresh and grants no tools. Access tokens expire after one hour at most. Refresh tokens rotate and are subject to both the provider's 30-day limit and the underlying session state.
+
+An unauthenticated MCP POST returns HTTP 401 with a `resource_metadata` URL in the `WWW-Authenticate` header. An OAuth tool call without its required permission returns HTTP 403 with `insufficient_scope`. An existing personal API Token keeps the corresponding MCP tool error and shares the account's quota with OAuth.
+
+### Roll back OAuth
+
+Set `MCP_OAUTH_ENABLED` to `false` and redeploy. The OAuth discovery and authorization routes then return HTTP 404, and OAuth access tokens return HTTP 401 from the MCP route. Use an existing personal API Token to verify MCP access. The deployment removes the OAuth secret from the new runtime environment. If disabling OAuth is part of responding to an exposed secret, change the registered client ID and secret before enabling it again.
+
+Keep the application's internal HTTP port behind the HTTPS proxy. Configure proxy logging to omit query strings and credentials on the sign-in, consent and authorization paths. OAuth logs report operation, status and safe identifiers. A token endpoint failure can be traced by client ID and route without comparing token values.
 
 ## Permissions and tools
 
@@ -71,7 +105,7 @@ Use the ticker as it appears in OpenStock, an analysis timestamp with timezone, 
 
 The tool returns `signal`, `replayed` and the `stockPath` within OpenStock. Reuse the same idempotency key and content for a retry. A different analysis, including a revision, needs a new key. Saving works in either market data mode and records the assistant's analysis for later viewing. It places no order and creates no price alert.
 
-For an OpenAI API integration, the [remote MCP tool](https://platform.openai.com/docs/guides/tools-remote-mcp) can pass the personal token through its `authorization` option. A ChatGPT custom app configured for OAuth requires an OAuth integration for OpenStock.
+For an OpenAI API integration, the [remote MCP tool](https://platform.openai.com/docs/guides/tools-remote-mcp) can pass the personal token through its `authorization` option.
 
 ### Fundamental analyses
 

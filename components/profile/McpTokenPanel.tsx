@@ -4,16 +4,7 @@ import { useState } from 'react';
 import { useLocale, useTranslations } from 'next-intl';
 import { toast } from 'sonner';
 import { createMcpToken, getMcpTokens, revokeMcpToken } from '@/lib/actions/mcp-tokens.actions';
-import { DEFAULT_MCP_SCOPES, MCP_SCOPES, type McpScope, type TokenMetadata } from '@/lib/mcp/scopes';
-
-const labels = {
-    'watchlist:read': 'readWatchlist', 'watchlist:create': 'createWatchlist',
-    'alerts:read': 'readAlerts', 'alerts:create': 'createAlerts',
-    'signals:create': 'saveSignals',
-    'fundamentals:create': 'saveFundamentals',
-    'market:read': 'readCandles',
-    'patterns:create': 'saveChartPatterns',
-} as const satisfies Record<McpScope, string>;
+import { DEFAULT_MCP_SCOPES, MCP_SCOPES, MCP_SCOPE_LABELS as labels, type McpScope, type TokenMetadata } from '@/lib/mcp/scopes';
 
 export default function McpTokenPanel({ initialTokens }: { initialTokens: TokenMetadata[] | null }) {
     const t = useTranslations('McpTokens');

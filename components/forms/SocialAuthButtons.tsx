@@ -30,7 +30,7 @@ export const SocialProvidersProvider = ({ enabled, children }: { enabled: Provid
     <EnabledProviders.Provider value={enabled}>{children}</EnabledProviders.Provider>
 );
 
-const SocialAuthButtons = () => {
+const SocialAuthButtons = ({ signedOAuthQuery }: { signedOAuthQuery?: string }) => {
     const t = useTranslations('SocialAuth');
     const enabled = useContext(EnabledProviders);
     const [pending, setPending] = useState<string | null>(null);
@@ -39,7 +39,7 @@ const SocialAuthButtons = () => {
     const onClick = async (provider: 'google' | 'github') => {
         setPending(provider);
         try {
-            const result = await signInWithSocial(provider);
+            const result = await signInWithSocial(provider, signedOAuthQuery);
             if (result.success && result.url) {
                 window.location.href = result.url;
                 return;
