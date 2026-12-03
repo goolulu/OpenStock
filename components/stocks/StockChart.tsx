@@ -84,6 +84,16 @@ export default function StockChart({ symbol, tvSymbol, scriptUrl, history, signa
     const [activeIndicatorSettings, setActiveIndicatorSettings] = useState<IndicatorSettingsName>();
     const indicatorTrigger = useRef<HTMLButtonElement>(null);
     const indicatorSearch = useRef<HTMLInputElement>(null);
+    const setIndicatorSearchRef = useCallback((node: HTMLInputElement | null) => {
+        indicatorSearch.current = node;
+        if (!node) return;
+        // Wait until the menu's own opening focus management has finished.
+        const frame = requestAnimationFrame(() => node.focus({ preventScroll: true }));
+        return () => {
+            cancelAnimationFrame(frame);
+            if (indicatorSearch.current === node) indicatorSearch.current = null;
+        };
+    }, []);
     const [indicatorQuery, setIndicatorQuery] = useState('');
     useEffect(() => {
         setStudies(readSaved());
@@ -230,10 +240,6 @@ export default function StockChart({ symbol, tvSymbol, scriptUrl, history, signa
                 {studies?.length ? <span aria-hidden className="num text-brand-ink">{studies.length}</span> : null}
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end" className="w-56" container={portalContainer}
-                onOpenAutoFocus={(event) => {
-                    event.preventDefault();
-                    indicatorSearch.current?.focus();
-                }}
                 onCloseAutoFocus={(event) => { if (activeIndicatorSettings) event.preventDefault(); }}
                 onKeyDown={(event) => {
                     if (event.key === 'Tab' && event.shiftKey) {
@@ -243,7 +249,7 @@ export default function StockChart({ symbol, tvSymbol, scriptUrl, history, signa
                 }}>
                 <div role="presentation" className="relative m-1">
                     <Search aria-hidden className="pointer-events-none absolute start-2 top-1/2 size-4 -translate-y-1/2 text-faint" />
-                    <input ref={indicatorSearch} type="search"
+                    <input ref={setIndicatorSearchRef} type="search"
                         aria-label={t('searchIndicators')} placeholder={t('searchIndicators')} value={indicatorQuery}
                         className="h-8 w-full rounded-md border border-line bg-page ps-8 pe-2 text-sm"
                         onChange={(event) => setIndicatorQuery(event.target.value)}
