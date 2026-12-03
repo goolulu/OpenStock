@@ -1,16 +1,17 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode, type RefObject } from 'react';
 import {
-    CandlestickSeries, ColorType, createChart, HistogramSeries, LineSeries, PriceScaleMode, TickMarkType,
+    BarSeries, CandlestickSeries, ColorType, createChart, HistogramSeries, LineSeries, PriceScaleMode, TickMarkType,
     type IChartApi, type ISeriesApi, type LogicalRange, type MouseEventParams, type Time,
 } from 'lightweight-charts';
 import { atr, bollingerbands, ema, macd, rsi, sma, stochastic, vwap } from 'technicalindicators';
 import { useLocale, useTranslations } from 'next-intl';
 import {
-    Brush, ChartBarBig, Eye, EyeOff, ListFilter, Lock, LockOpen, Magnet, Minus, MousePointer2,
-    Ruler, Scan, Square, Trash2, TrendingUp, Type, Undo2,
+    Brush, ChartBarBig, ChevronRight, MoveUpRight, Eye, EyeOff, ListFilter, Lock, LockOpen, Magnet, Minus, MousePointer2, SeparatorVertical,
+    Repeat, Ruler, Scan, Square, Trash2, TrendingUp, Type,
 } from 'lucide-react';
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import type { ChartBar, ChartInterval, ChartTime } from '@/lib/chart-bars';
 import { SIGNAL_LEVELS, SIGNAL_STYLES, type ChartSignalGroup } from '@/lib/chart-signals';
 import { TradeSignalDetails } from '@/components/stocks/TradeSignalPanel';
@@ -49,6 +50,14 @@ type Props = {
     onDrawingsChange: (drawings: ManualChartDrawing[]) => void;
     onLoadOlder?: () => void;
     historyNotice?: ReactNode;
+    chartType?: 'candles' | 'line' | 'bars';
+    comparisonPoints?: readonly { time: ChartTime; primary: number; comparison: number }[];
+    comparisonSymbol?: string;
+    snapshotRef?: RefObject<(() => void) | null>;
+    symbolForSnapshot?: string;
+    toolbarContainer?: HTMLElement | null;
+    drawingsLocked?: boolean;
+    onDrawingsLockChange?: (locked: boolean) => void;
     onOpenIntraday?: (date: string) => void;
 };
 
@@ -68,6 +77,8 @@ const drawingTools = [
     { id: DrawingTool.Cursor, label: 'cursor', Icon: MousePointer2 },
     { id: DrawingTool.TrendLine, label: 'trendLine', Icon: TrendingUp },
     { id: DrawingTool.HorizontalLine, label: 'horizontalLine', Icon: Minus },
+    { id: DrawingTool.VerticalLine, label: 'verticalLine', Icon: SeparatorVertical },
+    { id: DrawingTool.Ray, label: 'ray', Icon: MoveUpRight },
     { id: DrawingTool.PriceZone, label: 'priceZone', Icon: Square },
     { id: DrawingTool.Fibonacci, label: 'fibonacci', Icon: ListFilter },
     { id: DrawingTool.VolumeProfile, label: 'volumeProfile', Icon: ChartBarBig },
@@ -76,13 +87,23 @@ const drawingTools = [
     { id: DrawingTool.Note, label: 'note', Icon: Type },
 ] as const;
 
+const drawingGroups = [
+    { key: 'trend', ids: [DrawingTool.TrendLine, DrawingTool.HorizontalLine, DrawingTool.VerticalLine, DrawingTool.Ray] },
+    { key: 'fib', ids: [DrawingTool.Fibonacci] },
+    { key: 'forecast', ids: [DrawingTool.VolumeProfile] },
+    { key: 'geometry', ids: [DrawingTool.Brush, DrawingTool.PriceZone] },
+    { key: 'annotation', ids: [DrawingTool.Note] },
+] as const;
+
 function drawingFromPoints(tool: DrawingTool, end: DrawingPoint, anchor?: DrawingPoint): ManualChartDrawing | undefined {
     if (tool === DrawingTool.HorizontalLine) return { type: 'horizontal_line', price: end.price };
+    if (tool === DrawingTool.VerticalLine) return { type: DrawingTool.VerticalLine, time: end.time };
     if (!anchor || anchor.time === end.time) return;
     if (tool === DrawingTool.Fibonacci && anchor.price !== end.price) {
         return { type: DrawingTool.Fibonacci, start: anchor, end };
     }
     const [left, right] = anchor.time < end.time ? [anchor, end] : [end, anchor];
+    if (tool === DrawingTool.Ray) return { type: DrawingTool.Ray, start: anchor, end };
     if (tool === DrawingTool.TrendLine) return { type: 'trend_line', start: left, end: right };
     if (tool === DrawingTool.PriceZone && anchor.price !== end.price) {
         return {
@@ -169,18 +190,19 @@ function addStudies(chart: IChartApi, bars: ChartBar<ChartTime>[], lines: StudyL
 
 export default function CandleHistoryChart({
     bars, interval, timeZone, studies, indicatorParameters, logarithmicPriceScale, hollowCandles, signalGroups, selectedId, onSelectSignal, currency, eventGroups,
-    patternDrawing, drawings, onDrawingsChange, onLoadOlder, historyNotice, onOpenIntraday,
+    patternDrawing, drawings, onDrawingsChange, onLoadOlder, historyNotice, onOpenIntraday, snapshotRef, symbolForSnapshot, toolbarContainer, chartType = 'candles', comparisonPoints, comparisonSymbol, drawingsLocked = false, onDrawingsLockChange,
 }: Props) {
     const locale = useLocale();
     const t = useTranslations('StockChart.tools');
     const common = useTranslations('Common');
+    const toolbar = useTranslations('StockChart.toolbar');
     const signalsText = useTranslations('TradeSignals');
     const fundamentalText = useTranslations('Fundamentals');
     const { activeEvent, selectEvent } = useFundamentals();
     const host = useRef<HTMLDivElement>(null);
     const noteInput = useRef<HTMLInputElement>(null);
     const chart = useRef<IChartApi | null>(null);
-    const candles = useRef<ISeriesApi<'Candlestick'> | null>(null);
+    const priceSeries = useRef<ISeriesApi<'Candlestick'> | ISeriesApi<'Bar'> | ISeriesApi<'Line'> | null>(null);
     const volume = useRef<ISeriesApi<'Histogram'> | null>(null);
     const renderedFirst = useRef<ChartTime>(undefined);
     const savedRange = useRef<LogicalRange | null>(null);
@@ -190,8 +212,9 @@ export default function CandleHistoryChart({
     const [tool, setTool] = useState(DrawingTool.Cursor);
     const [anchor, setAnchor] = useState<DrawingPoint>();
     const [snap, setSnap] = useState(false);
+    const [keepDrawing, setKeepDrawing] = useState(false);
+    const [lastTool, setLastTool] = useState<Partial<Record<(typeof drawingGroups)[number]['key'], DrawingTool>>>({});
     const [drawingsHidden, setDrawingsHidden] = useState(false);
-    const [drawingsLocked, setDrawingsLocked] = useState(false);
     const [rangeWithoutVolume, setRangeWithoutVolume] = useState(false);
     const price = useMemo(() => new Intl.NumberFormat(locale, { maximumSignificantDigits: 8 }), [locale]);
     const percentChange = useMemo(() => new Intl.NumberFormat(locale, {
@@ -226,8 +249,9 @@ export default function CandleHistoryChart({
 
     const addDrawing = useCallback((drawing: ManualChartDrawing) => {
         onDrawingsChange([...drawings, drawing]);
-        stopDrawing();
-    }, [drawings, onDrawingsChange, stopDrawing]);
+        if (keepDrawing) { setAnchor(undefined); setRangeWithoutVolume(false); }
+        else stopDrawing();
+    }, [drawings, keepDrawing, onDrawingsChange, stopDrawing]);
 
     const selectTool = (next: DrawingTool) => {
         setAnchor(undefined);
@@ -275,10 +299,11 @@ export default function CandleHistoryChart({
             },
         });
         chart.current = api;
-        candles.current = api.addSeries(CandlestickSeries, {
-            upColor: UP, downColor: DOWN, wickUpColor: UP, wickDownColor: DOWN, borderVisible: false,
-            priceFormat: { type: 'custom', formatter: (value: number) => price.format(value) },
-        });
+        const priceFormat = { type: 'custom' as const, formatter: (value: number) => price.format(value) };
+        priceSeries.current = chartType === 'bars' ? api.addSeries(BarSeries, { upColor: UP, downColor: DOWN, priceFormat })
+            : chartType === 'line' ? api.addSeries(LineSeries, { color: BLUE, lineWidth: 2, priceFormat })
+                : api.addSeries(CandlestickSeries, { upColor: UP, downColor: DOWN, wickUpColor: UP, wickDownColor: DOWN,
+                    borderVisible: false, priceFormat });
         if (hasVolume) {
             volume.current = api.addSeries(HistogramSeries, { priceFormat: { type: 'volume' }, priceLineVisible: false }, 1);
         }
@@ -298,10 +323,10 @@ export default function CandleHistoryChart({
             savedRange.current = visibleStart.current === undefined ? null : api.timeScale().getVisibleLogicalRange();
             api.remove();
             chart.current = null;
-            candles.current = null;
+            priceSeries.current = null;
             volume.current = null;
         };
-    }, [hasVolume, locale, price, timeLabels]);
+    }, [chartType, hasVolume, locale, price, timeLabels]);
 
     useEffect(() => {
         const scale = chart.current?.timeScale();
@@ -310,19 +335,26 @@ export default function CandleHistoryChart({
         const anchor = renderedFirst.current;
         const added = anchor === undefined ? undefined : barIndices.get(anchor);
         visibleStart.current = undefined;
-        candles.current?.applyOptions({ borderVisible: hollowCandles });
-        candles.current?.setData(bars.map((bar, index) => {
-            const candle = { ...bar, time: toSeriesTime(bar.time) };
-            if (!hollowCandles) return candle;
-            const previousClose = bars[index - 1]?.close ?? bar.open;
-            const trendColor = bar.close >= previousClose ? UP : DOWN;
-            return {
-                ...candle,
-                color: bar.close > bar.open ? 'transparent' : trendColor,
-                borderColor: trendColor,
-                wickColor: trendColor,
-            };
-        }));
+        if (chartType === 'line') {
+            (priceSeries.current as ISeriesApi<'Line'> | null)?.setData(bars.map(({ time, close }) => ({ time: toSeriesTime(time), value: close })));
+        } else if (chartType === 'bars') {
+            (priceSeries.current as ISeriesApi<'Bar'> | null)?.setData(bars.map((bar) => ({ ...bar, time: toSeriesTime(bar.time) })));
+        } else {
+            const candles = priceSeries.current as ISeriesApi<'Candlestick'> | null;
+            candles?.applyOptions({ borderVisible: hollowCandles });
+            candles?.setData(bars.map((bar, index) => {
+                const candle = { ...bar, time: toSeriesTime(bar.time) };
+                if (!hollowCandles) return candle;
+                const previousClose = bars[index - 1]?.close ?? bar.open;
+                const trendColor = bar.close >= previousClose ? UP : DOWN;
+                return {
+                    ...candle,
+                    color: bar.close > bar.open ? 'transparent' : trendColor,
+                    borderColor: trendColor,
+                    wickColor: trendColor,
+                };
+            }));
+        }
         volume.current?.setData(bars.flatMap((bar) => bar.volume === undefined ? [] : [{
             time: toSeriesTime(bar.time), value: bar.volume, color: bar.close >= bar.open ? '#26a69a80' : '#ef535080',
         }]));
@@ -343,14 +375,14 @@ export default function CandleHistoryChart({
             frame = requestAnimationFrame(() => applyRange(initialRange));
         }
         return () => cancelAnimationFrame(frame);
-    }, [barIndices, bars, hasVolume, hollowCandles, locale, price, timeLabels]);
+    }, [chartType, barIndices, bars, hasVolume, hollowCandles, locale, price, timeLabels]);
 
     useEffect(() => {
         // Only the primary price scale changes. Indicator panes and the time scale keep their settings.
         chart.current?.priceScale('right', 0).applyOptions({
             mode: logarithmicPriceScale ? PriceScaleMode.Logarithmic : PriceScaleMode.Normal,
         });
-    }, [logarithmicPriceScale, hasVolume, locale, price, timeLabels]);
+    }, [chartType, logarithmicPriceScale, hasVolume, locale, price, timeLabels]);
 
     useEffect(() => {
         const scale = chart.current?.timeScale();
@@ -366,7 +398,7 @@ export default function CandleHistoryChart({
         return () => {
             if (chart.current?.timeScale() === scale) scale.unsubscribeVisibleLogicalRangeChange(loadOnScroll);
         };
-    }, [onLoadOlder, hasVolume, locale, price, timeLabels]);
+    }, [chartType, onLoadOlder, hasVolume, locale, price, timeLabels]);
 
     useEffect(() => {
         const api = chart.current;
@@ -377,7 +409,7 @@ export default function CandleHistoryChart({
         };
         api.subscribeDblClick(openDay);
         return () => { if (chart.current === api) api.unsubscribeDblClick(openDay); };
-    }, [barIndices, hasVolume, locale, onOpenIntraday, price, timeLabels, tool]);
+    }, [chartType, barIndices, hasVolume, locale, onOpenIntraday, price, timeLabels, tool]);
 
     useEffect(() => {
         const api = chart.current;
@@ -386,22 +418,37 @@ export default function CandleHistoryChart({
         return () => {
             if (chart.current === api) overlays.forEach((series) => api.removeSeries(series));
         };
-    }, [bars, hasVolume, studyLines, locale, price, timeLabels]);
+    }, [chartType, bars, hasVolume, studyLines, locale, price, timeLabels]);
 
     useEffect(() => {
         const api = chart.current;
-        const series = candles.current;
+        if (!api || !comparisonPoints || comparisonPoints.length < 2 || !comparisonSymbol) return;
+        const pane = api.panes().length;
+        const format = { type: 'custom' as const, formatter: (number: number) => `${number.toFixed(2)}%` };
+        const primary = api.addSeries(LineSeries, { title: symbolForSnapshot, color: BLUE, priceFormat: format, priceLineVisible: false }, pane);
+        const benchmark = api.addSeries(LineSeries, { title: comparisonSymbol, color: GOLD, priceFormat: format, priceLineVisible: false }, pane);
+        primary.setData(comparisonPoints.map(({ time, primary }) => ({ time: toSeriesTime(time), value: primary })));
+        benchmark.setData(comparisonPoints.map(({ time, comparison }) => ({ time: toSeriesTime(time), value: comparison })));
+        api.panes()[pane]?.setStretchFactor(1.4);
+        return () => {
+            if (chart.current === api) { api.removeSeries(primary); api.removeSeries(benchmark); }
+        };
+    }, [chartType, comparisonPoints, comparisonSymbol, hasVolume, locale, price, symbolForSnapshot, timeLabels]);
+
+    useEffect(() => {
+        const api = chart.current;
+        const series = priceSeries.current;
         if (!api || !series || !patternDrawing) return;
         const primitive = createChartDrawingPrimitive(api, series, patternDrawing.drawings);
         series.attachPrimitive(primitive);
         return () => {
             if (chart.current === api) series.detachPrimitive(primitive);
         };
-    }, [patternDrawing, bars, hasVolume, locale, price, timeLabels]);
+    }, [chartType, patternDrawing, bars, hasVolume, locale, price, timeLabels]);
 
     useEffect(() => {
         const api = chart.current;
-        const series = candles.current;
+        const series = priceSeries.current;
         const surface = host.current;
         const visibleDrawings = drawingsHidden ? [] : drawings;
         if (!api || !series || !surface || (tool === DrawingTool.Cursor && !visibleDrawings.length)) return;
@@ -562,12 +609,12 @@ export default function CandleHistoryChart({
             if (tool === DrawingTool.Brush) api.applyOptions({ handleScroll: originalScroll });
             else if (tool !== DrawingTool.Cursor) api.unsubscribeCrosshairMove(move);
         };
-    }, [addDrawing, anchor, barIndices, bars, drawings, drawingsHidden, hasVolume, interval, locale, percentChange,
+    }, [chartType, addDrawing, anchor, barIndices, bars, drawings, drawingsHidden, hasVolume, interval, locale, percentChange,
         price, snap, stopDrawing, t, timeLabels, tool]);
 
     useEffect(() => {
         const api = chart.current;
-        const series = candles.current;
+        const series = priceSeries.current;
         if (!api || !series || (!signalGroups.length && !eventGroups.length)) {
             setOverlay(noOverlay);
             return;
@@ -633,7 +680,7 @@ export default function CandleHistoryChart({
                 scale.unsubscribeSizeChange(schedule);
             }
         };
-    }, [bars, hasVolume, locale, price, timeLabels, signalGroups, selectedGroup, selected, currency, eventGroups]);
+    }, [chartType, bars, hasVolume, locale, price, timeLabels, signalGroups, selectedGroup, selected, currency, eventGroups]);
 
     const hoveredIndex = hovered ? barIndices.get(hovered.time) : undefined;
     const active = hoveredIndex === undefined ? bars.at(-1) : bars[hoveredIndex];
@@ -652,12 +699,26 @@ export default function CandleHistoryChart({
     const dateLabel = typeof active?.time === 'string'
         ? active.time.slice(0, interval === '1y' ? 4 : interval === '1M' ? 7 : 10)
         : activeDate && (timeLabels?.full.format(activeDate) ?? activeDate.toISOString());
+    useEffect(() => {
+        if (!snapshotRef) return;
+        const download = () => {
+            const canvas = chart.current?.takeScreenshot(true, false);
+            if (!canvas) return;
+            const link = document.createElement('a');
+            link.download = `${(symbolForSnapshot ?? 'chart').replace(/[^A-Za-z0-9._-]/g, '-')}-${interval}.png`;
+            link.href = canvas.toDataURL('image/png');
+            link.click();
+        };
+        snapshotRef.current = download;
+        return () => { if (snapshotRef.current === download) snapshotRef.current = null; };
+    }, [interval, snapshotRef, symbolForSnapshot]);
+
     const editingNote = tool === DrawingTool.Note && !!anchor;
     const lastDrawing = drawings.at(-1);
     const measurement = !drawingsHidden && lastDrawing?.type === DrawingTool.Measure ? lastDrawing.label : undefined;
     let instruction;
     if (rangeWithoutVolume) instruction = t('noVolumeInRange');
-    else if (tool === DrawingTool.HorizontalLine) instruction = t('placeLine');
+    else if (tool === DrawingTool.HorizontalLine || tool === DrawingTool.VerticalLine) instruction = t('placeLine');
     else if (tool === DrawingTool.Brush) instruction = t('drawStroke');
     else if (tool === DrawingTool.Note && !anchor) instruction = t('placeNote');
     else if (tool === DrawingTool.VolumeProfile) instruction = t(anchor ? 'profileEnd' : 'profileStart');
@@ -669,24 +730,54 @@ export default function CandleHistoryChart({
                 <div className="flex min-h-0 flex-1 flex-col sm:flex-row" dir="ltr">
                     <div role="group" aria-label={t('label')}
                         className="flex shrink-0 items-center gap-1 overflow-auto border-b border-line p-1 sm:flex-col sm:items-stretch sm:border-r sm:border-b-0">
-                        {drawingTools.map(({ id, label, Icon }) => (
-                            <button key={id} type="button" aria-pressed={tool === id}
-                                aria-label={t(label)} title={id === DrawingTool.VolumeProfile && !canProfile ? t('noVolume') : t(label)}
-                                className="icon-btn aria-pressed:bg-brand-soft aria-pressed:text-brand-ink"
-                                disabled={(drawingsLocked && id !== DrawingTool.Cursor) || (id === DrawingTool.VolumeProfile && !canProfile)}
-                                onClick={() => selectTool(id)}>
-                                <Icon aria-hidden="true" />
-                            </button>
-                        ))}
+                        <button type="button" className="icon-btn aria-pressed:bg-brand-soft aria-pressed:text-brand-ink"
+                            aria-pressed={tool === DrawingTool.Cursor} aria-label={t('cursor')} title={t('cursor')} onClick={stopDrawing}>
+                            <MousePointer2 aria-hidden />
+                        </button>
+                        {drawingGroups.map(({ key, ids }) => {
+                            const selected = lastTool[key] ?? ids[0];
+                            const items = drawingTools.filter(({ id }) => ids.some((member) => member === id));
+                            const current = items.find(({ id }) => id === selected) ?? items[0];
+                            const { Icon, id, label } = current;
+                            const disabled = (value: DrawingTool) => drawingsLocked || (value === DrawingTool.VolumeProfile && !canProfile);
+                            return <div key={key} role="group" aria-label={toolbar(key)} className="relative flex shrink-0 items-center">
+                                <button type="button" aria-pressed={tool === id} aria-label={t(label)} title={t(label)}
+                                    className="icon-btn aria-pressed:bg-brand-soft aria-pressed:text-brand-ink"
+                                    disabled={disabled(id)} onClick={() => selectTool(id)}><Icon aria-hidden /></button>
+                                {items.length > 1 && <DropdownMenu>
+                                    <DropdownMenuTrigger aria-label={toolbar(key)} title={toolbar(key)}
+                                        className="grid h-8 w-4 place-items-center rounded hover:bg-hover focus-visible:outline-2 sm:w-3">
+                                        <ChevronRight aria-hidden className="size-3 max-sm:rotate-90" />
+                                    </DropdownMenuTrigger>
+                                    <DropdownMenuContent side="right" align="start" container={toolbarContainer}>
+                                        {items.map(({ Icon, id, label }) => <DropdownMenuItem key={id} disabled={disabled(id)} onSelect={() => {
+                                            setLastTool((previous) => ({ ...previous, [key]: id }));
+                                            if (id !== tool) selectTool(id);
+                                        }}><Icon aria-hidden />{t(label)}</DropdownMenuItem>)}
+                                    </DropdownMenuContent>
+                                </DropdownMenu>}
+                            </div>;
+                        })}
                         <span aria-hidden="true" className="mx-1 h-5 w-px shrink-0 bg-line sm:mx-auto sm:my-1 sm:h-px sm:w-5" />
+                        <button type="button" className="icon-btn aria-pressed:bg-brand-soft aria-pressed:text-brand-ink"
+                            disabled={drawingsLocked} aria-pressed={tool === DrawingTool.Measure} aria-label={t('measure')} title={t('measure')}
+                            onClick={() => selectTool(DrawingTool.Measure)}><Ruler aria-hidden /></button>
+                        <button type="button" className="icon-btn" aria-label={t('fit')} title={t('fit')}
+                            onClick={() => chart.current?.timeScale().fitContent()}>
+                            <Scan aria-hidden />
+                        </button>
                         <button type="button" aria-pressed={snap} aria-label={t('snap')} title={t('snap')}
                             className="icon-btn aria-pressed:bg-brand-soft aria-pressed:text-brand-ink" onClick={() => setSnap(!snap)}>
                             <Magnet aria-hidden="true" />
                         </button>
+                        <button type="button" aria-pressed={keepDrawing} aria-label={toolbar('keepDrawing')} title={toolbar('keepDrawing')}
+                            className="icon-btn aria-pressed:bg-brand-soft aria-pressed:text-brand-ink" onClick={() => setKeepDrawing((enabled) => !enabled)}>
+                            <Repeat aria-hidden />
+                        </button>
                         <button type="button" aria-pressed={drawingsLocked} aria-label={t('lockDrawings')}
                             title={t(drawingsLocked ? 'unlockDrawings' : 'lockDrawings')}
                             className="icon-btn aria-pressed:bg-brand-soft aria-pressed:text-brand-ink"
-                            onClick={() => { setDrawingsLocked(!drawingsLocked); stopDrawing(); }}>
+                            onClick={() => { onDrawingsLockChange?.(!drawingsLocked); stopDrawing(); }}>
                             {drawingsLocked ? <Lock aria-hidden="true" /> : <LockOpen aria-hidden="true" />}
                         </button>
                         <button type="button" aria-pressed={drawingsHidden} aria-label={t('hideDrawings')}
@@ -696,18 +787,10 @@ export default function CandleHistoryChart({
                             onClick={() => { setDrawingsHidden(!drawingsHidden); stopDrawing(); }}>
                             {drawingsHidden ? <EyeOff aria-hidden="true" /> : <Eye aria-hidden="true" />}
                         </button>
-                        <button type="button" className="icon-btn" disabled={drawingsLocked || !drawings.length} aria-label={t('undo')} title={t('undo')}
-                            onClick={() => onDrawingsChange(drawings.slice(0, -1))}>
-                            <Undo2 aria-hidden="true" />
-                        </button>
                         <button type="button" className="icon-btn" disabled={drawingsLocked || !drawings.length} aria-label={t('clearDrawings')}
                             title={t('clearDrawings')}
                             onClick={() => { onDrawingsChange([]); setDrawingsHidden(false); stopDrawing(); }}>
                             <Trash2 aria-hidden="true" />
-                        </button>
-                        <button type="button" className="icon-btn" aria-label={t('fit')} title={t('fit')}
-                            onClick={() => chart.current?.timeScale().fitContent()}>
-                            <Scan aria-hidden="true" />
                         </button>
                     </div>
                     <div className="flex min-h-0 min-w-0 flex-1 flex-col">

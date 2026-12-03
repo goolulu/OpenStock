@@ -12,15 +12,13 @@ import { addSymbolToList } from "@/lib/actions/watchlist-lists.actions";
 import { useDebounce } from "@/hooks/useDebounce";
 import { cn } from "@/lib/utils";
 
-const OPEN_SEARCH_EVENT = 'open-search';
+import { OPEN_SEARCH_EVENT, openSearch } from '@/lib/open-stock-search';
+export { openSearch } from '@/lib/open-stock-search';
 
 // One palette is mounted in the app shell, so a request to file results into a named list has to
 // travel with the open event rather than through props.
 type ListTarget = { id: string; name: string };
 let requestedList: ListTarget | null = null;
-
-// Any button can open the one palette mounted in the app shell.
-export const openSearch = () => window.dispatchEvent(new Event(OPEN_SEARCH_EVENT));
 
 // Opens the same palette in "add to this list" mode: each result gets an Add button and nothing is
 // added to the starred watchlist.

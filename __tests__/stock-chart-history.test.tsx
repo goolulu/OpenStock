@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { StrictMode } from 'react';
 import { NextIntlClientProvider } from 'next-intl';
 import { PriceScaleMode } from 'lightweight-charts';
@@ -52,6 +52,8 @@ vi.mock('lightweight-charts', async (importOriginal) => {
                     applyOptions: (options: unknown) => chart.setPriceScale(id, pane, options),
                 }),
                 addSeries: (definition: unknown, options?: { title?: string; color?: string }) => ({
+                    seriesType: () => definition === lib.BarSeries ? 'Bar' : 'Line',
+                    attachPrimitive: vi.fn(), detachPrimitive: vi.fn(),
                     applyOptions: (next: unknown) => { if (definition === lib.CandlestickSeries) chart.setCandleOptions(next); },
                     setData: (data: unknown[]) => {
                         if (definition === lib.LineSeries) chart.setIndicator(options, data);
@@ -60,6 +62,8 @@ vi.mock('lightweight-charts', async (importOriginal) => {
                         chart.setCandles(data);
                     },
                 }),
+                options: () => ({ handleScroll: {} }),
+                unsubscribeCrosshairMove: vi.fn(),
                 removeSeries: chart.removeSeries,
                 panes: () => [{ setStretchFactor: () => {} }],
                 subscribeDblClick: (callback: NonNullable<typeof chart.doubleClick>) => { chart.doubleClick = callback; },
@@ -153,7 +157,8 @@ describe('scrolling into older stock chart data', () => {
 
         renderChart();
         await screen.findByTitle('Fit all candles');
-        fireEvent.click(screen.getByRole('button', { name: '1Y' }));
+        fireEvent.keyDown(screen.getByRole('button', { name: 'Interval: 1D' }), { key: 'Enter' });
+        fireEvent.click(await screen.findByRole('menuitem', { name: '1Y' }));
         await waitFor(() => expect(chart.setCandles.mock.lastCall?.[0]).toEqual(annual));
         await settleChart();
         expect(fetch).toHaveBeenCalledTimes(1);
@@ -395,5 +400,62 @@ describe('intraday entry', () => {
         act(() => chart.doubleClick?.({ time: '2025-12-02', paneIndex: 0 }));
         expect(await screen.findByRole('dialog', { name: 'AAPL · Intraday' })).toBeTruthy();
         await waitFor(() => expect(fetch.mock.calls.some(([uri]) => String(uri).includes('date=2025-12-02'))).toBe(true));
+    });
+});
+
+describe('Supercharts-style chart toolbar', () => {
+    it('opens the existing symbol search and supports interval favorites without introducing replay', async () => {
+        const openSearch = vi.fn();
+        window.addEventListener('open-search', openSearch);
+        try {
+            renderChart();
+            const toolbar = await screen.findByRole('toolbar', { name: 'Chart actions' });
+            fireEvent.click(within(toolbar).getByRole('button', { name: 'Search symbol: AAPL' }));
+            expect(openSearch).toHaveBeenCalledOnce();
+            expect(within(toolbar).queryByRole('button', { name: /backtest|replay/i })).toBeNull();
+            fireEvent.keyDown(within(toolbar).getByRole('button', { name: 'Interval: 1D' }), { key: 'Enter' });
+            fireEvent.click(await screen.findByRole('menuitemcheckbox', { name: 'Toggle favorite interval: 1Y' }));
+            expect(localStorage.getItem('openstock:favorite-chart-intervals')).toBe('["1d","1w","1y"]');
+            fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape' });
+            expect(await within(toolbar).findByRole('button', { name: '1Y' })).toBeTruthy();
+        } finally {
+            window.removeEventListener('open-search', openSearch);
+        }
+    });
+
+    it('allows changing the chart type and accessing a grouped drawing tool', async () => {
+        renderChart();
+        await screen.findByTitle('Fit all candles');
+        fireEvent.keyDown(screen.getByRole('button', { name: 'Chart type' }), { key: 'Enter' });
+        fireEvent.click(await screen.findByRole('menuitemradio', { name: 'Line' }));
+        await waitFor(() => expect(chart.setIndicator).toHaveBeenCalledWith(expect.objectContaining({ lineWidth: 2 }), expect.any(Array)));
+        fireEvent.keyDown(screen.getByRole('button', { name: 'Trend tools' }), { key: 'Enter' });
+        fireEvent.click(await screen.findByRole('menuitem', { name: 'Horizontal line' }));
+        expect(screen.getByRole('button', { name: 'Horizontal line' }).getAttribute('aria-pressed')).toBe('true');
+    });
+
+    it('saves and restores a chart layout for this browser', async () => {
+        renderChart();
+        await screen.findByTitle('Fit all candles');
+        fireEvent.click(screen.getByRole('button', { name: '1W' }));
+        fireEvent.keyDown(screen.getByRole('button', { name: 'Layouts' }), { key: 'Enter' });
+        fireEvent.click(await screen.findByRole('menuitem', { name: 'Save to layout 2' }));
+        expect(JSON.parse(localStorage.getItem('openstock:chart-layouts') ?? '{}')['2'].interval).toBe('1w');
+        fireEvent.click(screen.getByRole('button', { name: '1D' }));
+        fireEvent.keyDown(screen.getByRole('button', { name: 'Layouts' }), { key: 'Enter' });
+        fireEvent.click(await screen.findByRole('menuitem', { name: 'Load layout 2' }));
+        expect(screen.getByRole('button', { name: '1W' }).getAttribute('aria-pressed')).toBe('true');
+    });
+
+    it('shows a benchmark rebased to the same starting bar', async () => {
+        const fetch = vi.fn().mockResolvedValue(Response.json({ source: 'FMP', bars: initial.bars.slice(0, 4) }));
+        vi.stubGlobal('fetch', fetch);
+        renderChart();
+        await screen.findByTitle('Fit all candles');
+        fireEvent.click(screen.getByRole('button', { name: 'Compare symbol' }));
+        fireEvent.change(screen.getByRole('textbox', { name: 'Comparison symbol' }), { target: { value: 'spy' } });
+        fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Compare symbol' }));
+        expect(await screen.findByText(/Comparison: AAPL \/ SPY/)).toBeTruthy();
+        expect(request(fetch, fetch.mock.calls.length - 1).get('symbol')).toBe('SPY');
     });
 });

@@ -9,6 +9,8 @@ export enum DrawingTool {
     Cursor = 'cursor',
     TrendLine = 'trend_line',
     HorizontalLine = 'horizontal_line',
+    VerticalLine = 'vertical_line',
+    Ray = 'ray',
     PriceZone = 'price_zone',
     Fibonacci = 'fibonacci',
     VolumeProfile = 'volume_profile',
@@ -24,6 +26,8 @@ export type DrawingPoint = { time: ChartTime; price: number; barOffset?: number 
 export type ManualChartDrawing =
     | { type: 'trend_line'; start: DrawingPoint; end: DrawingPoint }
     | { type: 'horizontal_line'; price: number }
+    | { type: DrawingTool.VerticalLine; time: ChartTime }
+    | { type: DrawingTool.Ray; start: DrawingPoint; end: DrawingPoint }
     | { type: 'price_zone'; startTime: ChartTime; endTime: ChartTime; low: number; high: number }
     | { type: DrawingTool.Fibonacci; start: DrawingPoint; end: DrawingPoint }
     | { type: DrawingTool.VolumeProfile; startTime: ChartTime; endTime: ChartTime; profile: VolumeProfile; label: string }
@@ -79,7 +83,7 @@ function drawLabel(context: CanvasRenderingContext2D, pane: PaneSize, text: stri
 
 export function createChartDrawingPrimitive(
     chart: IChartApi,
-    candles: ISeriesApi<'Candlestick'>,
+    candles: Pick<ISeriesApi<'Candlestick'>, 'priceToCoordinate' | 'priceFormatter'>,
     drawings: readonly Drawing[],
     manual = false,
 ): ISeriesPrimitive & { setPreview: (preview: Preview) => void } {
@@ -181,6 +185,11 @@ export function createChartDrawingPrimitive(
                         if (isCoordinate(y)) strokeLine(context, { x: 0, y }, { x: mediaSize.width, y });
                         continue;
                     }
+                    if (drawing.type === DrawingTool.VerticalLine) {
+                        const x = xAt(drawing.time);
+                        if (isCoordinate(x)) strokeLine(context, { x, y: 0 }, { x, y: mediaSize.height });
+                        continue;
+                    }
                     if (drawing.type === DrawingTool.Note) {
                         const point = pixelAt(drawing.point);
                         if (point && point.x >= 0 && point.x <= mediaSize.width && point.y >= 0 && point.y <= mediaSize.height) {
@@ -219,7 +228,7 @@ export function createChartDrawingPrimitive(
                         }
                         continue;
                     }
-                    if (drawing.type !== 'trend_line' && drawing.type !== DrawingTool.Fibonacci && drawing.type !== DrawingTool.Measure) continue;
+                    if (drawing.type !== 'trend_line' && drawing.type !== DrawingTool.Ray && drawing.type !== DrawingTool.Fibonacci && drawing.type !== DrawingTool.Measure) continue;
                     const from = pixelAt(drawing.start);
                     const to = pixelAt(drawing.end);
                     if (!from || !to) continue;
@@ -249,7 +258,13 @@ export function createChartDrawingPrimitive(
                         drawLabel(context, mediaSize, drawing.label, { x: Math.min(from.x, to.x), y: Math.min(from.y, to.y) });
                         continue;
                     }
-                    strokeLine(context, from, to);
+                    if (drawing.type === DrawingTool.Ray) {
+                        const dx = to.x - from.x;
+                        const edge = dx >= 0 ? mediaSize.width : 0;
+                        const y = dx === 0 ? (to.y >= from.y ? mediaSize.height : 0)
+                            : from.y + (to.y - from.y) * (edge - from.x) / dx;
+                        strokeLine(context, from, { x: dx === 0 ? from.x : edge, y });
+                    } else strokeLine(context, from, to);
                     for (const { x, y } of [from, to]) {
                         context.beginPath();
                         context.arc(x, y, 3, 0, Math.PI * 2);

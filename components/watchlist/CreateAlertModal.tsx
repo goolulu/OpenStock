@@ -17,6 +17,7 @@ interface CreateAlertModalProps {
     currency?: string;
     children?: React.ReactNode;
     onAlertCreated?: () => void;
+    container?: HTMLElement | null;
 }
 
 const CONDITIONS = [
@@ -53,7 +54,7 @@ function Segmented<T extends string | number>({ label, value, options, onChange 
     );
 }
 
-export default function CreateAlertModal({ symbol, currentPrice, currency = 'USD', children, onAlertCreated }: CreateAlertModalProps) {
+export default function CreateAlertModal({ symbol, currentPrice, currency = 'USD', children, onAlertCreated, container }: CreateAlertModalProps) {
     const tm = useTranslations('MarketData');
     const t = useTranslations('CreateAlertModal');
     const [open, setOpen] = useState(false);
@@ -103,7 +104,7 @@ export default function CreateAlertModal({ symbol, currentPrice, currency = 'USD
     return (
         <Dialog open={open} onOpenChange={onOpenChange}>
             {children && <DialogTrigger asChild>{children}</DialogTrigger>}
-            <DialogContent className="sm:max-w-[420px] gap-5">
+            <DialogContent container={container} className="sm:max-w-[420px] gap-5">
                 {alertsEnabled ? (
                     <>
                         <div>

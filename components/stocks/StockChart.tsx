@@ -2,13 +2,14 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import dynamic from "next/dynamic";
-import { CandlestickChart, Maximize2, Minimize2, Search, Settings, SlidersHorizontal } from "lucide-react";
+import { Activity, Bell, Camera, CandlestickChart, ChevronDown, LayoutGrid, Maximize2, Minimize2, Plus, Redo2, Search, Settings, Star, Undo2 } from "lucide-react";
 import { useLocale, useTranslations } from "next-intl";
 import TradingViewWidget from "@/components/TradingViewWidget";
+import { openSearch } from "@/lib/open-stock-search";
 import Panel from "@/components/Panel";
-import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { CANDLE_CHART_WIDGET_CONFIG } from "@/lib/constants";
-import { CHART_INTERVALS, chartWeekStartsOn, isExtraChartInterval, weeklyChartBars, type ChartInterval, type ExtraChartInterval } from "@/lib/chart-bars";
+import { CHART_INTERVALS, chartRelativeComparison, chartWeekStartsOn, isExtraChartInterval, weeklyChartBars, type ChartInterval, type ExtraChartInterval } from "@/lib/chart-bars";
 import { groupChartSignals, type ChartSignalGroup } from "@/lib/chart-signals";
 import type { ChartHistory } from "@/lib/services/chart-history";
 import { isChartEmbeddable, tradingViewFullChartUrl, tradingViewSymbolUrl } from "@/lib/utils";
@@ -18,6 +19,9 @@ import { groupChartEvents, type ChartEventGroup } from "@/lib/chart-fundamentals
 import { ChartHistoryStatus, useChartHistoryPages } from '@/hooks/useChartHistoryPages';
 import type { TradeSignal } from "@/lib/services/trade-signals";
 import type { ChartPattern } from "@/lib/chart-patterns";
+import ChartCompare from "@/components/stocks/ChartCompare";
+import CreateAlertModal from "@/components/watchlist/CreateAlertModal";
+import { hasFmpQuotes } from "@/lib/markets";
 import IntradaySession, { intradayTitle } from "@/components/stocks/IntradaySession";
 import IndicatorSettings, { type IndicatorSettingsName } from "@/components/stocks/IndicatorSettings";
 import { DEFAULT_INDICATOR_PARAMETERS, normalizeIndicatorParameters, type IndicatorParameters } from "@/lib/chart-indicator-parameters";
@@ -48,7 +52,38 @@ const BREADTH_INDICATORS = [
 ] as const;
 const STUDIES = [...INDICATORS, ...BREADTH_INDICATORS] as const;
 type StudyId = (typeof STUDIES)[number]['id'];
+type ChartType = 'candles' | 'line' | 'bars';
+type SavedLayout = {
+    interval: ChartInterval; chartType: ChartType; candleStyle: 'solid' | 'hollow'; priceScale: 'linear' | 'logarithmic';
+    studies: StudyId[]; parameters: IndicatorParameters;
+};
+function readLayouts(): Partial<Record<LayoutSlot, SavedLayout>> {
+    try {
+        const saved: unknown = JSON.parse(localStorage.getItem(LAYOUT_STORAGE_KEY) ?? '{}');
+        const next: Partial<Record<LayoutSlot, SavedLayout>> = {};
+        if (!saved || typeof saved !== 'object') return next;
+        for (const slot of LAYOUT_SLOTS) {
+            const layout = (saved as Partial<Record<LayoutSlot, Partial<SavedLayout>>>)[slot];
+            if (!layout || !layout.interval || !CHART_INTERVALS.includes(layout.interval)) continue;
+            next[slot] = {
+                interval: layout.interval, chartType: layout.chartType === 'bars' || layout.chartType === 'line' ? layout.chartType : 'candles',
+                candleStyle: layout.candleStyle === 'solid' ? 'solid' : 'hollow',
+                priceScale: layout.priceScale === 'logarithmic' ? 'logarithmic' : 'linear',
+                studies: STUDIES.map(({ id }) => id).filter((id) => Array.isArray(layout.studies) && layout.studies.includes(id)),
+                parameters: normalizeIndicatorParameters(layout.parameters),
+            };
+        }
+        return next;
+    } catch {
+        return {};
+    }
+}
 const STORAGE_KEY = 'openstock:chart-indicators';
+const LAYOUT_STORAGE_KEY = 'openstock:chart-layouts';
+const LAYOUT_SLOTS = ['1', '2', '3'] as const;
+type LayoutSlot = (typeof LAYOUT_SLOTS)[number];
+const FAVORITE_INTERVALS_KEY = 'openstock:favorite-chart-intervals';
+const FAVORITE_INTERVALS: ChartInterval[] = ['1d', '1w'];
 const CANDLE_STYLE_STORAGE_KEY = 'openstock:chart-candle-style';
 const PRICE_SCALE_STORAGE_KEY = 'openstock:chart-price-scale';
 const PARAMETERS_STORAGE_KEY = 'openstock:chart-indicator-parameters';
@@ -56,6 +91,8 @@ const CHART_HEIGHT = 560;
 const noSignalGroups: ChartSignalGroup[] = [];
 const noEventGroups: ChartEventGroup[] = [];
 const noDrawings: ManualChartDrawing[] = [];
+type DrawingHistory = { past: ManualChartDrawing[][]; current: ManualChartDrawing[]; future: ManualChartDrawing[][] };
+const emptyDrawingHistory: DrawingHistory = { past: [], current: noDrawings, future: [] };
 
 const readSaved = (): StudyId[] => {
     try {
@@ -80,6 +117,7 @@ type HistoryResult = ChartHistory | 'unavailable' | 'failed';
 
 export default function StockChart({ symbol, tvSymbol, scriptUrl, history, signals, patterns }: Props) {
     const t = useTranslations('StockChart');
+    const toolbarText = useTranslations('StockChart.toolbar');
     const pageText = useTranslations('StockPage');
     const tw = useTranslations('TradingViewWidget');
     const signalText = useTranslations('TradeSignals');
@@ -91,7 +129,14 @@ export default function StockChart({ symbol, tvSymbol, scriptUrl, history, signa
     const [studies, setStudies] = useState<StudyId[] | null>(null);
     const [indicatorParameters, setIndicatorParameters] = useState(DEFAULT_INDICATOR_PARAMETERS);
     const [priceScale, setPriceScale] = useState<'linear' | 'logarithmic'>('linear');
+    const [favorites, setFavorites] = useState<ChartInterval[]>(FAVORITE_INTERVALS);
+    const chartSnapshot = useRef<(() => void) | null>(null);
     const [candleStyle, setCandleStyle] = useState<'solid' | 'hollow'>('hollow');
+    const [chartType, setChartType] = useState<ChartType>('candles');
+    const [layouts, setLayouts] = useState<Partial<Record<LayoutSlot, SavedLayout>>>({});
+    const [comparisonOpen, setComparisonOpen] = useState(false);
+    const [comparisonSymbol, setComparisonSymbol] = useState('');
+    const [comparisonResponse, setComparisonResponse] = useState<{ request: string; result: HistoryResult }>();
     const [activeIndicatorSettings, setActiveIndicatorSettings] = useState<IndicatorSettingsName>();
     const indicatorTrigger = useRef<HTMLButtonElement>(null);
     const indicatorSearch = useRef<HTMLInputElement>(null);
@@ -108,6 +153,13 @@ export default function StockChart({ symbol, tvSymbol, scriptUrl, history, signa
     const [indicatorQuery, setIndicatorQuery] = useState('');
     useEffect(() => {
         setStudies(readSaved());
+        setLayouts(readLayouts());
+        try {
+            const stored: unknown = JSON.parse(localStorage.getItem(FAVORITE_INTERVALS_KEY) ?? 'null');
+            if (Array.isArray(stored)) setFavorites(CHART_INTERVALS.filter((it) => stored.includes(it)));
+        } catch {
+            // Fall back to the initial favorites.
+        }
         try {
             if (localStorage.getItem(PRICE_SCALE_STORAGE_KEY) === 'logarithmic') setPriceScale('logarithmic');
             if (localStorage.getItem(CANDLE_STYLE_STORAGE_KEY) === 'solid') setCandleStyle('solid');
@@ -133,7 +185,13 @@ export default function StockChart({ symbol, tvSymbol, scriptUrl, history, signa
     const intradayTrigger = useRef<HTMLButtonElement>(null);
     const [interval, setInterval] = useState<ChartInterval>('1d');
     const [extraHistory, setExtraHistory] = useState<Partial<Record<ExtraChartInterval, HistoryResult>>>({});
-    const [drawings, setDrawings] = useState<Partial<Record<ChartInterval, ManualChartDrawing[]>>>({});
+    const [drawingHistory, setDrawingHistory] = useState<Partial<Record<ChartInterval, DrawingHistory>>>({});
+    const [lockByInterval, setLockByInterval] = useState<Partial<Record<ChartInterval, boolean>>>({});
+    const drawingsLocked = lockByInterval[interval] ?? false;
+    const onDrawingsLockChange = useCallback((locked: boolean) => {
+        setLockByInterval((previous) => ({ ...previous, [interval]: locked }));
+    }, [interval]);
+    const displayedDrawings = drawingHistory[interval] ?? emptyDrawingHistory;
     const frame = useRef<HTMLDivElement>(null);
     const [fullscreen, setFullscreen] = useState(false);
     const [showSignals, setShowSignals] = useState(true);
@@ -173,6 +231,33 @@ export default function StockChart({ symbol, tvSymbol, scriptUrl, history, signa
     };
     const useEmbed = !extraInterval && !bars && isChartEmbeddable(tvSymbol);
 
+    const comparisonRequest = `${comparisonSymbol}:${interval}`;
+    useEffect(() => {
+        if (!comparisonSymbol) return;
+        const controller = new AbortController();
+        const params = new URLSearchParams({ symbol: comparisonSymbol, interval: interval === '1w' ? '1d' : interval });
+        const load = async () => {
+            let value: HistoryResult;
+            try {
+                const response = await fetch(`/api/chart-history?${params}`, { signal: controller.signal });
+                value = response.ok ? await response.json() as ChartHistory : response.status === 404 ? 'unavailable' : 'failed';
+            } catch {
+                value = 'failed';
+            }
+            if (!controller.signal.aborted) setComparisonResponse({ request: comparisonRequest, result: value });
+        };
+        void load();
+        return () => controller.abort();
+    }, [comparisonRequest, comparisonSymbol, interval]);
+    const matchingBenchmark = comparisonResponse?.request === comparisonRequest ? comparisonResponse.result : undefined;
+    const comparisonPoints = useMemo(() => {
+        if (!bars?.length || typeof matchingBenchmark !== 'object') return [];
+        const benchmark = interval === '1w'
+            ? weeklyChartBars(matchingBenchmark.bars.filter((bar): bar is typeof bar & { time: string } => typeof bar.time === 'string'), weekStart)
+            : matchingBenchmark.bars;
+        return chartRelativeComparison(bars, benchmark);
+    }, [bars, interval, matchingBenchmark, weekStart]);
+
     useEffect(() => {
         if (!extraInterval || result) return;
         const controller = new AbortController();
@@ -200,9 +285,29 @@ export default function StockChart({ symbol, tvSymbol, scriptUrl, history, signa
     }, []);
 
     const updateDrawings = useCallback((next: ManualChartDrawing[]) => {
-        setDrawings((previous) => ({ ...previous, [interval]: next }));
-        console.debug('[StockChart] Updated drawings.', { symbol, interval, count: next.length });
-    }, [interval, symbol]);
+        setDrawingHistory((previous) => {
+            const { past, current } = previous[interval] ?? emptyDrawingHistory;
+            return { ...previous, [interval]: { past: [...past, current].slice(-50), current: next, future: [] } };
+        });
+    }, [interval]);
+
+    const reviseDrawing = (direction: 'undo' | 'redo') => {
+        setDrawingHistory((previous) => {
+            const { past, current, future } = previous[interval] ?? emptyDrawingHistory;
+            const undo = direction === 'undo';
+            const next = undo ? past.at(-1) : future[0];
+            if (!next) return previous;
+            return { ...previous, [interval]: { current: next,
+                past: undo ? past.slice(0, -1) : [...past, current],
+                future: undo ? [current, ...future] : future.slice(1) } };
+        });
+    };
+
+    const toggleFavorite = (value: ChartInterval) => {
+        const next = CHART_INTERVALS.filter((it) => it === value ? !favorites.includes(it) : favorites.includes(it));
+        setFavorites(next);
+        try { localStorage.setItem(FAVORITE_INTERVALS_KEY, JSON.stringify(next)); } catch { /* optional storage */ }
+    };
 
     const chartEvents = useMemo(() => daily && showEvents && !extraInterval
         ? groupChartEvents(daily, events, interval === '1w', weekStart)
@@ -236,6 +341,26 @@ export default function StockChart({ symbol, tvSymbol, scriptUrl, history, signa
         if (interval === value) return;
         setInterval(value);
         setSelected(undefined);
+    };
+
+    const saveLayout = (slot: LayoutSlot) => {
+        const next = { ...layouts, [slot]: { interval, chartType, candleStyle, priceScale, studies: studies ?? [], parameters: indicatorParameters } };
+        setLayouts(next);
+        try { localStorage.setItem(LAYOUT_STORAGE_KEY, JSON.stringify(next)); } catch { /* optional storage */ }
+    };
+    const loadLayout = (slot: LayoutSlot) => {
+        const layout = layouts[slot];
+        if (!layout) return;
+        selectInterval(layout.interval);
+        setChartType(layout.chartType);
+        updateCandleStyle(layout.candleStyle);
+        setPriceScale(layout.priceScale);
+        setStudies(layout.studies);
+        saveIndicatorParameters(layout.parameters);
+        try {
+            localStorage.setItem(STORAGE_KEY, JSON.stringify(layout.studies));
+            localStorage.setItem(PRICE_SCALE_STORAGE_KEY, layout.priceScale);
+        } catch { /* optional storage */ }
     };
 
     const selectPattern = (id: string) => {
@@ -278,11 +403,11 @@ export default function StockChart({ symbol, tvSymbol, scriptUrl, history, signa
                 className="btn btn-ghost h-8 px-2.5 text-[13px] focus-visible:outline-2 data-[state=open]:bg-hover"
                 disabled={studies === null || (!bars && !useEmbed)}
             >
-                <SlidersHorizontal aria-hidden />
+                <Activity aria-hidden />
                 <span className="max-sm:sr-only">{t('indicatorsButton')}</span>
                 {studies?.length ? <span aria-hidden className="num text-brand-ink">{studies.length}</span> : null}
             </DropdownMenuTrigger>
-            <DropdownMenuContent align="end" className="w-56" container={portalContainer}
+            <DropdownMenuContent align="start" className="w-56" container={portalContainer}
                 onCloseAutoFocus={(event) => { if (activeIndicatorSettings) event.preventDefault(); }}
                 onKeyDown={(event) => {
                     if (event.key === 'Tab' && event.shiftKey) {
@@ -329,6 +454,11 @@ export default function StockChart({ symbol, tvSymbol, scriptUrl, history, signa
         </DropdownMenu>
     );
 
+    const symbolToolbar = useTranslations('StockHeader');
+    const startSymbolSearch = () => {
+        if (fullscreen) void document.exitFullscreen().then(openSearch).catch(() => {});
+        else openSearch();
+    };
     const fullscreenLabel = tw(fullscreen ? 'exitFullScreen' : 'fullScreen');
     const intervalLabel = (value: ChartInterval) => {
         if (value === '1d') return t('daily');
@@ -353,20 +483,103 @@ export default function StockChart({ symbol, tvSymbol, scriptUrl, history, signa
         <>
             <Panel title={t('title')} sub={chartSource}>
                 <div ref={frame} className="tv-frame group flex flex-col [&:fullscreen]:h-dvh [&:fullscreen]:rounded-none">
-                    <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-line px-2 py-1.5">
-                        <div role="group" aria-label={t('intervals')} className="flex flex-wrap items-center gap-1">
-                            <button ref={intradayTrigger} type="button" aria-haspopup="dialog"
-                                className="btn h-8 px-2 text-[13px] text-muted-foreground hover:bg-hover hover:text-foreground"
-                                onClick={() => setIntradayDate('')}>{intradayTitle(locale)}</button>
-                            {CHART_INTERVALS.map((value) => (
+                    <div role="toolbar" aria-label={t('toolbarActions')}
+                        className="flex shrink-0 flex-wrap items-center gap-x-1 gap-y-1 border-b border-line px-1.5 py-1">
+                        <button type="button" className="btn btn-ghost h-8 max-w-32 px-2 font-semibold"
+                            aria-label={toolbarText('symbol', { symbol })} title={toolbarText('symbol', { symbol })} onClick={startSymbolSearch}>
+                            <Search className="size-4" aria-hidden /><bdi className="truncate">{symbol}</bdi>
+                        </button>
+                        {bars && <button type="button" className="icon-btn aria-pressed:bg-brand-soft aria-pressed:text-brand-ink"
+                            aria-pressed={!!comparisonSymbol} aria-label={toolbarText('compare')} title={toolbarText('compare')}
+                            onClick={() => setComparisonOpen(true)}><Plus className="size-4" aria-hidden /></button>}
+                        <span aria-hidden className="mx-0.5 h-5 w-px shrink-0 bg-line" />
+                        <div role="group" aria-label={t('intervals')} className="flex shrink-0 items-center gap-0.5">
+                            {favorites.map((value) => (
                                 <button key={value} type="button" aria-pressed={interval === value}
-                                    className="btn h-8 min-w-9 px-1.5 text-[13px] text-muted-foreground hover:bg-hover hover:text-foreground aria-pressed:bg-brand-soft aria-pressed:text-brand-ink"
-                                    onClick={() => selectInterval(value)}>
-                                    <bdi>{intervalLabel(value)}</bdi>
-                                </button>
+                                    className="btn btn-ghost h-8 px-1.5 text-[13px] aria-pressed:bg-brand-soft aria-pressed:text-brand-ink"
+                                    onClick={() => selectInterval(value)}><bdi>{intervalLabel(value)}</bdi></button>
                             ))}
+                            <DropdownMenu>
+                                <DropdownMenuTrigger className="btn btn-ghost h-8 gap-0.5 px-1.5 text-[13px]"
+                                    aria-label={toolbarText('interval', { interval: intervalLabel(interval) })}>
+                                    {!favorites.includes(interval) && <bdi>{intervalLabel(interval)}</bdi>}
+                                    <ChevronDown className="size-4" aria-hidden />
+                                </DropdownMenuTrigger>
+                                <DropdownMenuContent align="start" className="min-w-36" container={fullscreen ? frame.current : undefined}>
+                                    <DropdownMenuLabel>{t('intervals')}</DropdownMenuLabel>
+                                    {CHART_INTERVALS.map((value) => <div key={value} className="flex" role="presentation">
+                                        <DropdownMenuItem className="flex-1" onSelect={() => selectInterval(value)}>
+                                            <bdi>{intervalLabel(value)}</bdi>{interval === value && <span aria-hidden className="ms-auto">✓</span>}
+                                        </DropdownMenuItem>
+                                        <DropdownMenuCheckboxItem className="w-9 px-2 [&>span:first-child]:hidden" checked={favorites.includes(value)} aria-label={toolbarText('favorite', { interval: intervalLabel(value) })}
+                                            onCheckedChange={() => toggleFavorite(value)} onSelect={(event) => event.preventDefault()}>
+                                            <Star aria-hidden className={favorites.includes(value) ? 'fill-current text-brand-ink' : 'text-faint'} />
+                                        </DropdownMenuCheckboxItem>
+                                    </div>)}
+                                </DropdownMenuContent>
+                            </DropdownMenu>
                         </div>
-                        <div className="flex flex-wrap items-center gap-1">
+                        {bars && <DropdownMenu>
+                            <DropdownMenuTrigger className="icon-btn" aria-label={toolbarText('chartType')} title={toolbarText('chartType')}>
+                                <CandlestickChart className="size-4" aria-hidden />
+                            </DropdownMenuTrigger>
+                            <DropdownMenuContent align="start" container={fullscreen ? frame.current : undefined}>
+                                <DropdownMenuLabel>{toolbarText('chartType')}</DropdownMenuLabel>
+                                <DropdownMenuRadioGroup value={chartType === 'candles' ? candleStyle : chartType} onValueChange={(value) => {
+                                    if (value === 'hollow' || value === 'solid') { setChartType('candles'); updateCandleStyle(value); }
+                                    else if (value === 'line' || value === 'bars') setChartType(value);
+                                }}>
+                                    <DropdownMenuRadioItem value="solid">{t('candleStyle.solid')}</DropdownMenuRadioItem>
+                                    <DropdownMenuRadioItem value="hollow">{t('candleStyle.hollow')}</DropdownMenuRadioItem>
+                                    <DropdownMenuRadioItem value="bars">{toolbarText('bars')}</DropdownMenuRadioItem>
+                                    <DropdownMenuRadioItem value="line">{toolbarText('line')}</DropdownMenuRadioItem>
+                                </DropdownMenuRadioGroup>
+                                <DropdownMenuSeparator />
+                                <DropdownMenuItem onSelect={() => setIntradayDate('')}>{intradayTitle(locale)}</DropdownMenuItem>
+                            </DropdownMenuContent>
+                        </DropdownMenu>}
+                        <span aria-hidden className="mx-0.5 h-5 w-px shrink-0 bg-line" />
+                        {!useEmbed && renderIndicatorMenu(fullscreen ? frame.current : null)}
+                        <button ref={intradayTrigger} type="button" aria-haspopup="dialog"
+                            className="btn btn-ghost h-8 shrink-0 px-2 text-[13px]" onClick={() => setIntradayDate('')}>
+                            {intradayTitle(locale)}
+                        </button>
+                        {bars && hasFmpQuotes(symbol) && <CreateAlertModal symbol={symbol} currentPrice={bars.at(-1)?.close}
+                            currency={chartCurrency} container={fullscreen ? frame.current : undefined}>
+                            <button type="button" className="icon-btn" aria-label={symbolToolbar('setAlert')} title={symbolToolbar('setAlert')}>
+                                <Bell aria-hidden className="size-4" />
+                            </button>
+                        </CreateAlertModal>}
+                        {bars && <>
+                            <button type="button" className="icon-btn" disabled={drawingsLocked || !displayedDrawings.past.length}
+                                aria-label={toolbarText('undoDrawing')} title={toolbarText('undoDrawing')} onClick={() => reviseDrawing('undo')}>
+                                <Undo2 aria-hidden className="size-4" />
+                            </button>
+                            <button type="button" className="icon-btn" disabled={drawingsLocked || !displayedDrawings.future.length}
+                                aria-label={toolbarText('redoDrawing')} title={toolbarText('redoDrawing')} onClick={() => reviseDrawing('redo')}>
+                                <Redo2 aria-hidden className="size-4" />
+                            </button>
+                        </>}
+                        <div className="ms-auto flex flex-wrap items-center gap-0.5">
+                            {bars && <DropdownMenu>
+                                <DropdownMenuTrigger className="icon-btn" aria-label={toolbarText('layouts')} title={toolbarText('layouts')}>
+                                    <LayoutGrid className="size-4" aria-hidden />
+                                </DropdownMenuTrigger>
+                                <DropdownMenuContent align="end" container={fullscreen ? frame.current : undefined}>
+                                    <DropdownMenuLabel>{toolbarText('layouts')}</DropdownMenuLabel>
+                                    {LAYOUT_SLOTS.map((slot) => (
+                                        <DropdownMenuItem key={slot} onSelect={() => loadLayout(slot)} disabled={!layouts[slot]}>
+                                            {toolbarText('loadLayout', { slot })}
+                                        </DropdownMenuItem>
+                                    ))}
+                                    <DropdownMenuSeparator />
+                                    {LAYOUT_SLOTS.map((slot) => (
+                                        <DropdownMenuItem key={slot} onSelect={() => saveLayout(slot)}>
+                                            {toolbarText('saveLayout', { slot })}
+                                        </DropdownMenuItem>
+                                    ))}
+                                </DropdownMenuContent>
+                            </DropdownMenu>}
                             {!extraInterval && plotted.length > 0 && <button type="button" aria-pressed={showSignals}
                                 className={`btn btn-ghost h-8 px-2.5 text-[13px] ${showSignals ? 'is-on' : ''}`}
                                 onClick={() => setShowSignals((enabled) => !enabled)}>{signalText('show')}</button>}
@@ -376,7 +589,6 @@ export default function StockChart({ symbol, tvSymbol, scriptUrl, history, signa
                             {!extraInterval && bars && !!patterns?.length && <button type="button" aria-pressed={showPatterns}
                                 className={`btn btn-ghost h-8 px-2.5 text-[13px] ${showPatterns ? 'is-on' : ''}`}
                                 onClick={() => setShowPatterns((enabled) => !enabled)}>{patternText('toggle')}</button>}
-                            {!useEmbed && renderIndicatorMenu(fullscreen ? frame.current : null)}
                             {bars && (
                                 <DropdownMenu>
                                     <DropdownMenuTrigger className="icon-btn" aria-label={t('chartSettings')} title={t('chartSettings')}>
@@ -384,7 +596,7 @@ export default function StockChart({ symbol, tvSymbol, scriptUrl, history, signa
                                     </DropdownMenuTrigger>
                                     <DropdownMenuContent align="end" container={fullscreen ? frame.current : undefined}>
                                         <DropdownMenuLabel>{t('candleStyle.label')}</DropdownMenuLabel>
-                                        <DropdownMenuRadioGroup value={candleStyle} onValueChange={updateCandleStyle}>
+                                        <DropdownMenuRadioGroup value={chartType === 'candles' ? candleStyle : ''} onValueChange={(value) => { setChartType('candles'); updateCandleStyle(value); }}>
                                             <DropdownMenuRadioItem value="hollow">{t('candleStyle.hollow')}</DropdownMenuRadioItem>
                                             <DropdownMenuRadioItem value="solid">{t('candleStyle.solid')}</DropdownMenuRadioItem>
                                         </DropdownMenuRadioGroup>
@@ -399,6 +611,10 @@ export default function StockChart({ symbol, tvSymbol, scriptUrl, history, signa
                                     </DropdownMenuContent>
                                 </DropdownMenu>
                             )}
+                            {bars && <button type="button" className="icon-btn" aria-label={toolbarText('snapshot')}
+                                title={toolbarText('snapshot')} onClick={() => chartSnapshot.current?.()}>
+                                <Camera aria-hidden className="size-4" />
+                            </button>}
                             {(bars || fullscreen) && <button type="button" className="icon-btn"
                                 aria-label={fullscreenLabel} title={fullscreenLabel}
                                 onClick={() => {
@@ -409,6 +625,14 @@ export default function StockChart({ symbol, tvSymbol, scriptUrl, history, signa
                             </button>}
                         </div>
                     </div>
+                    {comparisonOpen && <ChartCompare symbol={symbol} value={comparisonSymbol} container={fullscreen ? frame.current : undefined}
+                        onClose={() => setComparisonOpen(false)} onApply={(value) => { setComparisonSymbol(value); setComparisonOpen(false); }} />}
+                    {comparisonSymbol && <div role="status" className="shrink-0 px-2 py-1 text-xs text-faint">
+                        {comparisonPoints.length > 1 ? toolbarText('compareLegend', { symbol, other: comparisonSymbol })
+                            : matchingBenchmark === 'failed' ? toolbarText('compareFailed', { symbol: comparisonSymbol })
+                                : matchingBenchmark ? toolbarText('compareUnavailable', { symbol: comparisonSymbol })
+                            : toolbarText('compareLoading', { symbol: comparisonSymbol })}
+                    </div>}
                     {intradayDate !== null && <IntradaySession key={intradayDate} symbol={symbol} initialDate={intradayDate}
                         container={fullscreen ? frame.current : undefined} onClose={() => setIntradayDate(null)}
                         onRestoreFocus={() => intradayTrigger.current?.focus()} />}
@@ -428,7 +652,10 @@ export default function StockChart({ symbol, tvSymbol, scriptUrl, history, signa
                             logarithmicPriceScale={effectivePriceScale === 'logarithmic'} hollowCandles={candleStyle === 'hollow'}
                             currency={chartCurrency} signalGroups={showSignals ? activeGroups : noSignalGroups}
                             selectedId={selectedId} onSelectSignal={setSelected} eventGroups={chartEvents} patternDrawing={patternDrawing}
-                            drawings={drawings[interval] ?? noDrawings} onDrawingsChange={updateDrawings}
+                            drawings={displayedDrawings.current} onDrawingsChange={updateDrawings}
+                            drawingsLocked={drawingsLocked} onDrawingsLockChange={onDrawingsLockChange}
+                            chartType={chartType} comparisonPoints={comparisonPoints} comparisonSymbol={comparisonSymbol}
+                            snapshotRef={chartSnapshot} symbolForSnapshot={symbol} toolbarContainer={fullscreen ? frame.current : undefined}
                             onLoadOlder={olderHistory.status === ChartHistoryStatus.Ready ? olderHistory.loadOlder : undefined}
                             onOpenIntraday={interval === '1d' ? setIntradayDate : undefined}
                             historyNotice={historyNotice} />
