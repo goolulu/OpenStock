@@ -16,6 +16,7 @@ import { SIGNAL_LEVELS, SIGNAL_STYLES, type ChartSignalGroup } from '@/lib/chart
 import { TradeSignalDetails } from '@/components/stocks/TradeSignalPanel';
 import { FundamentalEventPreview, useFundamentals } from '@/components/stocks/FundamentalResearch';
 import type { ChartEventGroup } from '@/lib/chart-fundamentals';
+import { rollingVwap, type IndicatorParameters } from '@/lib/chart-indicator-parameters';
 import { calculateVolumeProfile } from '@/lib/chart-volume-profile';
 import {
     chartBarSpacing, createChartDrawingPrimitive, DrawingTool, fromSeriesTime, toSeriesTime,
@@ -27,6 +28,7 @@ const UP = '#26a69a';
 const DOWN = '#ef5350';
 const BLUE = '#78a9ff';
 const GOLD = '#f0be59';
+const EMA_COLORS = [GOLD, '#56d1ba', '#ed92bb', '#a5b4fc', '#ff9d68', '#86c8ff', '#b4d66a', '#d994fb', '#fa7777', '#c0b5a0'];
 const HISTORY_PREFETCH_BARS = 15;
 
 type Props = {
@@ -34,6 +36,7 @@ type Props = {
     interval: ChartInterval;
     timeZone?: string;
     studies: readonly string[];
+    indicatorParameters: IndicatorParameters;
     signalGroups: ChartSignalGroup[];
     selectedId?: string;
     onSelectSignal: (id: string | null) => void;
@@ -86,7 +89,7 @@ function drawingFromPoints(tool: DrawingTool, end: DrawingPoint, anchor?: Drawin
     }
 }
 
-function addStudies(chart: IChartApi, bars: ChartBar<ChartTime>[], studies: readonly string[]) {
+function addStudies(chart: IChartApi, bars: ChartBar<ChartTime>[], studies: readonly string[], params: IndicatorParameters) {
     const openHighLow = {
         high: bars.map((bar) => bar.high),
         low: bars.map((bar) => bar.low),
@@ -108,41 +111,48 @@ function addStudies(chart: IChartApi, bars: ChartBar<ChartTime>[], studies: read
         series.push(indicator);
     };
 
-    if (studies.includes('STD;SMA')) line('SMA 20', BLUE, sma({ period: 20, values }));
-    if (studies.includes('STD;EMA')) line('EMA 20', GOLD, ema({ period: 20, values }));
+    if (studies.includes('STD;SMA')) line(`SMA ${params.smaPeriod}`, BLUE, sma({ period: params.smaPeriod, values }));
+    if (studies.includes('STD;EMA')) params.emaPeriods.forEach((period, index) =>
+        line(`EMA ${period}`, EMA_COLORS[index % EMA_COLORS.length], ema({ period, values })));
     if (studies.includes('STD;Bollinger_Bands')) {
-        const bands = bollingerbands({ period: 20, stdDev: 2, values });
+        const bands = bollingerbands({ period: params.bollingerPeriod, stdDev: params.bollingerDeviation, values });
         line('BB upper', BLUE, bands.map((bar) => bar.upper));
         line('BB middle', '#5980ab', bands.map((bar) => bar.middle));
         line('BB lower', BLUE, bands.map((bar) => bar.lower));
     }
     if (studies.includes('STD;VWAP') && bars.every((bar) => bar.volume !== undefined)) {
-        line('VWAP ≈', '#c99af1', vwap({ ...openHighLow, volume: bars.map((bar) => bar.volume ?? 0) }));
+        const volume = bars.map((bar) => bar.volume ?? 0);
+        line(params.vwapWindow ? `VWAP ${params.vwapWindow}` : 'VWAP ≈', '#c99af1', params.vwapWindow
+            ? rollingVwap(bars.map(({ high, low, close }) => (high + low + close) / 3), volume, params.vwapWindow)
+            : vwap({ ...openHighLow, volume }));
     }
     if (studies.includes('STD;RSI')) {
-        line('RSI 14', '#c99af1', rsi({ period: 14, values }), pane);
+        line(`RSI ${params.rsiPeriod}`, '#c99af1', rsi({ period: params.rsiPeriod, values }), pane);
         pane = chart.panes().length;
     }
     if (studies.includes('STD;MACD')) {
-        const data = macd({ values, fastPeriod: 12, slowPeriod: 26, signalPeriod: 9, SimpleMAOscillator: false, SimpleMASignal: false });
+        const data = macd({
+            values, fastPeriod: params.macdFast, slowPeriod: params.macdSlow, signalPeriod: params.macdSignal,
+            SimpleMAOscillator: params.macdOscillatorSma === 1, SimpleMASignal: params.macdSignalSma === 1,
+        });
         line('MACD', BLUE, data.map((bar) => bar.MACD), pane);
         line('Signal', GOLD, data.map((bar) => bar.signal), pane);
         pane = chart.panes().length;
     }
     if (studies.includes('STD;Stochastic')) {
-        const data = stochastic({ ...openHighLow, period: 14, signalPeriod: 3 });
+        const data = stochastic({ ...openHighLow, period: params.stochasticPeriod, signalPeriod: params.stochasticSignal });
         line('%K', BLUE, data.map((bar) => bar.k), pane);
         line('%D', GOLD, data.map((bar) => bar.d), pane);
         pane = chart.panes().length;
     }
-    if (studies.includes('STD;Average_True_Range')) line('ATR 14', GOLD, atr({ ...openHighLow, period: 14 }), pane);
+    if (studies.includes('STD;Average_True_Range')) line(`ATR ${params.atrPeriod}`, GOLD, atr({ ...openHighLow, period: params.atrPeriod }), pane);
 
     chart.panes().forEach((entry, index) => entry.setStretchFactor(index === 0 ? 4 : 1));
     return series;
 }
 
 export default function CandleHistoryChart({
-    bars, interval, timeZone, studies, signalGroups, selectedId, onSelectSignal, currency, eventGroups,
+    bars, interval, timeZone, studies, indicatorParameters, signalGroups, selectedId, onSelectSignal, currency, eventGroups,
     patternDrawing, drawings, onDrawingsChange, onLoadOlder, historyNotice,
 }: Props) {
     const locale = useLocale();
@@ -314,11 +324,11 @@ export default function CandleHistoryChart({
     useEffect(() => {
         const api = chart.current;
         if (!api) return;
-        const overlays = addStudies(api, bars, studies);
+        const overlays = addStudies(api, bars, studies, indicatorParameters);
         return () => {
             if (chart.current === api) overlays.forEach((series) => api.removeSeries(series));
         };
-    }, [bars, hasVolume, studies, locale, price, timeLabels]);
+    }, [bars, hasVolume, studies, indicatorParameters, locale, price, timeLabels]);
 
     useEffect(() => {
         const api = chart.current;

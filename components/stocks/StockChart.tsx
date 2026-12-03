@@ -6,7 +6,7 @@ import { CandlestickChart, Maximize2, Minimize2, SlidersHorizontal } from "lucid
 import { useLocale, useTranslations } from "next-intl";
 import TradingViewWidget from "@/components/TradingViewWidget";
 import Panel from "@/components/Panel";
-import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuLabel, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { CANDLE_CHART_WIDGET_CONFIG } from "@/lib/constants";
 import { CHART_INTERVALS, chartWeekStartsOn, isExtraChartInterval, weeklyChartBars, type ChartInterval, type ExtraChartInterval } from "@/lib/chart-bars";
 import { groupChartSignals, type ChartSignalGroup } from "@/lib/chart-signals";
@@ -18,6 +18,8 @@ import { groupChartEvents, type ChartEventGroup } from "@/lib/chart-fundamentals
 import { ChartHistoryStatus, useChartHistoryPages } from '@/hooks/useChartHistoryPages';
 import type { TradeSignal } from "@/lib/services/trade-signals";
 import type { ChartPattern } from "@/lib/chart-patterns";
+import IndicatorSettings from "@/components/stocks/IndicatorSettings";
+import { DEFAULT_INDICATOR_PARAMETERS, normalizeIndicatorParameters, type IndicatorParameters } from "@/lib/chart-indicator-parameters";
 import ChartPatternPanel from "@/components/stocks/ChartPatternPanel";
 import type { ManualChartDrawing } from "@/components/stocks/chart-drawing-primitive";
 
@@ -40,6 +42,7 @@ const INDICATORS = [
 ] as const;
 type StudyId = (typeof INDICATORS)[number]['id'];
 const STORAGE_KEY = 'openstock:chart-indicators';
+const PARAMETERS_STORAGE_KEY = 'openstock:chart-indicator-parameters';
 const CHART_HEIGHT = 560;
 const noSignalGroups: ChartSignalGroup[] = [];
 const noEventGroups: ChartEventGroup[] = [];
@@ -77,7 +80,26 @@ export default function StockChart({ symbol, tvSymbol, scriptUrl, history, signa
     const locale = useLocale();
     // null until the browser's saved list is read, so the chart mounts once with the right indicators
     const [studies, setStudies] = useState<StudyId[] | null>(null);
-    useEffect(() => setStudies(readSaved()), []);
+    const [indicatorParameters, setIndicatorParameters] = useState(DEFAULT_INDICATOR_PARAMETERS);
+    const [settingsOpen, setSettingsOpen] = useState(false);
+    const indicatorTrigger = useRef<HTMLButtonElement>(null);
+    useEffect(() => {
+        setStudies(readSaved());
+        try {
+            setIndicatorParameters(normalizeIndicatorParameters(JSON.parse(localStorage.getItem(PARAMETERS_STORAGE_KEY) ?? '{}')));
+        } catch {
+            // The original defaults remain in effect if storage is unavailable or corrupted.
+        }
+    }, []);
+    const saveIndicatorParameters = (next: IndicatorParameters) => {
+        setIndicatorParameters(next);
+        setSettingsOpen(false);
+        try {
+            localStorage.setItem(PARAMETERS_STORAGE_KEY, JSON.stringify(next));
+        } catch {
+            // Keep the settings active for the current chart even if they cannot be saved.
+        }
+    };
     const [interval, setInterval] = useState<ChartInterval>('1d');
     const [extraHistory, setExtraHistory] = useState<Partial<Record<ExtraChartInterval, HistoryResult>>>({});
     const [drawings, setDrawings] = useState<Partial<Record<ChartInterval, ManualChartDrawing[]>>>({});
@@ -187,6 +209,7 @@ export default function StockChart({ symbol, tvSymbol, scriptUrl, history, signa
     const renderIndicatorMenu = (portalContainer: HTMLDivElement | null) => (
         <DropdownMenu>
             <DropdownMenuTrigger
+                ref={!useEmbed ? indicatorTrigger : undefined}
                 aria-label={t('indicatorsButton')}
                 title={t('indicatorsButton')}
                 className="btn btn-ghost h-8 px-2.5 text-[13px] focus-visible:outline-2 data-[state=open]:bg-hover"
@@ -196,13 +219,18 @@ export default function StockChart({ symbol, tvSymbol, scriptUrl, history, signa
                 <span className="max-sm:sr-only">{t('indicatorsButton')}</span>
                 {studies?.length ? <span aria-hidden className="num text-brand-ink">{studies.length}</span> : null}
             </DropdownMenuTrigger>
-            <DropdownMenuContent align="end" className="w-56" container={portalContainer}>
+            <DropdownMenuContent align="end" className="w-56" container={portalContainer}
+                onCloseAutoFocus={(event) => { if (settingsOpen) event.preventDefault(); }}>
                 <DropdownMenuLabel className="text-[12px] font-normal text-faint">{t('keptNote')}</DropdownMenuLabel>
                 {INDICATORS.map(({ id, labelKey }) => (
                     <DropdownMenuCheckboxItem key={id} checked={studies?.includes(id) ?? false} onCheckedChange={() => toggle(id)} onSelect={(e) => e.preventDefault()}>
                         {t(`indicators.${labelKey}`)}
                     </DropdownMenuCheckboxItem>
                 ))}
+                {!useEmbed && bars && <>
+                    <DropdownMenuSeparator />
+                    <DropdownMenuItem onSelect={() => setSettingsOpen(true)}>{t('settings.title')}</DropdownMenuItem>
+                </>}
             </DropdownMenuContent>
         </DropdownMenu>
     );
@@ -262,13 +290,17 @@ export default function StockChart({ symbol, tvSymbol, scriptUrl, history, signa
                             </button>}
                         </div>
                     </div>
+                    {settingsOpen && <IndicatorSettings parameters={indicatorParameters}
+                        container={fullscreen ? frame.current : undefined}
+                        onClose={() => setSettingsOpen(false)} onSave={saveIndicatorParameters}
+                        onRestoreFocus={() => indicatorTrigger.current?.focus()} />}
                     {!studies || (extraInterval && !result) ? (
                         <div role="status" className="grid h-[560px] place-items-center text-sm text-faint group-[:fullscreen]:flex-1">
                             {t('loadingHistory')}
                         </div>
                     ) : bars ? (
                         <CandleHistoryChart key={interval} bars={bars} interval={interval} timeZone={activeHistory?.timeZone}
-                            studies={studies} currency={chartCurrency} signalGroups={showSignals ? activeGroups : noSignalGroups}
+                            studies={studies} indicatorParameters={indicatorParameters} currency={chartCurrency} signalGroups={showSignals ? activeGroups : noSignalGroups}
                             selectedId={selectedId} onSelectSignal={setSelected} eventGroups={chartEvents} patternDrawing={patternDrawing}
                             drawings={drawings[interval] ?? noDrawings} onDrawingsChange={updateDrawings}
                             onLoadOlder={olderHistory.status === ChartHistoryStatus.Ready ? olderHistory.loadOlder : undefined}

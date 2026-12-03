@@ -16,6 +16,8 @@ const chart = vi.hoisted(() => {
         range: null as Range | null,
         listeners: new Set<(range: Range) => void>(),
         setCandles: vi.fn(),
+        setIndicator: vi.fn(),
+        removeSeries: vi.fn(),
         move: (range: Range) => {
             view.range = range;
             for (const listener of view.listeners) listener(range);
@@ -41,13 +43,15 @@ vi.mock('lightweight-charts', async (importOriginal) => {
             };
             return {
                 timeScale: () => scale,
-                addSeries: (definition: unknown) => ({
+                addSeries: (definition: unknown, options?: { title?: string; color?: string }) => ({
                     setData: (data: unknown[]) => {
+                        if (definition === lib.LineSeries) chart.setIndicator(options, data);
                         if (definition !== lib.CandlestickSeries) return;
                         chart.range ??= { from: data.length - 200, to: data.length - 1 };
                         chart.setCandles(data);
                     },
                 }),
+                removeSeries: chart.removeSeries,
                 panes: () => [{ setStretchFactor: () => {} }],
                 subscribeCrosshairMove: () => {},
                 remove: () => { chart.listeners.clear(); chart.range = null; },
@@ -71,7 +75,12 @@ function renderChart() {
     </NextIntlClientProvider></StrictMode>);
 }
 
-beforeEach(() => chart.setCandles.mockClear());
+beforeEach(() => {
+    chart.setCandles.mockClear();
+    chart.setIndicator.mockClear();
+    chart.removeSeries.mockClear();
+    localStorage.clear();
+});
 afterEach(() => vi.unstubAllGlobals());
 
 describe('scrolling into older stock chart data', () => {
@@ -142,5 +151,51 @@ describe('scrolling into older stock chart data', () => {
         expect(request(fetch, 1).toString()).toBe(request(fetch, 2).toString());
         expect(request(fetch, 2).get('before')).toBe('2025-01-01');
         expect(chart.range).toEqual({ from: -2, to: 3 });
+    });
+});
+
+describe('configuring stock chart indicators', () => {
+    async function openSettings() {
+        fireEvent.keyDown(screen.getByRole('button', { name: 'Saved indicators' }), { key: 'Enter' });
+        fireEvent.click(await screen.findByRole('menuitem', { name: 'Indicator settings' }));
+        return screen.findByRole('dialog', { name: 'Indicator settings' });
+    }
+
+    it('applies multiple EMA lines, replaces the defaults, and restores settings after reloading', async () => {
+        localStorage.setItem('openstock:chart-indicators', JSON.stringify(['STD;EMA']));
+        const first = renderChart();
+        await screen.findByTitle('Fit all candles');
+        expect(chart.setIndicator).toHaveBeenCalledWith(expect.objectContaining({ title: 'EMA 20' }), expect.any(Array));
+        await openSettings();
+        const periods = screen.getByLabelText('EMA periods (comma separated)');
+        expect((periods as HTMLInputElement).value).toBe('20');
+        fireEvent.change(periods, { target: { value: '9, 20, 50' } });
+        chart.setIndicator.mockClear();
+        fireEvent.click(screen.getByRole('button', { name: 'Apply' }));
+        await waitFor(() => expect(chart.setIndicator.mock.calls.map(([options]) => options.title)).toEqual(['EMA 9', 'EMA 20', 'EMA 50']));
+        expect(chart.setIndicator.mock.calls.map(([, points]) => points.length)).toEqual([132, 121, 91]);
+        expect(new Set(chart.setIndicator.mock.calls.map(([options]) => options.color)).size).toBe(3);
+        expect(chart.removeSeries).toHaveBeenCalledTimes(1);
+        first.unmount();
+        chart.setIndicator.mockClear();
+
+        renderChart();
+        await screen.findByTitle('Fit all candles');
+        expect(new Set(chart.setIndicator.mock.calls.map(([options]) => options.title))).toEqual(new Set(['EMA 9', 'EMA 20', 'EMA 50']));
+    });
+
+    it('does not save invalid periods and can reset the draft to defaults', async () => {
+        renderChart();
+        await screen.findByTitle('Fit all candles');
+        await openSettings();
+        fireEvent.change(screen.getByLabelText('EMA periods (comma separated)'), { target: { value: '9,-1' } });
+        fireEvent.click(screen.getByRole('button', { name: 'Apply' }));
+        expect(screen.getByRole('alert').textContent).toContain('EMA periods');
+        expect(localStorage.getItem('openstock:chart-indicator-parameters')).toBeNull();
+        fireEvent.click(screen.getByRole('button', { name: 'Reset defaults' }));
+        expect((screen.getByLabelText('EMA periods (comma separated)') as HTMLInputElement).value).toBe('20');
+        fireEvent.change(screen.getByLabelText('Fast period'), { target: { value: '30' } });
+        fireEvent.click(screen.getByRole('button', { name: 'Apply' }));
+        expect(screen.getByRole('alert').textContent).toContain('MACD fast period');
     });
 });
