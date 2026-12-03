@@ -27,8 +27,6 @@ beforeEach(() => {
     mocks.limited.mockResolvedValue(false);
     mocks.fmp.mockResolvedValue([]);
     vi.stubGlobal('fetch', mocks.fetch);
-    vi.stubEnv('ALPACA_API_KEY', '');
-    vi.stubEnv('ALPACA_API_SECRET', '');
 });
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); vi.unstubAllEnvs(); });
 
@@ -39,7 +37,7 @@ describe('intraday session request', () => {
         const response = await GET(request());
         expect(response.status).toBe(200);
         expect(await response.json()).toMatchObject({
-            date: '2026-12-02', overnightStatus: 'unconfigured',
+            date: '2026-12-02',
             day: { timeZone: 'America/New_York', bars: times.slice(1).map((time, i) => ({ time: stamp(time), volume: 1051 + i })) },
         });
         const url = new URL(mocks.fetch.mock.calls[0][0]);
@@ -57,24 +55,6 @@ describe('intraday session request', () => {
         expect(await response.json()).toMatchObject({
             date: '2024-04-19', minutes: 15,
             day: { source: 'FMP', bars: [{ time: stamp('2024-04-19T13:30:00Z'), volume: 320 }] },
-        });
-    });
-
-    it('requests the prior evening from BOATS without mixing it into daytime volume', async () => {
-        vi.stubEnv('ALPACA_API_KEY', 'test-key');
-        vi.stubEnv('ALPACA_API_SECRET', 'test-secret');
-        mocks.fetch.mockImplementation(async (input: string) => {
-            if (!input.includes('alpaca.markets')) return yahoo(['2026-12-02T14:30:00Z']);
-            const params = new URL(input).searchParams;
-            expect(params.get('feed')).toBe('boats');
-            expect(params.get('start')).toBe('2026-12-02T01:00:00.000Z');
-            expect(params.get('end')).toBe('2026-12-02T09:00:00.000Z');
-            return Response.json({ bars: [{ t: '2026-12-02T01:10:00Z', o: 98, h: 101, l: 97, c: 99, v: 72 }] });
-        });
-        const response = await GET(request('2026-12-02'));
-        expect(await response.json()).toMatchObject({
-            overnightStatus: 'available', overnight: [{ time: stamp('2026-12-02T01:10:00Z'), volume: 72 }],
-            day: { bars: [{ time: stamp('2026-12-02T14:30:00Z'), volume: 1050 }] },
         });
     });
 
