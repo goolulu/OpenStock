@@ -575,6 +575,8 @@
     "drawingWorkspace": "مساحة الرسم",
     "exitDrawingWorkspace": "إغلاق مساحة الرسم",
     "fullDrawingTools": "أدوات الرسم الكاملة على TradingView",
+    "searchIndicators": "البحث عن المؤشرات",
+    "noMatchingIndicators": "لا توجد مؤشرات مطابقة",
     "indicatorsButton": "المؤشرات المحفوظة",
     "settings": {
       "title": "إعدادات المؤشرات",

@@ -2,11 +2,11 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import dynamic from "next/dynamic";
-import { CandlestickChart, Maximize2, Minimize2, SlidersHorizontal } from "lucide-react";
+import { CandlestickChart, Maximize2, Minimize2, Search, Settings, SlidersHorizontal } from "lucide-react";
 import { useLocale, useTranslations } from "next-intl";
 import TradingViewWidget from "@/components/TradingViewWidget";
 import Panel from "@/components/Panel";
-import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { CANDLE_CHART_WIDGET_CONFIG } from "@/lib/constants";
 import { CHART_INTERVALS, chartWeekStartsOn, isExtraChartInterval, weeklyChartBars, type ChartInterval, type ExtraChartInterval } from "@/lib/chart-bars";
 import { groupChartSignals, type ChartSignalGroup } from "@/lib/chart-signals";
@@ -18,7 +18,7 @@ import { groupChartEvents, type ChartEventGroup } from "@/lib/chart-fundamentals
 import { ChartHistoryStatus, useChartHistoryPages } from '@/hooks/useChartHistoryPages';
 import type { TradeSignal } from "@/lib/services/trade-signals";
 import type { ChartPattern } from "@/lib/chart-patterns";
-import IndicatorSettings from "@/components/stocks/IndicatorSettings";
+import IndicatorSettings, { type IndicatorSettingsName } from "@/components/stocks/IndicatorSettings";
 import { DEFAULT_INDICATOR_PARAMETERS, normalizeIndicatorParameters, type IndicatorParameters } from "@/lib/chart-indicator-parameters";
 import ChartPatternPanel from "@/components/stocks/ChartPatternPanel";
 import type { ManualChartDrawing } from "@/components/stocks/chart-drawing-primitive";
@@ -81,8 +81,10 @@ export default function StockChart({ symbol, tvSymbol, scriptUrl, history, signa
     // null until the browser's saved list is read, so the chart mounts once with the right indicators
     const [studies, setStudies] = useState<StudyId[] | null>(null);
     const [indicatorParameters, setIndicatorParameters] = useState(DEFAULT_INDICATOR_PARAMETERS);
-    const [settingsOpen, setSettingsOpen] = useState(false);
+    const [activeIndicatorSettings, setActiveIndicatorSettings] = useState<IndicatorSettingsName>();
     const indicatorTrigger = useRef<HTMLButtonElement>(null);
+    const indicatorSearch = useRef<HTMLInputElement>(null);
+    const [indicatorQuery, setIndicatorQuery] = useState('');
     useEffect(() => {
         setStudies(readSaved());
         try {
@@ -93,7 +95,7 @@ export default function StockChart({ symbol, tvSymbol, scriptUrl, history, signa
     }, []);
     const saveIndicatorParameters = (next: IndicatorParameters) => {
         setIndicatorParameters(next);
-        setSettingsOpen(false);
+        setActiveIndicatorSettings(undefined);
         try {
             localStorage.setItem(PARAMETERS_STORAGE_KEY, JSON.stringify(next));
         } catch {
@@ -206,8 +208,16 @@ export default function StockChart({ symbol, tvSymbol, scriptUrl, history, signa
         }
     };
 
+    const indicatorSettingsTitle = (key: IndicatorSettingsName) => `${t('settings.title')}: ${t(`indicators.${key}`)}`;
+
+    const searchTerms = indicatorQuery.toLocaleLowerCase(locale).trim().split(/\s+/).filter(Boolean);
+    const filteredIndicators = INDICATORS.filter(({ id, labelKey }) => {
+        const searchable = `${t(`indicators.${labelKey}`)} ${labelKey} ${id.slice(4).replaceAll('_', ' ')}`.toLocaleLowerCase(locale);
+        return searchTerms.every((term) => searchable.includes(term));
+    });
+
     const renderIndicatorMenu = (portalContainer: HTMLDivElement | null) => (
-        <DropdownMenu>
+        <DropdownMenu onOpenChange={(open) => { if (!open) setIndicatorQuery(''); }}>
             <DropdownMenuTrigger
                 ref={!useEmbed ? indicatorTrigger : undefined}
                 aria-label={t('indicatorsButton')}
@@ -220,17 +230,52 @@ export default function StockChart({ symbol, tvSymbol, scriptUrl, history, signa
                 {studies?.length ? <span aria-hidden className="num text-brand-ink">{studies.length}</span> : null}
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end" className="w-56" container={portalContainer}
-                onCloseAutoFocus={(event) => { if (settingsOpen) event.preventDefault(); }}>
+                onOpenAutoFocus={(event) => {
+                    event.preventDefault();
+                    indicatorSearch.current?.focus();
+                }}
+                onCloseAutoFocus={(event) => { if (activeIndicatorSettings) event.preventDefault(); }}
+                onKeyDown={(event) => {
+                    if (event.key === 'Tab' && event.shiftKey) {
+                        event.preventDefault();
+                        indicatorSearch.current?.focus();
+                    }
+                }}>
+                <div role="presentation" className="relative m-1">
+                    <Search aria-hidden className="pointer-events-none absolute start-2 top-1/2 size-4 -translate-y-1/2 text-faint" />
+                    <input ref={indicatorSearch} type="search"
+                        aria-label={t('searchIndicators')} placeholder={t('searchIndicators')} value={indicatorQuery}
+                        className="h-8 w-full rounded-md border border-line bg-page ps-8 pe-2 text-sm"
+                        onChange={(event) => setIndicatorQuery(event.target.value)}
+                        onKeyDown={(event) => {
+                            if (event.key === 'Escape') return;
+                            event.stopPropagation(); // Don't let the menu's typeahead intercept input.
+                            if (event.key === 'ArrowDown' || event.key === 'ArrowUp' || event.key === 'Tab') {
+                                const items = event.currentTarget.closest('[role="menu"]')
+                                    ?.querySelectorAll<HTMLElement>('[role="menuitemcheckbox"], [role="menuitem"]');
+                                if (!items?.length) return;
+                                event.preventDefault();
+                                (event.key === 'ArrowUp' ? items[items.length - 1] : items[0]).focus();
+                            }
+                        }} />
+                </div>
                 <DropdownMenuLabel className="text-[12px] font-normal text-faint">{t('keptNote')}</DropdownMenuLabel>
-                {INDICATORS.map(({ id, labelKey }) => (
-                    <DropdownMenuCheckboxItem key={id} checked={studies?.includes(id) ?? false} onCheckedChange={() => toggle(id)} onSelect={(e) => e.preventDefault()}>
-                        {t(`indicators.${labelKey}`)}
-                    </DropdownMenuCheckboxItem>
+                {!filteredIndicators.length && <p role="status" className="px-2 py-1.5 text-sm text-faint">{t('noMatchingIndicators')}</p>}
+                {filteredIndicators.map(({ id, labelKey }) => (
+                    <div key={id} role="presentation" className="flex items-stretch gap-0.5">
+                        <DropdownMenuCheckboxItem className="min-w-0 grow" checked={studies?.includes(id) ?? false}
+                            onCheckedChange={() => toggle(id)} onSelect={(event) => event.preventDefault()}>
+                            {t(`indicators.${labelKey}`)}
+                        </DropdownMenuCheckboxItem>
+                        {!useEmbed && bars && (
+                            <DropdownMenuItem className="w-8 shrink-0 justify-center px-0"
+                                aria-label={indicatorSettingsTitle(labelKey)} title={indicatorSettingsTitle(labelKey)}
+                                onSelect={() => setActiveIndicatorSettings(labelKey)}>
+                                <Settings aria-hidden className="size-4" />
+                            </DropdownMenuItem>
+                        )}
+                    </div>
                 ))}
-                {!useEmbed && bars && <>
-                    <DropdownMenuSeparator />
-                    <DropdownMenuItem onSelect={() => setSettingsOpen(true)}>{t('settings.title')}</DropdownMenuItem>
-                </>}
             </DropdownMenuContent>
         </DropdownMenu>
     );
@@ -290,9 +335,11 @@ export default function StockChart({ symbol, tvSymbol, scriptUrl, history, signa
                             </button>}
                         </div>
                     </div>
-                    {settingsOpen && <IndicatorSettings parameters={indicatorParameters}
+                    {activeIndicatorSettings && <IndicatorSettings key={activeIndicatorSettings}
+                        indicator={activeIndicatorSettings} title={indicatorSettingsTitle(activeIndicatorSettings)}
+                        parameters={indicatorParameters}
                         container={fullscreen ? frame.current : undefined}
-                        onClose={() => setSettingsOpen(false)} onSave={saveIndicatorParameters}
+                        onClose={() => setActiveIndicatorSettings(undefined)} onSave={saveIndicatorParameters}
                         onRestoreFocus={() => indicatorTrigger.current?.focus()} />}
                     {!studies || (extraInterval && !result) ? (
                         <div role="status" className="grid h-[560px] place-items-center text-sm text-faint group-[:fullscreen]:flex-1">

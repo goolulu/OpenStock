@@ -155,10 +155,12 @@ describe('scrolling into older stock chart data', () => {
 });
 
 describe('configuring stock chart indicators', () => {
-    async function openSettings() {
-        fireEvent.keyDown(screen.getByRole('button', { name: 'Saved indicators' }), { key: 'Enter' });
-        fireEvent.click(await screen.findByRole('menuitem', { name: 'Indicator settings' }));
-        return screen.findByRole('dialog', { name: 'Indicator settings' });
+    const openIndicatorMenu = () => fireEvent.keyDown(screen.getByRole('button', { name: 'Saved indicators' }), { key: 'Enter' });
+
+    async function openSettings(name = /indicator settings:.*ema/i) {
+        openIndicatorMenu();
+        fireEvent.click(await screen.findByRole('menuitem', { name }));
+        return screen.findByRole('dialog', { name });
     }
 
     it('applies multiple EMA lines, replaces the defaults, and restores settings after reloading', async () => {
@@ -194,8 +196,37 @@ describe('configuring stock chart indicators', () => {
         expect(localStorage.getItem('openstock:chart-indicator-parameters')).toBeNull();
         fireEvent.click(screen.getByRole('button', { name: 'Reset defaults' }));
         expect((screen.getByLabelText('EMA periods (comma separated)') as HTMLInputElement).value).toBe('20');
+        fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+        await openSettings(/indicator settings: macd/i);
         fireEvent.change(screen.getByLabelText('Fast period'), { target: { value: '30' } });
         fireEvent.click(screen.getByRole('button', { name: 'Apply' }));
         expect(screen.getByRole('alert').textContent).toContain('MACD fast period');
+    });
+
+    it('searches by indicator abbreviation and configures only the selected indicator without toggling it on', async () => {
+        localStorage.setItem('openstock:chart-indicator-parameters', JSON.stringify({ rsiPeriod: 25, emaPeriods: [9, 50] }));
+        renderChart();
+        await screen.findByTitle('Fit all candles');
+        openIndicatorMenu();
+        const search = await screen.findByRole('searchbox', { name: 'Search indicators' });
+        await waitFor(() => expect(document.activeElement).toBe(search));
+        fireEvent.change(search, { target: { value: 'nothing here' } });
+        expect(screen.getByRole('status').textContent).toBe('No matching indicators');
+        fireEvent.change(search, { target: { value: 'eMa' } });
+        expect(screen.queryByRole('menuitemcheckbox', { name: 'RSI' })).toBeNull();
+        const ema = screen.getByRole('menuitemcheckbox', { name: /exponential ma/i });
+        fireEvent.keyDown(search, { key: 'ArrowDown' });
+        expect(document.activeElement).toBe(ema);
+        fireEvent.click(screen.getByRole('menuitem', { name: /indicator settings:.*ema/i }));
+        await screen.findByRole('dialog', { name: /indicator settings:.*ema/i });
+        expect(screen.queryByLabelText('RSI period')).toBeNull();
+        fireEvent.click(screen.getByRole('button', { name: 'Reset defaults' }));
+        fireEvent.click(screen.getByRole('button', { name: 'Apply' }));
+        expect(JSON.parse(localStorage.getItem('openstock:chart-indicator-parameters') ?? '{}'))
+            .toMatchObject({ rsiPeriod: 25, emaPeriods: [20] });
+        expect(localStorage.getItem('openstock:chart-indicators')).toBeNull();
+        openIndicatorMenu();
+        expect((await screen.findByRole('searchbox') as HTMLInputElement).value).toBe('');
+        expect(screen.getByRole('menuitemcheckbox', { name: 'RSI' })).toBeTruthy();
     });
 });

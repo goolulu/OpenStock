@@ -575,6 +575,8 @@
     "drawingWorkspace": "Tryb rysowania",
     "exitDrawingWorkspace": "Zakończ rysowanie",
     "fullDrawingTools": "Pełne narzędzia rysowania w TradingView",
+    "searchIndicators": "Szukaj wskaźników",
+    "noMatchingIndicators": "Brak pasujących wskaźników",
     "indicatorsButton": "Zapisane wskaźniki",
     "settings": {
       "title": "Ustawienia wskaźników",
