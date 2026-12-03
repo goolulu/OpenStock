@@ -18,6 +18,7 @@ import { groupChartEvents, type ChartEventGroup } from "@/lib/chart-fundamentals
 import { ChartHistoryStatus, useChartHistoryPages } from '@/hooks/useChartHistoryPages';
 import type { TradeSignal } from "@/lib/services/trade-signals";
 import type { ChartPattern } from "@/lib/chart-patterns";
+import IntradaySession, { intradayTitle } from "@/components/stocks/IntradaySession";
 import IndicatorSettings, { type IndicatorSettingsName } from "@/components/stocks/IndicatorSettings";
 import { DEFAULT_INDICATOR_PARAMETERS, normalizeIndicatorParameters, type IndicatorParameters } from "@/lib/chart-indicator-parameters";
 import ChartPatternPanel from "@/components/stocks/ChartPatternPanel";
@@ -128,6 +129,8 @@ export default function StockChart({ symbol, tvSymbol, scriptUrl, history, signa
             // Keep the settings active for the current chart even if they cannot be saved.
         }
     };
+    const [intradayDate, setIntradayDate] = useState<string | null>(null);
+    const intradayTrigger = useRef<HTMLButtonElement>(null);
     const [interval, setInterval] = useState<ChartInterval>('1d');
     const [extraHistory, setExtraHistory] = useState<Partial<Record<ExtraChartInterval, HistoryResult>>>({});
     const [drawings, setDrawings] = useState<Partial<Record<ChartInterval, ManualChartDrawing[]>>>({});
@@ -352,6 +355,9 @@ export default function StockChart({ symbol, tvSymbol, scriptUrl, history, signa
                 <div ref={frame} className="tv-frame group flex flex-col [&:fullscreen]:h-dvh [&:fullscreen]:rounded-none">
                     <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-line px-2 py-1.5">
                         <div role="group" aria-label={t('intervals')} className="flex flex-wrap items-center gap-1">
+                            <button ref={intradayTrigger} type="button" aria-haspopup="dialog"
+                                className="btn h-8 px-2 text-[13px] text-muted-foreground hover:bg-hover hover:text-foreground"
+                                onClick={() => setIntradayDate('')}>{intradayTitle(locale)}</button>
                             {CHART_INTERVALS.map((value) => (
                                 <button key={value} type="button" aria-pressed={interval === value}
                                     className="btn h-8 min-w-9 px-1.5 text-[13px] text-muted-foreground hover:bg-hover hover:text-foreground aria-pressed:bg-brand-soft aria-pressed:text-brand-ink"
@@ -403,6 +409,9 @@ export default function StockChart({ symbol, tvSymbol, scriptUrl, history, signa
                             </button>}
                         </div>
                     </div>
+                    {intradayDate !== null && <IntradaySession key={intradayDate} symbol={symbol} initialDate={intradayDate}
+                        container={fullscreen ? frame.current : undefined} onClose={() => setIntradayDate(null)}
+                        onRestoreFocus={() => intradayTrigger.current?.focus()} />}
                     {activeIndicatorSettings && <IndicatorSettings key={activeIndicatorSettings}
                         indicator={activeIndicatorSettings} title={indicatorSettingsTitle(activeIndicatorSettings)}
                         parameters={indicatorParameters}
@@ -421,6 +430,7 @@ export default function StockChart({ symbol, tvSymbol, scriptUrl, history, signa
                             selectedId={selectedId} onSelectSignal={setSelected} eventGroups={chartEvents} patternDrawing={patternDrawing}
                             drawings={drawings[interval] ?? noDrawings} onDrawingsChange={updateDrawings}
                             onLoadOlder={olderHistory.status === ChartHistoryStatus.Ready ? olderHistory.loadOlder : undefined}
+                            onOpenIntraday={interval === '1d' ? setIntradayDate : undefined}
                             historyNotice={historyNotice} />
                     ) : useEmbed ? (
                         // The widget is a fallback for symbols without candle history. Only one chart is mounted.

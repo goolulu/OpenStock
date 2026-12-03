@@ -126,11 +126,11 @@ export function yahooChartBars(json: unknown, limit = DAILY_LIMIT): ChartBar[] {
     }, limit);
 }
 
-export function yahooIntradayChartBars(json: unknown, interval: IntradayChartInterval) {
+export function yahooIntradayChartBars(json: unknown, interval: IntradayChartInterval | '5m') {
     const result = (json as YahooHistory | null)?.chart?.result?.[0];
     const timeZone = result?.meta?.exchangeTimezoneName || 'UTC';
     const granularity = result?.meta?.dataGranularity;
-    const expected = interval === '15m' ? ['15m'] : ['1h', '60m'];
+    const expected = interval === '5m' ? ['5m'] : interval === '15m' ? ['15m'] : ['1h', '60m'];
     if (!result || (granularity && !expected.includes(granularity))) return { bars: [], timeZone };
 
     const rows = yahooRows(result);

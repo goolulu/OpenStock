@@ -49,6 +49,7 @@ type Props = {
     onDrawingsChange: (drawings: ManualChartDrawing[]) => void;
     onLoadOlder?: () => void;
     historyNotice?: ReactNode;
+    onOpenIntraday?: (date: string) => void;
 };
 
 type Overlay = {
@@ -168,7 +169,7 @@ function addStudies(chart: IChartApi, bars: ChartBar<ChartTime>[], lines: StudyL
 
 export default function CandleHistoryChart({
     bars, interval, timeZone, studies, indicatorParameters, logarithmicPriceScale, hollowCandles, signalGroups, selectedId, onSelectSignal, currency, eventGroups,
-    patternDrawing, drawings, onDrawingsChange, onLoadOlder, historyNotice,
+    patternDrawing, drawings, onDrawingsChange, onLoadOlder, historyNotice, onOpenIntraday,
 }: Props) {
     const locale = useLocale();
     const t = useTranslations('StockChart.tools');
@@ -366,6 +367,17 @@ export default function CandleHistoryChart({
             if (chart.current?.timeScale() === scale) scale.unsubscribeVisibleLogicalRangeChange(loadOnScroll);
         };
     }, [onLoadOlder, hasVolume, locale, price, timeLabels]);
+
+    useEffect(() => {
+        const api = chart.current;
+        if (!api || !onOpenIntraday || tool !== DrawingTool.Cursor || !api.subscribeDblClick) return;
+        const openDay = ({ time, paneIndex }: { time?: Time; paneIndex?: number }) => {
+            const date = fromSeriesTime(time);
+            if ((paneIndex === undefined || paneIndex === 0) && typeof date === 'string' && barIndices.has(date)) onOpenIntraday(date);
+        };
+        api.subscribeDblClick(openDay);
+        return () => { if (chart.current === api) api.unsubscribeDblClick(openDay); };
+    }, [barIndices, hasVolume, locale, onOpenIntraday, price, timeLabels, tool]);
 
     useEffect(() => {
         const api = chart.current;

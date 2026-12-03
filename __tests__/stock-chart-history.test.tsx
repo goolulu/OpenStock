@@ -21,6 +21,7 @@ const chart = vi.hoisted(() => {
         removeSeries: vi.fn(),
         setPriceScale: vi.fn(),
         setCandleOptions: vi.fn(),
+        doubleClick: undefined as ((event: { time?: string; paneIndex?: number }) => void) | undefined,
         crosshair: undefined as ((event: { time?: string; point?: { x: number; y: number }; paneIndex?: number }) => void) | undefined,
         move: (range: Range) => {
             view.range = range;
@@ -61,6 +62,8 @@ vi.mock('lightweight-charts', async (importOriginal) => {
                 }),
                 removeSeries: chart.removeSeries,
                 panes: () => [{ setStretchFactor: () => {} }],
+                subscribeDblClick: (callback: NonNullable<typeof chart.doubleClick>) => { chart.doubleClick = callback; },
+                unsubscribeDblClick: () => { chart.doubleClick = undefined; },
                 subscribeCrosshairMove: (callback: NonNullable<typeof chart.crosshair>) => { chart.crosshair = callback; },
                 remove: () => { chart.listeners.clear(); chart.range = null; chart.crosshair = undefined; },
             };
@@ -374,5 +377,23 @@ describe('native candle styles', () => {
         expect(chart.setCandleOptions).toHaveBeenLastCalledWith({ borderVisible: false });
         expect(chart.setCandles.mock.lastCall?.[0]).toEqual(history.bars);
         expect(localStorage.getItem('openstock:chart-candle-style')).toBe('solid');
+    });
+});
+
+describe('intraday entry', () => {
+    it('opens today from the toolbar and the selected history date from a daily candle', async () => {
+        const fetch = vi.fn().mockImplementation(() => Promise.resolve(new Response(null, { status: 404 })));
+        vi.stubGlobal('fetch', fetch);
+        renderChart();
+        fireEvent.click(screen.getByRole('button', { name: 'Intraday' }));
+        expect(await screen.findByRole('dialog', { name: 'AAPL · Intraday' })).toBeTruthy();
+        await waitFor(() => expect(fetch).toHaveBeenCalled());
+        expect(request(fetch, 0).get('date')).toBeNull();
+        expect(await screen.findByText(/No intraday data for this trading date/)).toBeTruthy();
+        fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+        await screen.findByTitle('Fit all candles');
+        act(() => chart.doubleClick?.({ time: '2025-12-02', paneIndex: 0 }));
+        expect(await screen.findByRole('dialog', { name: 'AAPL · Intraday' })).toBeTruthy();
+        await waitFor(() => expect(fetch.mock.calls.some(([uri]) => String(uri).includes('date=2025-12-02'))).toBe(true));
     });
 });
