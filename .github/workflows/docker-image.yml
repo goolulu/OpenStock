@@ -4,6 +4,12 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      branch:
+        description: 'Branch to deploy to production (use main as the workflow ref)'
+        type: string
+        required: true
+        default: main
 
 permissions:
   contents: read
@@ -14,7 +20,7 @@ concurrency:
 
 jobs:
   deploy:
-    # Manual runs must also select main.
+    # Keep the production workflow on main; manual runs choose the source branch below.
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     environment: jd-cloud
@@ -27,6 +33,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          persist-credentials: false
+
+      - name: Check out the source to deploy
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && format('refs/heads/{0}', inputs.branch) || github.sha }}
+          path: deployment-source
           persist-credentials: false
 
       - name: Upload source and deploy on the server
@@ -50,7 +63,6 @@ jobs:
           APP_MCP_OAUTH_SCOPES: ${{ vars.MCP_OAUTH_SCOPES }}
           APP_MCP_OAUTH_SETUP_USER_ID: ${{ vars.MCP_OAUTH_SETUP_USER_ID }}
           APP_OPENSTOCK_PORT: ${{ vars.OPENSTOCK_PORT }}
-          APP_OPENSTOCK_IMAGE: openstock:${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
           APP_OPENSTOCK_NPM_REGISTRY: ${{ vars.OPENSTOCK_NPM_REGISTRY || 'https://registry.npmmirror.com/' }}
           APP_FMP_API_KEY: ${{ secrets.FMP_API_KEY }}
           APP_FMP_API_BASE_URL: ${{ vars.FMP_API_BASE_URL }}
@@ -91,6 +103,10 @@ jobs:
           ssh_dir="$(mktemp -d)"
           trap 'rm -rf -- "$ssh_dir"' EXIT
           umask 077
+          deploy_sha="$(git -C deployment-source rev-parse --verify HEAD)"
+          [[ "$deploy_sha" =~ ^[0-9a-f]{40}$ ]]
+          echo "Deploying source commit $deploy_sha"
+          export APP_OPENSTOCK_IMAGE="openstock:$deploy_sha-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
           # Validate settings before connecting; never print the generated file.
           python3 scripts/render-deploy-env.py > "$ssh_dir/app.env"
           chmod 700 "$ssh_dir"
@@ -104,7 +120,7 @@ jobs:
             -o ConnectTimeout=15 -o ServerAliveInterval=30 -o ServerAliveCountMax=6
           )
           target="$DEPLOY_USER@$DEPLOY_HOST"
-          release_path="$DEPLOY_PATH/releases/$GITHUB_SHA-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          release_path="$DEPLOY_PATH/releases/$deploy_sha-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
 
           ssh "${ssh_options[@]}" "$target" "bash -s -- '$release_path'" <<'REMOTE'
           set -euo pipefail
@@ -115,7 +131,7 @@ jobs:
           REMOTE
 
           # Send the exact checked-out commit; the server needs no repository credentials.
-          git archive --format=tar HEAD | gzip | \
+          git -C deployment-source archive --format=tar HEAD | gzip | \
             ssh "${ssh_options[@]}" "$target" "tar -xzf - -C '$release_path'"
           ssh "${ssh_options[@]}" "$target" \
             "umask 077; cat > '$release_path/.env'" < "$ssh_dir/app.env"
