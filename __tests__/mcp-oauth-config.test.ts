@@ -31,26 +31,16 @@ describe('OpenStock MCP OAuth configuration', () => {
             .toMatchObject({ toolScopes: ['signals:create', 'market:read'] });
     });
 
-    it('uses the existing Better Auth secret for a stable, origin-bound OAuth client by default', () => {
-        const root = 'fixture_better_auth_secret_0000000000000000';
-        const env = { MCP_OAUTH_ENABLED: 'true', BETTER_AUTH_URL: enabled.BETTER_AUTH_URL, BETTER_AUTH_SECRET: root };
-        const config = getMcpOAuthConfig(env);
-        expect(config).toMatchObject({ status: McpOAuthStatus.Enabled, clientId: 'openstock-chatgpt-native' });
-        if (config.status !== McpOAuthStatus.Enabled) throw new Error('expected enabled configuration');
-        expect(config.clientSecret).not.toBe(root);
-        expect(config.clientSecret).toMatch(/^[a-zA-Z0-9_-]{43}$/);
-        expect(getMcpOAuthConfig(env)).toEqual(config);
-        for (const overrides of [
-            { BETTER_AUTH_URL: 'https://other.example.test/' },
-            { MCP_OAUTH_CLIENT_ID: 'next-openstock-client' },
-            { BETTER_AUTH_SECRET: 'other_fixture_better_auth_secret_000000000000' },
-        ]) {
-            expect(getMcpOAuthConfig({ ...env, ...overrides })).not.toMatchObject({ clientSecret: config.clientSecret });
-        }
-        expect(getMcpOAuthConfig({ ...env, BETTER_AUTH_SECRET: undefined }))
-            .toEqual({ status: McpOAuthStatus.Invalid, setting: 'BETTER_AUTH_SECRET' });
-        expect(getMcpOAuthConfig({ ...env, BETTER_AUTH_SECRET: 'too-short' }))
-            .toEqual({ status: McpOAuthStatus.Invalid, setting: 'BETTER_AUTH_SECRET' });
+    it('defaults to a public PKCE client and preserves explicit legacy secrets', () => {
+        const env = { MCP_OAUTH_ENABLED: 'true', BETTER_AUTH_URL: enabled.BETTER_AUTH_URL };
+        expect(getMcpOAuthConfig(env)).toMatchObject({
+            status: McpOAuthStatus.Enabled, clientId: 'openstock-chatgpt-pkce', tokenAuthMethod: 'none',
+            clientSecret: undefined,
+        });
+        expect(getMcpOAuthConfig(enabled)).toMatchObject({
+            status: McpOAuthStatus.Enabled, clientId: enabled.MCP_OAUTH_CLIENT_ID,
+            tokenAuthMethod: 'client_secret_post', clientSecret: enabled.MCP_OAUTH_CLIENT_SECRET,
+        });
     });
 
     it('only grants the read-write preset when explicitly configured', () => {

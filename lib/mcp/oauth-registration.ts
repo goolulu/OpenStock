@@ -3,7 +3,7 @@ import { MongoServerError } from 'mongodb';
 import { connectToDatabase } from '@/database/mongoose';
 import { getAuth, readAuthoritativeSession } from '@/lib/better-auth/auth';
 import { getMcpOAuthConfig, McpOAuthStatus, type EnabledMcpOAuthConfig } from './oauth-config';
-import { MCP_OAUTH_ACCESS_PREFIX, MCP_OAUTH_CLIENT_AUTH_METHOD, MCP_OAUTH_GRANT_TYPES } from './oauth-provider';
+import { MCP_OAUTH_ACCESS_PREFIX, MCP_OAUTH_GRANT_TYPES } from './oauth-provider';
 
 export enum McpOAuthSetupResult {
     Registered = 'registered',
@@ -38,7 +38,7 @@ function hasSameValues(stored: string[] | undefined, expected: readonly string[]
 
 function matchesRegistration(client: StoredClientPolicy, config: EnabledMcpOAuthConfig): boolean {
     return !client.disabled && client.requirePKCE === true && client.skipConsent === false
-        && client.subjectType === 'public' && client.tokenEndpointAuthMethod === MCP_OAUTH_CLIENT_AUTH_METHOD
+        && client.subjectType === 'public' && client.tokenEndpointAuthMethod === config.tokenAuthMethod
         && hasSameValues(client.scopes, config.scopes) && hasSameValues(client.grantTypes, MCP_OAUTH_GRANT_TYPES)
         && hasSameValues(client.redirectUris, [config.redirectUri]);
 }
@@ -72,7 +72,7 @@ export async function registerMcpOAuthClient(requestHeaders: Headers): Promise<M
                         client_name: 'ChatGPT',
                         redirect_uris: [config.redirectUri],
                         scope: config.scopes.join(' '),
-                        token_endpoint_auth_method: MCP_OAUTH_CLIENT_AUTH_METHOD,
+                        token_endpoint_auth_method: config.tokenAuthMethod,
                         grant_types: [...MCP_OAUTH_GRANT_TYPES],
                         response_types: ['code'],
                         require_pkce: true,
@@ -90,14 +90,16 @@ export async function registerMcpOAuthClient(requestHeaders: Headers): Promise<M
         }
         if (!client || !matchesRegistration(client, config)) return McpOAuthSetupResult.ConfigurationMismatch;
 
-        // An inactive result confirms that the provider accepted the configured client credentials.
-        stage = SetupStage.Credentials;
-        await instance.api.oauth2Introspect({ body: {
-            client_id: config.clientId,
-            client_secret: config.clientSecret,
-            token: `${MCP_OAUTH_ACCESS_PREFIX}registration-check`,
-            token_type_hint: 'access_token',
-        } });
+        if (config.tokenAuthMethod === 'client_secret_post') {
+            // An inactive result confirms the provider accepted the legacy client's credentials.
+            stage = SetupStage.Credentials;
+            await instance.api.oauth2Introspect({ body: {
+                client_id: config.clientId,
+                client_secret: config.clientSecret,
+                token: `${MCP_OAUTH_ACCESS_PREFIX}registration-check`,
+                token_type_hint: 'access_token',
+            } });
+        }
 
         // A single-document upsert works on standalone MongoDB and can resume a partial registration.
         stage = SetupStage.Resource;

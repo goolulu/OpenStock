@@ -1,4 +1,4 @@
-import { DEFAULT_CHATGPT_CLIENT_ID, deriveMcpClientSecret } from '@/lib/mcp/oauth-client-credentials.mjs';
+import { DEFAULT_PUBLIC_CHATGPT_CLIENT_ID } from '@/lib/mcp/oauth-config';
 import { once } from 'node:events';
 import { createHash, randomUUID } from 'node:crypto';
 import { createServer, get as httpGet, type Server } from 'node:http';
@@ -32,9 +32,9 @@ const origin = 'https://openstock.example.test';
 const issuer = `${origin}/api/auth`;
 const resource = `${origin}/api/mcp`;
 const redirectUri = 'https://chatgpt.com/connector_platform_oauth_redirect';
-const clientId = DEFAULT_CHATGPT_CLIENT_ID;
+const clientId = DEFAULT_PUBLIC_CHATGPT_CLIENT_ID;
 const authSecret = 'fixture_better_auth_secret_0000000000000000';
-const clientSecret = deriveMcpClientSecret(authSecret, origin, clientId);
+const bogusClientSecret = 'fixture_incorrect_client_secret';
 const resourcePath = '/.well-known/oauth-protected-resource/api/mcp';
 const metadataPath = '/.well-known/oauth-authorization-server/api/auth';
 const verifier = 'fixture_oauth_pkce_verifier_012345678901234567890';
@@ -116,7 +116,7 @@ async function authorizeCode(cookie: string, changes: Record<string, string> = {
 
 function oauthForm(path: 'token' | 'revoke', values: Record<string, string>) {
     return fetch(`${endpoint}/api/auth/oauth2/${path}`, {
-        method: 'POST', body: new URLSearchParams({ client_id: clientId, client_secret: clientSecret, ...values }),
+        method: 'POST', body: new URLSearchParams({ client_id: clientId, ...values }),
         redirect: 'manual',
     });
 }
@@ -150,9 +150,7 @@ function initialize(token?: string) {
 
 async function isActiveAccessToken(token: string) {
     const instance = await getAuth();
-    const record = await instance.api.oauth2Introspect({ body: {
-        client_id: clientId, client_secret: clientSecret, token, token_type_hint: 'access_token',
-    } });
+    const record = await instance.api.verifyOpenStockMcpAccessToken({ body: { token } });
     return record.active;
 }
 
@@ -313,7 +311,8 @@ describe('MCP OAuth registration on a standalone MongoDB', () => {
         expect(await db.collection('oauthClientResource').countDocuments({ clientId, resourceId: resource })).toBe(1);
         const client = await db.collection('oauthClient').findOne({ clientId });
         expect(client).toMatchObject({ redirectUris: [redirectUri], skipConsent: false, requirePKCE: true });
-        expect(client?.clientSecret).not.toBe(clientSecret);
+        expect(client?.clientSecret ?? null).toBeNull();
+        expect(client?.tokenEndpointAuthMethod).toBe('none');
         expect(await registerMcpOAuthClient(ownerHeaders())).toBe(McpOAuthSetupResult.Registered);
     });
 
@@ -359,7 +358,7 @@ describe('MCP OAuth discovery and route boundaries', () => {
         expect(await metadata.json()).toMatchObject({
             issuer, authorization_endpoint: `${issuer}/oauth2/authorize`, token_endpoint: `${issuer}/oauth2/token`,
             grant_types_supported: ['authorization_code', 'refresh_token'],
-            token_endpoint_auth_methods_supported: ['client_secret_post'], code_challenge_methods_supported: ['S256'],
+            token_endpoint_auth_methods_supported: ['none'], code_challenge_methods_supported: ['S256'],
             authorization_response_iss_parameter_supported: true,
         });
         const providerMetadata = await (await getAuth()).api.getOAuthServerConfig();
@@ -376,7 +375,7 @@ describe('MCP OAuth discovery and route boundaries', () => {
     });
 
     it('keeps client administration, registration and introspection off the public router', async () => {
-        for (const path of ['oauth2/register', 'oauth2/create-client', 'admin/oauth2/create-client', 'oauth2/introspect']) {
+        for (const path of ['oauth2/register', 'oauth2/create-client', 'admin/oauth2/create-client', 'oauth2/introspect', 'oauth2/openstock-verify', 'verifyOpenStockMcpAccessToken']) {
             const result = await fetch(`${endpoint}/api/auth/${path}`, { method: 'POST' });
             expect(result.status).toBe(404);
         }
@@ -420,12 +419,12 @@ describe('MCP authorization codes and OAuth token lifecycle', () => {
         }
     });
 
-    it('checks the callback, resource, client credentials and S256 verifier at exchange', async () => {
+    it('checks the callback, resource and S256 verifier and rejects a supplied secret for the public client', async () => {
         const code = await authorizeCode(member.cookie);
         for (const [changes, error] of [
             [{ redirect_uri: 'https://different.example.test/callback' }, 'invalid_grant'],
             [{ resource: 'https://different.example.test/api/mcp' }, 'invalid_target'],
-            [{ client_secret: 'fixture_incorrect_client_secret' }, 'invalid_client'],
+            [{ client_secret: bogusClientSecret }, 'invalid_client'],
             [{ code_verifier: `${verifier}-different` }, 'invalid_grant'],
         ] as const) {
             const response = await exchange(code, changes);
@@ -434,18 +433,35 @@ describe('MCP authorization codes and OAuth token lifecycle', () => {
         }
     });
 
-    it('accepts a valid code only once across parallel HTTP exchanges', async () => {
+    it('exchanges an unreplayed code and rejects a second redemption', async () => {
         const code = await authorizeCode(member.cookie);
-        const attempts = await Promise.all([exchange(code), exchange(code)]);
-        expect(attempts.map((item) => item.status).sort()).toEqual([200, 400]);
-        const accepted = attempts.find((item) => item.ok)!;
+        const accepted = await exchange(code);
+        expect(accepted.status).toBe(200);
         expect(accepted.headers.get('cache-control')).toBe('no-store');
-        expect(await accepted.json()).toMatchObject({
+        const tokens = await accepted.json();
+        expect(tokens).toMatchObject({
             access_token: expect.stringMatching(/^ost_oauth_at_/),
             refresh_token: expect.stringMatching(/^ost_oauth_rt_/),
             token_type: 'Bearer',
         });
-        expect(await attempts.find((item) => !item.ok)!.json()).toMatchObject({ error: 'invalid_grant' });
+        const duplicate = await exchange(code);
+        expect(duplicate.status).toBe(400);
+        expect(await duplicate.json()).toMatchObject({ error: 'invalid_grant' });
+        expect(await isActiveAccessToken(tokens.access_token)).toBe(false);
+    });
+
+    it('never issues two token pairs when the same code is redeemed in parallel', async () => {
+        const code = await authorizeCode(member.cookie);
+        const attempts = await Promise.all([exchange(code), exchange(code)]);
+        const rejected = attempts.filter((item) => !item.ok);
+        // Replay cleanup can also interrupt the first request's token issuance.
+        expect(rejected.length).toBeGreaterThanOrEqual(1);
+        for (const response of rejected) {
+            expect(response.status).toBe(400);
+            const payload = await response.json();
+            expect(payload).toMatchObject({ error: 'invalid_grant' });
+            expect(payload).not.toHaveProperty('access_token');
+        }
     });
 
     it('rotates refresh tokens and rejects replay with no active access token in that family', async () => {
@@ -551,6 +567,7 @@ describe('Bearer credentials on the OpenStock MCP route', () => {
         expect((await initialize(oauth.refresh_token)).status).toBe(401);
         expect((await initialize('ost_oauth_at_fixture-unknown')).status).toBe(401);
         expect((await mcpRequest(undefined, 'tools/list', {}, { cookie: user.cookie })).status).toBe(401);
+        expect((await mcpRequest(undefined, 'tools/list', {}, { 'x-client-id': clientId })).status).toBe(401);
 
         try {
             vi.stubEnv('MCP_OAUTH_ENABLED', 'false');
@@ -592,7 +609,7 @@ describe('Bearer credentials on the OpenStock MCP route', () => {
     it('returns a retryable service failure when token verification storage is unavailable', async () => {
         const oauth = await issueOAuthTokens(member.cookie);
         const instance = await getAuth();
-        const verify = vi.spyOn(instance.api, 'oauth2Introspect').mockRejectedValueOnce(new Error('fixture private storage details'));
+        const verify = vi.spyOn(instance.api, 'verifyOpenStockMcpAccessToken').mockRejectedValueOnce(new Error('fixture private storage details'));
         try {
             const response = await initialize(oauth.access_token);
             expect(response.status).toBe(503);
@@ -680,7 +697,7 @@ describe('Bearer credentials on the OpenStock MCP route', () => {
             expect((await initialize(tokens.access_token)).status).toBe(401);
 
             const instance = await getAuth();
-            const fixturePayload = [code, clientSecret, member.cookie, tokens.access_token, tokens.refresh_token];
+            const fixturePayload = [code, bogusClientSecret, member.cookie, tokens.access_token, tokens.refresh_token];
             (await instance.$context).logger.error(fixturePayload.join(' '), fixturePayload);
             const handler = vi.spyOn(instance, 'handler')
                 .mockResolvedValueOnce(new Response(fixturePayload.join(' '), { status: 500 }));

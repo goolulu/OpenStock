@@ -27,15 +27,10 @@ export async function authenticateMcpOAuth(token: string, config: McpOAuthConfig
     let record;
     try {
         const instance = await getAuth();
-        if (!instance.api.oauth2Introspect) throw new Error('OAuth provider unavailable');
-        record = await instance.api.oauth2Introspect({ body: {
-            client_id: config.clientId,
-            client_secret: config.clientSecret,
-            token,
-            token_type_hint: 'access_token',
-        } });
+        if (!instance.api.verifyOpenStockMcpAccessToken) throw new Error('OAuth provider unavailable');
+        record = await instance.api.verifyOpenStockMcpAccessToken({ body: { token } });
     } catch {
-        console.error('MCP OAuth token verification unavailable. Check the registered client credentials and MongoDB.', { clientId: config.clientId });
+        console.error('MCP OAuth token verification unavailable. Check the provider configuration and MongoDB.', { clientId: config.clientId });
         throw new McpHttpError(503, 'SERVICE_UNAVAILABLE');
     }
     if (!record.active) rejectAccess(config.clientId, OAuthRejectionReason.Inactive);

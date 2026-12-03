@@ -1,4 +1,3 @@
-import { DEFAULT_CHATGPT_CLIENT_ID, deriveMcpClientSecret } from './oauth-client-credentials.mjs';
 import { DEFAULT_MCP_SCOPES, MCP_SCOPES, type McpScope } from './scopes';
 
 export enum McpOAuthStatus {
@@ -15,7 +14,8 @@ export type EnabledMcpOAuthConfig = {
     resource: string;
     resourceMetadataUrl: string;
     clientId: string;
-    clientSecret: string;
+    clientSecret?: string;
+    tokenAuthMethod: 'none' | 'client_secret_post';
     redirectUri: string;
     setupUserId?: string;
     toolScopes: McpScope[];
@@ -27,6 +27,8 @@ export type McpOAuthConfig = EnabledMcpOAuthConfig
     | { status: McpOAuthStatus.Disabled }
     | { status: McpOAuthStatus.Invalid; setting: string };
 
+export const DEFAULT_PUBLIC_CHATGPT_CLIENT_ID = 'openstock-chatgpt-pkce';
+const DEFAULT_CONFIDENTIAL_CHATGPT_CLIENT_ID = 'openstock-chatgpt-native';
 const DEFAULT_CHATGPT_REDIRECT = 'https://chatgpt.com/connector_platform_oauth_redirect';
 // Deliberately enumerate the currently supported tools. A future scope is not granted by this preset automatically.
 const READ_WRITE_PRESET = [
@@ -55,15 +57,15 @@ export function getMcpOAuthConfig(env: Readonly<Record<string, string | undefine
     if (!site || site.pathname !== '/' || env.BETTER_AUTH_URL?.includes('?')) return invalid('BETTER_AUTH_URL');
 
     const { origin } = site;
-    const clientId = env.MCP_OAUTH_CLIENT_ID || DEFAULT_CHATGPT_CLIENT_ID;
-    if (!identifier.test(clientId)) return invalid('MCP_OAUTH_CLIENT_ID');
-    const authSecret = env.BETTER_AUTH_SECRET || env.AUTH_SECRET;
-    let clientSecret = env.MCP_OAUTH_CLIENT_SECRET;
-    if (clientSecret === undefined) {
-        if (!authSecret || authSecret.trim().length < 32) return invalid('BETTER_AUTH_SECRET');
-        clientSecret = deriveMcpClientSecret(authSecret, origin, clientId);
+    const clientSecret = env.MCP_OAUTH_CLIENT_SECRET;
+    if (clientSecret !== undefined && !/^[a-zA-Z0-9_-]{32,128}$/.test(clientSecret)) {
+        return invalid('MCP_OAUTH_CLIENT_SECRET');
     }
-    if (!/^[a-zA-Z0-9_-]{32,128}$/.test(clientSecret)) return invalid('MCP_OAUTH_CLIENT_SECRET');
+    const tokenAuthMethod = clientSecret ? 'client_secret_post' : 'none';
+    const clientId = env.MCP_OAUTH_CLIENT_ID || (
+        clientSecret ? DEFAULT_CONFIDENTIAL_CHATGPT_CLIENT_ID : DEFAULT_PUBLIC_CHATGPT_CLIENT_ID
+    );
+    if (!identifier.test(clientId)) return invalid('MCP_OAUTH_CLIENT_ID');
     const redirectUri = env.MCP_OAUTH_REDIRECT_URI || DEFAULT_CHATGPT_REDIRECT;
     if (!parseHttpsUrl(redirectUri) || redirectUri.length > 512) return invalid('MCP_OAUTH_REDIRECT_URI');
     const setupUserId = env.MCP_OAUTH_SETUP_USER_ID || undefined;
@@ -84,6 +86,7 @@ export function getMcpOAuthConfig(env: Readonly<Record<string, string | undefine
         resourceMetadataUrl: `${origin}/.well-known/oauth-protected-resource/api/mcp`,
         clientId,
         clientSecret,
+        tokenAuthMethod,
         redirectUri,
         setupUserId,
         toolScopes,
