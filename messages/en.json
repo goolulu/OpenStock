@@ -575,6 +575,13 @@
     "drawingWorkspace": "Drawing workspace",
     "exitDrawingWorkspace": "Exit workspace",
     "fullDrawingTools": "Full drawing tools on TradingView",
+    "chartSettings": "Chart settings",
+    "priceScale": {
+      "label": "Price scale",
+      "linear": "Linear",
+      "logarithmic": "Logarithmic",
+      "positiveOnly": "Logarithmic scaling requires positive prices."
+    },
     "breadthExplanation": "Daily percentage of constituents above their own 200-day simple moving average. Source: TradingView.",
     "searchIndicators": "Search indicators",
     "noMatchingIndicators": "No matching indicators",

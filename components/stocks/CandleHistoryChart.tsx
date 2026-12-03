@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import {
-    CandlestickSeries, ColorType, createChart, HistogramSeries, LineSeries, TickMarkType,
+    CandlestickSeries, ColorType, createChart, HistogramSeries, LineSeries, PriceScaleMode, TickMarkType,
     type IChartApi, type ISeriesApi, type LogicalRange, type MouseEventParams, type Time,
 } from 'lightweight-charts';
 import { atr, bollingerbands, ema, macd, rsi, sma, stochastic, vwap } from 'technicalindicators';
@@ -37,6 +37,7 @@ type Props = {
     timeZone?: string;
     studies: readonly string[];
     indicatorParameters: IndicatorParameters;
+    logarithmicPriceScale: boolean;
     signalGroups: ChartSignalGroup[];
     selectedId?: string;
     onSelectSignal: (id: string | null) => void;
@@ -152,7 +153,7 @@ function addStudies(chart: IChartApi, bars: ChartBar<ChartTime>[], studies: read
 }
 
 export default function CandleHistoryChart({
-    bars, interval, timeZone, studies, indicatorParameters, signalGroups, selectedId, onSelectSignal, currency, eventGroups,
+    bars, interval, timeZone, studies, indicatorParameters, logarithmicPriceScale, signalGroups, selectedId, onSelectSignal, currency, eventGroups,
     patternDrawing, drawings, onDrawingsChange, onLoadOlder, historyNotice,
 }: Props) {
     const locale = useLocale();
@@ -304,6 +305,13 @@ export default function CandleHistoryChart({
         }
         return () => cancelAnimationFrame(frame);
     }, [barIndices, bars, hasVolume, locale, price, timeLabels]);
+
+    useEffect(() => {
+        // Only the primary price scale changes. Indicator panes and the time scale keep their settings.
+        chart.current?.priceScale('right', 0).applyOptions({
+            mode: logarithmicPriceScale ? PriceScaleMode.Logarithmic : PriceScaleMode.Normal,
+        });
+    }, [logarithmicPriceScale, hasVolume, locale, price, timeLabels]);
 
     useEffect(() => {
         const scale = chart.current?.timeScale();

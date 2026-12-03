@@ -6,7 +6,7 @@ import { CandlestickChart, Maximize2, Minimize2, Search, Settings, SlidersHorizo
 import { useLocale, useTranslations } from "next-intl";
 import TradingViewWidget from "@/components/TradingViewWidget";
 import Panel from "@/components/Panel";
-import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { CANDLE_CHART_WIDGET_CONFIG } from "@/lib/constants";
 import { CHART_INTERVALS, chartWeekStartsOn, isExtraChartInterval, weeklyChartBars, type ChartInterval, type ExtraChartInterval } from "@/lib/chart-bars";
 import { groupChartSignals, type ChartSignalGroup } from "@/lib/chart-signals";
@@ -48,6 +48,7 @@ const BREADTH_INDICATORS = [
 const STUDIES = [...INDICATORS, ...BREADTH_INDICATORS] as const;
 type StudyId = (typeof STUDIES)[number]['id'];
 const STORAGE_KEY = 'openstock:chart-indicators';
+const PRICE_SCALE_STORAGE_KEY = 'openstock:chart-price-scale';
 const PARAMETERS_STORAGE_KEY = 'openstock:chart-indicator-parameters';
 const CHART_HEIGHT = 560;
 const noSignalGroups: ChartSignalGroup[] = [];
@@ -87,6 +88,7 @@ export default function StockChart({ symbol, tvSymbol, scriptUrl, history, signa
     // null until the browser's saved list is read, so the chart mounts once with the right indicators
     const [studies, setStudies] = useState<StudyId[] | null>(null);
     const [indicatorParameters, setIndicatorParameters] = useState(DEFAULT_INDICATOR_PARAMETERS);
+    const [priceScale, setPriceScale] = useState<'linear' | 'logarithmic'>('linear');
     const [activeIndicatorSettings, setActiveIndicatorSettings] = useState<IndicatorSettingsName>();
     const indicatorTrigger = useRef<HTMLButtonElement>(null);
     const indicatorSearch = useRef<HTMLInputElement>(null);
@@ -103,6 +105,11 @@ export default function StockChart({ symbol, tvSymbol, scriptUrl, history, signa
     const [indicatorQuery, setIndicatorQuery] = useState('');
     useEffect(() => {
         setStudies(readSaved());
+        try {
+            if (localStorage.getItem(PRICE_SCALE_STORAGE_KEY) === 'logarithmic') setPriceScale('logarithmic');
+        } catch {
+            // Keep the linear default when browser storage is unavailable.
+        }
         try {
             setIndicatorParameters(normalizeIndicatorParameters(JSON.parse(localStorage.getItem(PARAMETERS_STORAGE_KEY) ?? '{}')));
         } catch {
@@ -138,6 +145,17 @@ export default function StockChart({ symbol, tvSymbol, scriptUrl, history, signa
     const activeHistory = extraInterval ? extraSeed : history;
     const bars = extraInterval ? extraPages.bars : interval === '1d' ? daily : weekly;
     const olderHistory = extraInterval ? extraPages : dailyPages;
+    const supportsLogPrice = Boolean(bars?.length && bars.every(({ low }) => low > 0));
+    const effectivePriceScale = supportsLogPrice ? priceScale : 'linear';
+    const updatePriceScale = (next: string) => {
+        if (next !== 'linear' && (next !== 'logarithmic' || !supportsLogPrice)) return;
+        setPriceScale(next);
+        try {
+            localStorage.setItem(PRICE_SCALE_STORAGE_KEY, next);
+        } catch {
+            // Still apply the selected mode for the current page.
+        }
+    };
     const useEmbed = !extraInterval && !bars && isChartEmbeddable(tvSymbol);
 
     useEffect(() => {
@@ -341,6 +359,23 @@ export default function StockChart({ symbol, tvSymbol, scriptUrl, history, signa
                                 className={`btn btn-ghost h-8 px-2.5 text-[13px] ${showPatterns ? 'is-on' : ''}`}
                                 onClick={() => setShowPatterns((enabled) => !enabled)}>{patternText('toggle')}</button>}
                             {!useEmbed && renderIndicatorMenu(fullscreen ? frame.current : null)}
+                            {bars && (
+                                <DropdownMenu>
+                                    <DropdownMenuTrigger className="icon-btn" aria-label={t('chartSettings')} title={t('chartSettings')}>
+                                        <Settings aria-hidden className="size-4" />
+                                    </DropdownMenuTrigger>
+                                    <DropdownMenuContent align="end" container={fullscreen ? frame.current : undefined}>
+                                        <DropdownMenuLabel>{t('priceScale.label')}</DropdownMenuLabel>
+                                        <DropdownMenuRadioGroup value={effectivePriceScale} onValueChange={updatePriceScale}>
+                                            <DropdownMenuRadioItem value="linear">{t('priceScale.linear')}</DropdownMenuRadioItem>
+                                            <DropdownMenuRadioItem value="logarithmic" disabled={!supportsLogPrice}>
+                                                {t('priceScale.logarithmic')}
+                                            </DropdownMenuRadioItem>
+                                        </DropdownMenuRadioGroup>
+                                        {!supportsLogPrice && <p className="max-w-52 px-2 py-1 text-xs text-faint">{t('priceScale.positiveOnly')}</p>}
+                                    </DropdownMenuContent>
+                                </DropdownMenu>
+                            )}
                             {(bars || fullscreen) && <button type="button" className="icon-btn"
                                 aria-label={fullscreenLabel} title={fullscreenLabel}
                                 onClick={() => {
@@ -363,7 +398,8 @@ export default function StockChart({ symbol, tvSymbol, scriptUrl, history, signa
                         </div>
                     ) : bars ? (
                         <CandleHistoryChart key={interval} bars={bars} interval={interval} timeZone={activeHistory?.timeZone}
-                            studies={priceStudies} indicatorParameters={indicatorParameters} currency={chartCurrency} signalGroups={showSignals ? activeGroups : noSignalGroups}
+                            studies={priceStudies} indicatorParameters={indicatorParameters}
+                            logarithmicPriceScale={effectivePriceScale === 'logarithmic'} currency={chartCurrency} signalGroups={showSignals ? activeGroups : noSignalGroups}
                             selectedId={selectedId} onSelectSignal={setSelected} eventGroups={chartEvents} patternDrawing={patternDrawing}
                             drawings={drawings[interval] ?? noDrawings} onDrawingsChange={updateDrawings}
                             onLoadOlder={olderHistory.status === ChartHistoryStatus.Ready ? olderHistory.loadOlder : undefined}

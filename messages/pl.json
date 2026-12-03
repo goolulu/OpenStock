@@ -575,6 +575,13 @@
     "drawingWorkspace": "Tryb rysowania",
     "exitDrawingWorkspace": "Zakończ rysowanie",
     "fullDrawingTools": "Pełne narzędzia rysowania w TradingView",
+    "chartSettings": "Ustawienia wykresu",
+    "priceScale": {
+      "label": "Skala cenowa",
+      "linear": "Liniowa",
+      "logarithmic": "Logarytmiczna",
+      "positiveOnly": "Skala logarytmiczna wymaga dodatnich cen."
+    },
     "breadthExplanation": "Dzienny odsetek spółek powyżej ich własnej 200-dniowej prostej średniej kroczącej. Źródło: TradingView.",
     "searchIndicators": "Szukaj wskaźników",
     "noMatchingIndicators": "Brak pasujących wskaźników",

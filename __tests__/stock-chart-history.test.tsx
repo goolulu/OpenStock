@@ -3,6 +3,7 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { StrictMode } from 'react';
 import { NextIntlClientProvider } from 'next-intl';
+import { PriceScaleMode } from 'lightweight-charts';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import StockChart from '@/components/stocks/StockChart';
 import { FundamentalResearch } from '@/components/stocks/FundamentalResearch';
@@ -18,6 +19,7 @@ const chart = vi.hoisted(() => {
         setCandles: vi.fn(),
         setIndicator: vi.fn(),
         removeSeries: vi.fn(),
+        setPriceScale: vi.fn(),
         move: (range: Range) => {
             view.range = range;
             for (const listener of view.listeners) listener(range);
@@ -43,6 +45,9 @@ vi.mock('lightweight-charts', async (importOriginal) => {
             };
             return {
                 timeScale: () => scale,
+                priceScale: (id: string, pane: number) => ({
+                    applyOptions: (options: unknown) => chart.setPriceScale(id, pane, options),
+                }),
                 addSeries: (definition: unknown, options?: { title?: string; color?: string }) => ({
                     setData: (data: unknown[]) => {
                         if (definition === lib.LineSeries) chart.setIndicator(options, data);
@@ -67,10 +72,10 @@ const initial: ChartHistory<string> = { source: 'FMP', currency: 'USD', bars: ba
 const request = (fetch: ReturnType<typeof vi.fn>, index: number) => new URL(fetch.mock.calls[index][0], 'http://localhost').searchParams;
 const settleChart = () => act(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
 
-function renderChart() {
+function renderChart(history = initial) {
     return render(<StrictMode><NextIntlClientProvider locale="en" messages={en} timeZone="UTC">
         <FundamentalResearch analyses={[]}>
-            <StockChart symbol="AAPL" tvSymbol="NASDAQ:AAPL" scriptUrl="" history={initial} signals={[]} patterns={[]} />
+            <StockChart symbol="AAPL" tvSymbol="NASDAQ:AAPL" scriptUrl="" history={history} signals={[]} patterns={[]} />
         </FundamentalResearch>
     </NextIntlClientProvider></StrictMode>);
 }
@@ -79,6 +84,7 @@ beforeEach(() => {
     chart.setCandles.mockClear();
     chart.setIndicator.mockClear();
     chart.removeSeries.mockClear();
+    chart.setPriceScale.mockClear();
     localStorage.clear();
 });
 afterEach(() => vi.unstubAllGlobals());
@@ -262,5 +268,48 @@ describe('configuring stock chart indicators', () => {
         fireEvent.click(await screen.findByRole('menuitemcheckbox', { name: /nasdaq 100 breadth/i }));
         expect(JSON.parse(localStorage.getItem(preferenceKey) ?? '[]')).toEqual(['BREADTH_SPX']);
         expect(readWidgets(second.container)).toEqual([expect.objectContaining({ symbol: 'INDEX:S5TH' })]);
+    });
+});
+
+
+describe('setting the native chart price scale', () => {
+    async function openChartSettings() {
+        fireEvent.keyDown(screen.getByRole('button', { name: 'Chart settings' }), { key: 'Enter' });
+        return screen.findByRole('menu');
+    }
+
+    it('updates only the price pane, preserves chart data and zoom, and remembers the selection', async () => {
+        const first = renderChart();
+        await screen.findByTitle('Fit all candles');
+        await settleChart();
+        expect(chart.setPriceScale).toHaveBeenLastCalledWith('right', 0, { mode: PriceScaleMode.Normal });
+        const range = chart.range;
+        const renders = chart.setCandles.mock.calls.length;
+        await openChartSettings();
+        fireEvent.click(screen.getByRole('menuitemradio', { name: 'Logarithmic' }));
+        expect(chart.setPriceScale).toHaveBeenLastCalledWith('right', 0, { mode: PriceScaleMode.Logarithmic });
+        expect(chart.range).toEqual(range);
+        expect(chart.setCandles.mock.calls.length).toBe(renders);
+        expect(localStorage.getItem('openstock:chart-price-scale')).toBe('logarithmic');
+        first.unmount();
+
+        renderChart();
+        await screen.findByTitle('Fit all candles');
+        expect(chart.setPriceScale).toHaveBeenLastCalledWith('right', 0, { mode: PriceScaleMode.Logarithmic });
+        await openChartSettings();
+        expect(screen.getByRole('menuitemradio', { name: 'Logarithmic' }).getAttribute('aria-checked')).toBe('true');
+        fireEvent.click(screen.getByRole('menuitemradio', { name: 'Linear' }));
+        expect(chart.setPriceScale).toHaveBeenLastCalledWith('right', 0, { mode: PriceScaleMode.Normal });
+    });
+
+    it('falls back to linear for nonpositive prices without erasing the preference', async () => {
+        localStorage.setItem('openstock:chart-price-scale', 'logarithmic');
+        renderChart({ ...initial, bars: initial.bars.map((candle, index) => index ? candle : { ...candle, low: -1 }) });
+        await screen.findByTitle('Fit all candles');
+        expect(chart.setPriceScale).toHaveBeenLastCalledWith('right', 0, { mode: PriceScaleMode.Normal });
+        await openChartSettings();
+        expect(screen.getByRole('menuitemradio', { name: 'Logarithmic' }).getAttribute('aria-disabled')).toBe('true');
+        expect(screen.getByText('Logarithmic scaling requires positive prices.')).toBeTruthy();
+        expect(localStorage.getItem('openstock:chart-price-scale')).toBe('logarithmic');
     });
 });

@@ -575,6 +575,13 @@
     "drawingWorkspace": "مساحة الرسم",
     "exitDrawingWorkspace": "إغلاق مساحة الرسم",
     "fullDrawingTools": "أدوات الرسم الكاملة على TradingView",
+    "chartSettings": "إعدادات الرسم البياني",
+    "priceScale": {
+      "label": "مقياس السعر",
+      "linear": "خطي",
+      "logarithmic": "لوغاريتمي",
+      "positiveOnly": "يتطلب المقياس اللوغاريتمي أسعارًا موجبة."
+    },
     "breadthExplanation": "النسبة اليومية للأسهم التي تتجاوز متوسطها المتحرك البسيط لـ 200 يوم. المصدر: TradingView.",
     "searchIndicators": "البحث عن المؤشرات",
     "noMatchingIndicators": "لا توجد مؤشرات مطابقة",
