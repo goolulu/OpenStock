@@ -21,10 +21,12 @@ import type { TradeSignal } from "@/lib/services/trade-signals";
 import type { ChartPattern } from "@/lib/chart-patterns";
 import ChartCompare from "@/components/stocks/ChartCompare";
 import CreateAlertModal from "@/components/watchlist/CreateAlertModal";
-import { hasFmpQuotes } from "@/lib/markets";
+import { hasFmpCompanyData, hasFmpQuotes } from "@/lib/markets";
 import IntradaySession, { intradayTitle } from "@/components/stocks/IntradaySession";
 import IndicatorSettings, { type IndicatorSettingsName } from "@/components/stocks/IndicatorSettings";
 import { DEFAULT_INDICATOR_PARAMETERS, normalizeIndicatorParameters, type IndicatorParameters } from "@/lib/chart-indicator-parameters";
+import ExternalStudyPanels from "@/components/stocks/ExternalStudyPanels";
+import { EXTERNAL_STUDIES } from "@/lib/chart-external-studies";
 import ChartPatternPanel from "@/components/stocks/ChartPatternPanel";
 import type { ManualChartDrawing } from "@/components/stocks/chart-drawing-primitive";
 import { encodeSavedDrawings, parseSavedDrawings } from "@/components/stocks/chart-drawing-storage";
@@ -36,22 +38,30 @@ const CandleHistoryChart = dynamic(() => import('@/components/stocks/CandleHisto
 
 // The free embed can't save indicators added inside it, so the ones picked here are kept per browser and
 // passed in as `studies` on every chart. Each id was checked on a live advanced-chart embed.
-const INDICATORS = [
+const EMBED_INDICATORS = [
     { id: 'STD;SMA', labelKey: 'sma' },
-    { id: 'STD;EMA', labelKey: 'ema' },
-    { id: 'STD;Bollinger_Bands', labelKey: 'bollingerBands' },
-    { id: 'STD;VWAP', labelKey: 'vwap' },
-    { id: 'STD;RSI', labelKey: 'rsi' },
-    { id: 'STD;MACD', labelKey: 'macd' },
+    { id: 'STD;EMA', labelKey: 'ema', aliases:'ema 指数移动平均线' },
+    { id: 'STD;Bollinger_Bands', labelKey: 'bollingerBands', aliases:'boll bollinger 布林线' },
+    { id: 'STD;VWAP', labelKey: 'vwap', aliases:'vwap 成交量加权平均价' },
+    { id: 'STD;RSI', labelKey: 'rsi', aliases:'rsi 相对强弱指标' },
+    { id: 'STD;MACD', labelKey: 'macd', aliases:'macd 指数平滑异同移动平均线' },
     { id: 'STD;Stochastic', labelKey: 'stochastic' },
-    { id: 'STD;Average_True_Range', labelKey: 'atr' },
+    { id: 'STD;Average_True_Range', labelKey: 'atr', aliases:'atr 真实波幅' },
 ] as const;
+const NATIVE_ADDITIONAL = [
+    { id:'TECH_OBV', labelKey:'obv', aliases:'obv on balance volume 累积能量线' },
+    { id:'TECH_ADX', labelKey:'adx', aliases:'adx average directional index 平均趋向指数' },
+    { id:'TECH_ROC', labelKey:'roc', aliases:'roc rate of change 变动速率' },
+    { id:'TECH_HV', labelKey:'historicalVolatility', aliases:'volat hv historical volatility 历史波动率' },
+    { id:'TECH_MAVOL', labelKey:'volumeMa', aliases:'mavol volume moving average 成交量均线' },
+] as const;
+const INDICATORS = [...EMBED_INDICATORS,...NATIVE_ADDITIONAL];
 // These provider series already measure index constituents above their own daily SMA 200.
 const BREADTH_INDICATORS = [
     { id: 'BREADTH_NDX', labelKey: 'nasdaqBreadth', symbol: 'INDEX:NDTH', aliases: 'ndx qqq nasdaq 100 breadth sma200 ma200 participation 納指 纳指 參與度 参与度' },
     { id: 'BREADTH_SPX', labelKey: 'sp500Breadth', symbol: 'INDEX:S5TH', aliases: 'spx spy s&p 500 sp500 breadth sma200 ma200 participation 標普 标普 參與度 参与度' },
 ] as const;
-const STUDIES = [...INDICATORS, ...BREADTH_INDICATORS] as const;
+const STUDIES = [...INDICATORS, ...BREADTH_INDICATORS, ...EXTERNAL_STUDIES] as const;
 type StudyId = (typeof STUDIES)[number]['id'];
 type ChartType = 'candles' | 'line' | 'bars';
 type SavedLayout = {
@@ -420,14 +430,26 @@ export default function StockChart({ symbol, tvSymbol, scriptUrl, history, signa
     const indicatorSettingsTitle = (key: IndicatorSettingsName) => `${t('settings.title')}: ${t(`indicators.${key}`)}`;
 
     const priceStudies = useMemo(() => INDICATORS.filter(({ id }) => studies?.includes(id)).map(({ id }) => id), [studies]);
+    const widgetStudies = EMBED_INDICATORS.filter(({id})=>studies?.includes(id)).map(({id})=>id);
+    const activeExternal = EXTERNAL_STUDIES.filter(({id})=>!indicatorsHidden && studies?.includes(id));
+    const nativeOnly = new Set<StudyId>(NATIVE_ADDITIONAL.map(({id})=>id));
     const activeBreadth = BREADTH_INDICATORS.filter(({ id }) => !indicatorsHidden && studies?.includes(id));
     const searchTerms = indicatorQuery.toLocaleLowerCase(locale).trim().split(/\s+/).filter(Boolean);
+    const exactIndicator = (entry: typeof STUDIES[number]) => {
+        const query = searchTerms.join(' ');
+        const exact = [entry.id, entry.id.replace(/^STD;/,'').replaceAll('_',' '), entry.labelKey,
+            t(`indicators.${entry.labelKey}`), ...('aliases' in entry ? entry.aliases.split(/\s+/) : [])];
+        return exact.some(key=>key.toLocaleLowerCase(locale)===query);
+    };
     const filteredIndicators = STUDIES.filter((entry) => {
         const { id, labelKey } = entry;
+        if (!bars && nativeOnly.has(id)) return false;
+        if ('group' in entry && entry.group !== 'dow' && !hasFmpCompanyData(symbol)) return false;
+        if (id === 'TECH_HV' && ['15m','1h','4h'].includes(interval)) return false;
         const names = 'aliases' in entry ? entry.aliases : id.slice(4).replaceAll('_', ' ');
-        const searchable = `${t(`indicators.${labelKey}`)} ${labelKey} ${names}`.toLocaleLowerCase(locale);
+        const searchable = `${t(`indicators.${labelKey}`)} ${labelKey} ${id} ${names}`.toLocaleLowerCase(locale);
         return searchTerms.every((term) => searchable.includes(term));
-    });
+    }).sort((a,b)=>Number(exactIndicator(b))-Number(exactIndicator(a)));
 
     const renderIndicatorMenu = (portalContainer: HTMLDivElement | null) => (
         <DropdownMenu onOpenChange={(open) => { if (!open) setIndicatorQuery(''); }}>
@@ -476,7 +498,7 @@ export default function StockChart({ symbol, tvSymbol, scriptUrl, history, signa
                             onCheckedChange={() => toggle(entry.id)} onSelect={(event) => event.preventDefault()}>
                             {t(`indicators.${entry.labelKey}`)}
                         </DropdownMenuCheckboxItem>
-                        {!('symbol' in entry) && !useEmbed && bars && (
+                        {!('symbol' in entry) && !('group' in entry) && entry.labelKey !== 'obv' && !useEmbed && bars && (
                             <DropdownMenuItem className="w-8 shrink-0 justify-center px-0"
                                 aria-label={indicatorSettingsTitle(entry.labelKey)} title={indicatorSettingsTitle(entry.labelKey)}
                                 onSelect={() => setActiveIndicatorSettings(entry.labelKey)}>
@@ -705,7 +727,7 @@ export default function StockChart({ symbol, tvSymbol, scriptUrl, history, signa
                     ) : useEmbed ? (
                         // The widget is a fallback for symbols without candle history. Only one chart is mounted.
                         <TradingViewWidget scriptUrl={scriptUrl}
-                            config={{ ...CANDLE_CHART_WIDGET_CONFIG(tvSymbol, locale), interval: interval === '1w' ? 'W' : 'D', studies: priceStudies }}
+                            config={{ ...CANDLE_CHART_WIDGET_CONFIG(tvSymbol, locale), interval: interval === '1w' ? 'W' : 'D', studies: indicatorsHidden ? [] : widgetStudies }}
                             height={CHART_HEIGHT} allowExpand={!fullscreen}
                             chartHeader={{
                                 title: t('title'),
@@ -735,6 +757,10 @@ export default function StockChart({ symbol, tvSymbol, scriptUrl, history, signa
                     {!bars && <FundamentalEventPreview />}
                 </div>
             </Panel>
+            {[...new Set(activeExternal.map(study=>study.group))].map(group => (
+                <ExternalStudyPanels key={group+':'+(group === 'dow' ? 'DJI' : symbol)} symbol={symbol} group={group}
+                    studies={activeExternal.filter(study=>study.group === group)} />
+            ))}
             {activeBreadth.length > 0 && <div className={`grid min-w-0 gap-3 ${activeBreadth.length > 1 ? 'xl:grid-cols-2' : ''}`}>
                 {activeBreadth.map(({ id, labelKey, symbol: breadthSymbol }) => (
                     <Panel key={id} title={t(`indicators.${labelKey}`)} sub={t('breadthExplanation')}

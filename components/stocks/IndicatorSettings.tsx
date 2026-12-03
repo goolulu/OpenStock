@@ -16,6 +16,10 @@ const settingsKeys = {
     macd: ['macdFast', 'macdSlow', 'macdSignal', 'macdOscillatorSma', 'macdSignalSma'],
     stochastic: ['stochasticPeriod', 'stochasticSignal'],
     atr: ['atrPeriod'],
+    adx: ['adxPeriod'],
+    roc: ['rocPeriod'],
+    historicalVolatility: ['volatilityPeriod'],
+    volumeMa: ['volumeMaPeriod'],
 } as const satisfies Record<string, readonly (keyof IndicatorParameters)[]>;
 
 export type IndicatorSettingsName = keyof typeof settingsKeys;

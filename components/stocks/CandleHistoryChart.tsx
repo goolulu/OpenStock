@@ -5,7 +5,7 @@ import {
     BarSeries, CandlestickSeries, ColorType, createChart, CrosshairMode, HistogramSeries, LineSeries, PriceScaleMode, TickMarkType,
     type IChartApi, type ISeriesApi, type LogicalRange, type MouseEventParams, type Time,
 } from 'lightweight-charts';
-import { atr, bollingerbands, ema, macd, rsi, sma, stochastic, vwap } from 'technicalindicators';
+import { adx, atr, bollingerbands, ema, macd, rsi, sma, stochastic, vwap } from 'technicalindicators';
 import { useLocale, useTranslations } from 'next-intl';
 import ChartDrawingToolbar, { DrawingFavoritesBar, useDrawingFavorites, isCursor, toolName, type Cursor, type MagnetMode, type Tool } from './ChartDrawingToolbar';
 import { isExtendedTool, extendedTools, textTools } from './chart-drawing-tools';
@@ -16,6 +16,7 @@ import { SIGNAL_LEVELS, SIGNAL_STYLES, type ChartSignalGroup } from '@/lib/chart
 import { TradeSignalDetails } from '@/components/stocks/TradeSignalPanel';
 import { FundamentalEventPreview, useFundamentals } from '@/components/stocks/FundamentalResearch';
 import type { ChartEventGroup } from '@/lib/chart-fundamentals';
+import { historicalVolatility, onBalanceVolume, rateOfChange, volumeAverage } from '@/lib/chart-technical-studies';
 import { rollingVwap, type IndicatorParameters } from '@/lib/chart-indicator-parameters';
 import { calculateVolumeProfile } from '@/lib/chart-volume-profile';
 import {
@@ -100,11 +101,11 @@ type StudyLine = {
     title: string;
     color: string;
     data: (number | undefined)[];
-    pane?: 'rsi' | 'macd' | 'stochastic' | 'atr';
+    pane?: 'rsi' | 'macd' | 'stochastic' | 'atr' | 'adx' | 'roc' | 'hv' | 'obv' | 'volumeMa';
     label?: string;
 };
 
-function studyLinesFor(bars: ChartBar<ChartTime>[], studies: readonly string[], params: IndicatorParameters) {
+function studyLinesFor(bars: ChartBar<ChartTime>[], studies: readonly string[], params: IndicatorParameters, interval: ChartInterval) {
     const openHighLow = {
         high: bars.map((bar) => bar.high),
         low: bars.map((bar) => bar.low),
@@ -148,6 +149,22 @@ function studyLinesFor(bars: ChartBar<ChartTime>[], studies: readonly string[], 
         line('%D', GOLD, data.map((bar) => bar.d), 'stochastic', 'Stoch %D');
     }
     if (studies.includes('STD;Average_True_Range')) line(`ATR ${params.atrPeriod}`, GOLD, atr({ ...openHighLow, period: params.atrPeriod }), 'atr');
+
+    const volumes = bars.map(({ volume }) => volume);
+    if (studies.includes('TECH_OBV')) line('OBV', '#78a9ff', onBalanceVolume(values, volumes), 'obv');
+    if (studies.includes('TECH_ADX')) {
+        const data = adx({ ...openHighLow, period: params.adxPeriod });
+        line(`ADX ${params.adxPeriod}`, GOLD, data.map((row) => row.adx), 'adx');
+        line('+DI', UP, data.map((row) => row.pdi), 'adx', 'ADX +DI');
+        line('−DI', DOWN, data.map((row) => row.mdi), 'adx', 'ADX −DI');
+    }
+    if (studies.includes('TECH_ROC')) line(`ROC ${params.rocPeriod} (%)`, BLUE, rateOfChange(values, params.rocPeriod), 'roc');
+    if (studies.includes('TECH_HV')) {
+        const annualBars: Partial<Record<ChartInterval, number>> = { '1d': 252, '1w': 52, '1M': 12, '1y': 1 };
+        const periods = annualBars[interval];
+        if (periods) line(`HV ${params.volatilityPeriod} (%)`, '#c99af1', historicalVolatility(values, params.volatilityPeriod, periods), 'hv');
+    }
+    if (studies.includes('TECH_MAVOL')) line(`MAVOL ${params.volumeMaPeriod}`, GOLD, volumeAverage(volumes, params.volumeMaPeriod), 'volumeMa');
 
     return lines;
 }
@@ -218,7 +235,7 @@ export default function CandleHistoryChart({
     const percentChange = useMemo(() => new Intl.NumberFormat(locale, {
         style: 'percent', maximumFractionDigits: 2, signDisplay: 'exceptZero',
     }), [locale]);
-    const studyLines = useMemo(() => studyLinesFor(bars, studies, indicatorParameters), [bars, studies, indicatorParameters]);
+    const studyLines = useMemo(() => studyLinesFor(bars, studies, indicatorParameters, interval), [bars, studies, indicatorParameters, interval]);
     const indicatorNumber = useMemo(() => new Intl.NumberFormat(locale, { minimumFractionDigits: 2, maximumFractionDigits: 2 }), [locale]);
     const barPercent = useMemo(() => new Intl.NumberFormat(locale, {
         style: 'percent', minimumFractionDigits: 2, maximumFractionDigits: 2, signDisplay: 'exceptZero',
@@ -993,9 +1010,11 @@ export default function CandleHistoryChart({
             : `${toolName(tool)}: select point ${vertices.length+1} of ${extendedTools[tool]}.`;
     } else if (!isCursor(tool) && !editingNote) instruction = t(anchor ? 'placeSecondPoint' : 'placeFirstPoint');
     const showSelected = selected && overlay.selectedId === selected.id;
+    const activePaneCount = new Set(studyLines.filter(line=>line.pane && line.data.some(Number.isFinite)).map(line=>line.pane)).size;
+    const chartHeight = 560 + Math.max(0,activePaneCount-3)*72;
     return (
         <div className="flex min-h-0 flex-col group-[:fullscreen]:flex-1">
-            <div className="flex h-[560px] min-h-0 flex-col group-[:fullscreen]:flex-1">
+            <div className="flex min-h-0 flex-col group-[:fullscreen]:flex-1" style={{height:chartHeight}}>
                 <div className="flex min-h-0 flex-1 flex-col sm:flex-row" dir="ltr">
                     <ChartDrawingToolbar tool={tool} onTool={selectTool} sticker={sticker}
                         favorites={favoriteDrawings.favorites} onFavorite={favoriteDrawings.toggle} onToggleFavorites={favoriteDrawings.toggleVisible}

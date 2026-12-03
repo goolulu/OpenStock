@@ -13,6 +13,10 @@ const numericDefaults = {
     stochasticPeriod: 14,
     stochasticSignal: 3,
     atrPeriod: 14,
+    adxPeriod: 14,
+    rocPeriod: 12,
+    volatilityPeriod: 20,
+    volumeMaPeriod: 20,
 };
 
 export type IndicatorParameter = keyof typeof numericDefaults;
@@ -31,6 +35,7 @@ export function parseEmaPeriods(value: string): number[] | undefined {
 export const INDICATOR_LIMITS: Partial<Record<IndicatorParameter, { min: number; max: number; step: number }>> = {
     bollingerDeviation: { min: 0.1, max: 10, step: 0.1 },
     vwapWindow: { min: 0, max: 1000, step: 1 },
+    volatilityPeriod: { min: 2, max: 1000, step: 1 },
     macdOscillatorSma: { min: 0, max: 1, step: 1 },
     macdSignalSma: { min: 0, max: 1, step: 1 },
 };
