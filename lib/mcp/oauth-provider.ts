@@ -45,8 +45,9 @@ export function createMcpOAuthPolicy(config: EnabledMcpOAuthConfig) {
             if (grant === 'authorization_code' && data.redirect_uri !== config.redirectUri) {
                 throw new APIError('BAD_REQUEST', { error: 'invalid_grant' });
             }
-            // Refresh can omit resource. The provider then reuses the resource bound at issuance.
-            if (grant === 'refresh_token' && data.resource === undefined) return;
+            // The provider reuses the resource bound to the refresh grant or authorization code.
+            // An explicitly supplied value still has to match the single MCP resource.
+            if (data.resource === undefined && (grant === 'refresh_token' || config.tokenAuthMethod === 'none')) return;
         }
         if (!isMcpResource(data.resource, config.resource)) throw new APIError('BAD_REQUEST', { error: 'invalid_target' });
     });

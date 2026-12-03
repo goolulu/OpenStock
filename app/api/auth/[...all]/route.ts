@@ -32,7 +32,19 @@ async function handleAuthRequest(request: Request): Promise<Response> {
         if (!instance.api.oauth2Authorize) return oauthError('temporarily_unavailable', 503);
         if (pathname.endsWith('/authorize') || pathname.endsWith('/consent')) {
             // Authorize with the live database session, never the website's five-minute cache.
-            request = new Request(request, { headers: await withoutSessionCache(request.headers) });
+            const headers = await withoutSessionCache(request.headers);
+            if (pathname.endsWith('/authorize') && config.tokenAuthMethod === 'none') {
+                const url = new URL(request.url);
+                // Some manually configured MCP clients do not send discovery hints.
+                // There is exactly one authorized resource; explicit values are never replaced.
+                if (url.searchParams.getAll('resource').length > 1) return oauthError('invalid_target', 400);
+                if (url.searchParams.getAll('scope').length > 1) return oauthError('invalid_scope', 400);
+                if (!url.searchParams.has('resource')) url.searchParams.set('resource', config.resource);
+                if (!url.searchParams.has('scope')) url.searchParams.set('scope', config.scopes.join(' '));
+                request = new Request(url, { method: request.method, headers });
+            } else {
+                request = new Request(request, { headers });
+            }
         }
         const response = await instance.handler(request);
         const status = response.status;

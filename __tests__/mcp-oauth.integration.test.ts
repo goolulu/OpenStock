@@ -80,12 +80,13 @@ function navigate(path: string, cookie?: string) {
     });
 }
 
-function authorize(cookie?: string, changes: Record<string, string> = {}) {
+function authorize(cookie?: string, changes: Record<string, string> = {}, omit: string[] = []) {
     const query = new URLSearchParams({
         client_id: clientId, redirect_uri: redirectUri, resource, response_type: 'code',
         code_challenge: challenge, code_challenge_method: 'S256', scope: 'watchlist:read offline_access',
         state: randomUUID(), ...changes,
     });
+    for (const key of omit) query.delete(key);
     return navigate('/api/auth/oauth2/authorize?' + query, cookie);
 }
 
@@ -96,9 +97,9 @@ function consent(url: URL, cookie: string, accept: boolean, query = url.search.s
     });
 }
 
-async function authorizeCode(cookie: string, changes: Record<string, string> = {}) {
+async function authorizeCode(cookie: string, changes: Record<string, string> = {}, omit: string[] = []) {
     const state = changes.state ?? randomUUID();
-    const initial = await authorize(cookie, { ...changes, state });
+    const initial = await authorize(cookie, { ...changes, state }, omit);
     expect(initial.status).toBe(302);
     let next = new URL(initial.headers.get('location')!, origin);
     if (next.pathname === '/mcp/consent') {
@@ -431,6 +432,34 @@ describe('MCP authorization codes and OAuth token lifecycle', () => {
             expect(response.status).toBeGreaterThanOrEqual(400);
             expect(await response.json()).toMatchObject({ error });
         }
+    });
+
+    it('binds a manual public-client request without resource or scope to the registered OpenStock resource', async () => {
+        const pendingLogin = await authorize(undefined, {}, ['resource', 'scope']);
+        expect(pendingLogin.status).toBe(302);
+        expect(new URL(pendingLogin.headers.get('location')!, origin).pathname).toBe('/mcp/sign-in');
+
+        const account = await signUp('manual-public-client');
+        const code = await authorizeCode(account.cookie, {}, ['resource', 'scope']);
+        const reply = await oauthForm('token', {
+            grant_type: 'authorization_code', code, redirect_uri: redirectUri, code_verifier: verifier,
+        });
+        expect(reply.status).toBe(200);
+        const tokens = await reply.json();
+        expect(tokens.scope.split(' ').sort()).toEqual(['alerts:read', 'offline_access', 'watchlist:create', 'watchlist:read']);
+        const token = await (await getAuth()).api.verifyOpenStockMcpAccessToken({ body: { token: tokens.access_token } });
+        expect(token).toMatchObject({ active: true, aud: resource });
+    });
+
+    it('does not default an explicitly empty or repeated resource', async () => {
+        const empty = await authorize(undefined, { resource: '' });
+        expect(empty.status).toBe(400);
+        expect(await empty.json()).toMatchObject({ error: 'invalid_target' });
+        const query = new URLSearchParams({ resource });
+        query.append('resource', resource);
+        const duplicate = await navigate('/api/auth/oauth2/authorize?' + query);
+        expect(duplicate.status).toBe(400);
+        expect(await duplicate.json()).toMatchObject({ error: 'invalid_target' });
     });
 
     it('exchanges an unreplayed code and rejects a second redemption', async () => {
