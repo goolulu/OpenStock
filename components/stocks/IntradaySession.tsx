@@ -12,16 +12,12 @@ const en = {
     empty: 'No intraday data for this trading date. The market may be closed or the date outside the provider’s coverage.',
     load: 'Loading intraday history…', error: 'The data provider did not respond. Try again.',
     chart: 'Intraday price and volume', available: 'Premarket, regular and after-hours are shown when supplied by the provider.',
-    unconfigured: 'An overnight data source is not configured.', unavailable: 'No overnight data was available for this date.',
-    night: 'Overnight: BOATS (about 16 min delayed, includes the prior evening).',
 };
 const zh: Record<keyof typeof en, string> = {
     title: '分时图', date: '交易日期', today: '今天', price: '价格', volume: '成交量', retry: '重试',
     empty: '该交易日无分时数据。可能是休市，或超出数据源的历史范围。',
     load: '正在加载分时数据…', error: '行情源暂未响应，请重试。',
     chart: '分时价格和成交量', available: '显示数据源提供的盘前、正盘和盘后行情。',
-    unconfigured: '尚未配置夜盘行情源。', unavailable: '该交易日暂无夜盘数据。',
-    night: '夜盘：BOATS（约延迟 16 分钟，含前一晚）。',
 };
 export const intradayTitle = (locale: string) => locale.startsWith('zh') ? zh.title : en.title;
 
@@ -37,13 +33,7 @@ function Plot({ session, labels }: { session: Session; labels: typeof en }) {
         minimumFractionDigits: 2, maximumFractionDigits: 2,
     }), [locale]);
     const volumeFormat = useMemo(() => new Intl.NumberFormat(locale), [locale]);
-    const bars = useMemo(() => {
-        const all = new Map((session.overnight ?? []).map((bar) => [bar.time, bar]));
-        for (const bar of session.day.bars) {
-            if (!all.has(bar.time)) all.set(bar.time, bar);
-        }
-        return [...all.values()].sort((a, b) => a.time - b.time);
-    }, [session]);
+    const bars = session.day.bars;
     const active = readout ?? bars.at(-1);
 
     useEffect(() => {
@@ -141,10 +131,7 @@ export default function IntradaySession({ symbol, initialDate, container, onClos
             {session ? <>
                 <Plot key={session.date} session={session} labels={labels} />
                 <div className="text-xs text-faint">
-                    {session.day.bars.length ? `${session.date} · ${session.day.source} · ${session.minutes} min` : session.date}
-                    {session.overnightStatus !== 'unsupported' && <p>
-                        {labels[session.overnightStatus === 'available' ? 'night' : session.overnightStatus]}
-                    </p>}
+                    {session.date} · {session.day.source} · {session.minutes} min
                 </div>
             </> : <div role="status" className="grid min-h-44 place-content-center gap-2 text-center text-sm text-faint">
                 {result === 'empty' ? labels.empty : result === 'error' ? labels.error : labels.load}
