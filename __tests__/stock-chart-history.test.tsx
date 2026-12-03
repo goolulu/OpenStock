@@ -435,6 +435,20 @@ describe('Supercharts-style chart toolbar', () => {
         expect(screen.getByRole('button', { name: 'Horizontal line' }).getAttribute('aria-pressed')).toBe('true');
     });
 
+    it('keeps the chart pointer interactive when a drawing menu closes', async () => {
+        renderChart();
+        await screen.findByTitle('Zoom in');
+        const trigger = screen.getByRole('button', { name: 'Trend tools' });
+        fireEvent.keyDown(trigger, { key: 'Enter' });
+        const item = await screen.findByRole('menuitem', { name: 'Horizontal line' });
+        expect(document.body.style.pointerEvents).not.toBe('none');
+        expect(item.closest('[data-radix-popper-content-wrapper]')).not.toBeNull();
+        fireEvent.click(item);
+        expect(screen.queryByRole('menu')).toBeNull();
+        expect(document.querySelector('[data-radix-popper-content-wrapper]')).toBeNull();
+        expect(screen.getByRole('button', { name: 'Horizontal line' }).getAttribute('aria-pressed')).toBe('true');
+    });
+
     it('saves and restores a chart layout for this browser', async () => {
         renderChart();
         await screen.findByTitle('Zoom in');

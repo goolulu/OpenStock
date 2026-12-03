@@ -104,7 +104,33 @@ type Props = {
 };
 
 const buttonClass = 'grid size-8 shrink-0 place-items-center rounded-md text-[#aeb2bc] hover:bg-[#30343d] hover:text-white focus-visible:outline-2 focus-visible:outline-[#6a91ff] disabled:opacity-35 aria-pressed:bg-[#303847] aria-pressed:text-[#8ba8ff] [&>svg]:size-[19px] [&>svg]:stroke-[1.55] sm:size-[35px]';
+// Reserve the same arrow column whether or not a row opens a menu.
+const toolRowClass = 'grid shrink-0 grid-cols-[32px_12px] items-center sm:grid-cols-[35px_12px]';
 const divider = <span aria-hidden className="mx-0.5 h-6 w-px shrink-0 bg-[#393c45] sm:mx-auto sm:my-[3px] sm:h-px sm:w-6" />;
+
+function DrawingMenu({ label, children, container }: {
+    label: string;
+    children: React.ReactNode;
+    container?: HTMLElement | null;
+}) {
+    const [open, setOpen] = useState(false);
+    return (
+        <DropdownMenu open={open} onOpenChange={setOpen} modal={false}>
+            <DropdownMenuTrigger
+                className="grid h-full w-3 place-items-center rounded-sm text-[#777d8c] hover:bg-[#343947] hover:text-white focus-visible:outline-2 focus-visible:outline-[#6a91ff] data-[state=open]:bg-[#343947]"
+                aria-label={label} title={label}
+            >
+                <ChevronRight aria-hidden className="size-[11px] max-sm:rotate-90" />
+            </DropdownMenuTrigger>
+            {/* Unmount the popup and its positioning wrapper immediately. The wrapper
+                itself can intercept a chart click during the normal exit animation. */}
+            {open && <DropdownMenuContent
+                side="right" align="start" container={container}
+                className="max-w-[calc(100vw-64px)] min-w-[216px] border-[#383b43] bg-[#20232b] p-1.5 text-[#ecedf0] shadow-xl [&_[data-highlighted]]:bg-[#343947] [&_[data-highlighted]]:text-[#f4f5f7]"
+            >{children}</DropdownMenuContent>}
+        </DropdownMenu>
+    );
+}
 
 export default function ChartDrawingToolbar(p: Props) {
     const t = useTranslations('StockChart.tools');
@@ -115,16 +141,8 @@ export default function ChartDrawingToolbar(p: Props) {
     const allowed = (tool: Tool) => (!p.locked || isCursor(tool) || tool === 'zoom')
         && (p.canVolume || ![D.VolumeProfile,'anchoredProfile','anchoredVwap'].includes(tool));
     const active = (tool: Tool) => p.tool === tool;
-    const side = 'right';
-    const dropdownStyle = 'max-w-[calc(100vw-64px)] min-w-[216px] border-[#383b43] bg-[#20232b] p-1.5 text-[#ecedf0] shadow-xl [&_[data-highlighted]]:bg-[#343947] [&_[data-highlighted]]:text-[#f4f5f7]';
-    const triggerStyle = 'absolute -right-px top-0 grid h-full w-3 place-items-center rounded-sm text-[#777d8c] hover:bg-[#343947] hover:text-white focus-visible:outline-2 focus-visible:outline-[#6a91ff] data-[state=open]:bg-[#343947] max-sm:pb-2';
     const menu = (label: string, content: React.ReactNode) => (
-        <DropdownMenu>
-            <DropdownMenuTrigger className={triggerStyle} aria-label={label} title={label}>
-                <ChevronRight aria-hidden className="size-[11px] max-sm:rotate-90" />
-            </DropdownMenuTrigger>
-            <DropdownMenuContent side={side} align="start" className={dropdownStyle} container={p.container}>{content}</DropdownMenuContent>
-        </DropdownMenu>
+        <DrawingMenu label={label} container={p.container}>{content}</DrawingMenu>
     );
     const btn = (name: string, Icon: LucideIcon, onClick: () => void, pressed?: boolean, disabled?: boolean) => (
         <button type="button" className={buttonClass} aria-label={name} title={name} aria-pressed={pressed} disabled={disabled} onClick={onClick}><Icon aria-hidden /></button>
@@ -138,7 +156,7 @@ export default function ChartDrawingToolbar(p: Props) {
                 const entries = sections.flatMap(s => s[1]);
                 const picked = entries.find(e => e[0] === last[key]) ?? entries[0];
                 const [id, name, Icon = icon] = picked;
-                return <div key={key} className="relative flex shrink-0 items-center justify-center pr-2 sm:h-[35px] sm:w-[47px]">
+                return <div key={key} className={toolRowClass}>
                     {btn(name,Icon,() => p.onTool(id),active(id),!allowed(id))}
                     {menu(groupName(key,label),sections.map(([heading,items],i) => <div role="group" aria-label={heading || label} key={heading}>
                         {!!i && <DropdownMenuSeparator />}
@@ -151,7 +169,7 @@ export default function ChartDrawingToolbar(p: Props) {
                     </div>))}
                 </div>;
             })}
-            <div className="relative flex shrink-0 items-center pr-2 sm:h-[35px] sm:w-[47px]">
+            <div className={toolRowClass}>
                 {btn('Icons',Heart,() => p.onTool('sticker'),active('sticker'),p.locked)}
                 {menu('Choose icon',<>
                     <DropdownMenuLabel>Icons</DropdownMenuLabel>
@@ -165,13 +183,13 @@ export default function ChartDrawingToolbar(p: Props) {
                 </>)}
             </div>
             {divider}
-            {btn(t('measure'),Ruler,() => p.onTool(D.Measure),active(D.Measure),p.locked)}
-            <div className="relative flex shrink-0 items-center pr-2 sm:w-[47px]">
+            <div className={toolRowClass}>{btn(t('measure'),Ruler,() => p.onTool(D.Measure),active(D.Measure),p.locked)}</div>
+            <div className={toolRowClass}>
                 {btn('Zoom in',ZoomIn,() => p.onTool('zoom'),active('zoom'))}
                 {menu('Zoom options', <DropdownMenuItem onSelect={p.onFit}><Scan aria-hidden />{t('fit')}</DropdownMenuItem>)}
             </div>
             {divider}
-            <div className="relative flex shrink-0 items-center pr-2 sm:w-[47px]">
+            <div className={toolRowClass}>
                 {btn(t('snap'),Magnet,() => p.onMagnet(p.magnet === 'off' ? 'weak' : 'off'),p.magnet !== 'off')}
                 {menu('Magnet options',<>
                     {(['off','weak','strong'] as const).map(mode => <DropdownMenuCheckboxItem key={mode} checked={p.magnet === mode}
@@ -180,9 +198,9 @@ export default function ChartDrawingToolbar(p: Props) {
                     <DropdownMenuCheckboxItem checked={p.snapIndicators} onCheckedChange={p.onSnapIndicators}>Snap to indicators</DropdownMenuCheckboxItem>
                 </>)}
             </div>
-            {btn(inherited('keepDrawing'),Pencil,p.onStay,p.stay)}
-            {btn(t('lockDrawings'),p.locked ? Lock : LockOpen,p.onLock,p.locked)}
-            <div className="relative flex shrink-0 items-center pr-2 sm:w-[47px]">
+            <div className={toolRowClass}>{btn(inherited('keepDrawing'),Pencil,p.onStay,p.stay)}</div>
+            <div className={toolRowClass}>{btn(t('lockDrawings'),p.locked ? Lock : LockOpen,p.onLock,p.locked)}</div>
+            <div className={toolRowClass}>
                 {btn(t('hideDrawings'),p.hidden ? EyeOff : Eye,p.onHide,p.hidden)}
                 {menu('Hide options',<>
                     <DropdownMenuCheckboxItem checked={p.hidden} onCheckedChange={p.onHide}>Drawings</DropdownMenuCheckboxItem>
@@ -191,7 +209,7 @@ export default function ChartDrawingToolbar(p: Props) {
                         onCheckedChange={next => { if (p.hidden !== next) p.onHide(); if (p.indicatorsHidden !== next) p.onHideIndicators?.(); }}>All</DropdownMenuCheckboxItem>}
                 </>)}
             </div>
-            {p.onSync && <div className="relative flex shrink-0 items-center pr-2 sm:w-[47px]">
+            {p.onSync && <div className={toolRowClass}>
                 {btn('Sync drawings in this browser',Globe,p.onSync,p.sync)}
                 {menu('Drawing sync options',<>
                     <DropdownMenuCheckboxItem checked={!p.sync} onCheckedChange={() => { if (p.sync) p.onSync?.(); }}>Do not sync</DropdownMenuCheckboxItem>
@@ -199,7 +217,7 @@ export default function ChartDrawingToolbar(p: Props) {
                 </>)}
             </div>}
             {divider}
-            <div className="relative flex shrink-0 items-center pr-2 sm:w-[47px]">
+            <div className={toolRowClass}>
                 {btn(t('clearDrawings'),Trash2,p.onClear,undefined,p.locked || !p.hasDrawings)}
                 {menu('Remove options',<>
                     <DropdownMenuItem disabled={p.locked || !p.hasDrawings} onSelect={p.onClear}>Remove drawings</DropdownMenuItem>
