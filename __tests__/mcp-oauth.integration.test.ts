@@ -1,3 +1,4 @@
+import { DEFAULT_CHATGPT_CLIENT_ID, deriveMcpClientSecret } from '@/lib/mcp/oauth-client-credentials.mjs';
 import { once } from 'node:events';
 import { createHash, randomUUID } from 'node:crypto';
 import { createServer, get as httpGet, type Server } from 'node:http';
@@ -31,8 +32,9 @@ const origin = 'https://openstock.example.test';
 const issuer = `${origin}/api/auth`;
 const resource = `${origin}/api/mcp`;
 const redirectUri = 'https://chatgpt.com/connector_platform_oauth_redirect';
-const clientId = 'openstock-chatgpt-test';
-const clientSecret = 'fixture_oauth_client_0000000000000000000';
+const clientId = DEFAULT_CHATGPT_CLIENT_ID;
+const authSecret = 'fixture_better_auth_secret_0000000000000000';
+const clientSecret = deriveMcpClientSecret(authSecret, origin, clientId);
 const resourcePath = '/.well-known/oauth-protected-resource/api/mcp';
 const metadataPath = '/.well-known/oauth-authorization-server/api/auth';
 const verifier = 'fixture_oauth_pkce_verifier_012345678901234567890';
@@ -156,10 +158,10 @@ async function isActiveAccessToken(token: string) {
 
 beforeAll(async () => {
     vi.stubEnv('BETTER_AUTH_URL', origin);
-    vi.stubEnv('BETTER_AUTH_SECRET', 'fixture_better_auth_secret_0000000000000000');
+    vi.stubEnv('BETTER_AUTH_SECRET', authSecret);
     vi.stubEnv('MCP_OAUTH_ENABLED', 'true');
-    vi.stubEnv('MCP_OAUTH_CLIENT_ID', clientId);
-    vi.stubEnv('MCP_OAUTH_CLIENT_SECRET', clientSecret);
+    vi.stubEnv('MCP_OAUTH_CLIENT_ID', undefined);
+    vi.stubEnv('MCP_OAUTH_CLIENT_SECRET', undefined);
     vi.stubEnv('MCP_OAUTH_REDIRECT_URI', redirectUri);
     vi.stubEnv('MCP_OAUTH_SCOPES', 'watchlist:read alerts:read watchlist:create');
     vi.stubEnv('GOOGLE_CLIENT_ID', 'fixture-google-client');
@@ -363,6 +365,14 @@ describe('MCP OAuth discovery and route boundaries', () => {
         const providerMetadata = await (await getAuth()).api.getOAuthServerConfig();
         expect(providerMetadata.issuer).toBe(issuer);
         expect(providerMetadata.code_challenge_methods_supported).toEqual(['S256']);
+    });
+
+    it('lets an anonymous GET discover OAuth but does not enable GET tool calls', async () => {
+        const anonymous = await fetch(`${endpoint}/api/mcp`);
+        expect(anonymous.status).toBe(401);
+        expect(anonymous.headers.get('www-authenticate')).toContain(`resource_metadata="${origin}${resourcePath}"`);
+        const unsupported = await fetch(`${endpoint}/api/mcp`, { headers: { Authorization: 'Bearer fixture' } });
+        expect(unsupported.status).toBe(405);
     });
 
     it('keeps client administration, registration and introspection off the public router', async () => {

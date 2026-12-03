@@ -1,3 +1,4 @@
+import { DEFAULT_CHATGPT_CLIENT_ID, deriveMcpClientSecret } from './oauth-client-credentials.mjs';
 import { DEFAULT_MCP_SCOPES, MCP_SCOPES, type McpScope } from './scopes';
 
 export enum McpOAuthStatus {
@@ -27,6 +28,11 @@ export type McpOAuthConfig = EnabledMcpOAuthConfig
     | { status: McpOAuthStatus.Invalid; setting: string };
 
 const DEFAULT_CHATGPT_REDIRECT = 'https://chatgpt.com/connector_platform_oauth_redirect';
+// Deliberately enumerate the currently supported tools. A future scope is not granted by this preset automatically.
+const READ_WRITE_PRESET = [
+    'watchlist:read', 'watchlist:create', 'alerts:read', 'alerts:create',
+    'signals:create', 'fundamentals:create', 'market:read', 'patterns:create',
+] as const satisfies readonly McpScope[];
 const identifier = /^[a-zA-Z0-9._~-]{1,128}$/;
 
 function parseHttpsUrl(value: string | undefined): URL | undefined {
@@ -48,22 +54,28 @@ export function getMcpOAuthConfig(env: Readonly<Record<string, string | undefine
     const site = parseHttpsUrl(env.BETTER_AUTH_URL);
     if (!site || site.pathname !== '/' || env.BETTER_AUTH_URL?.includes('?')) return invalid('BETTER_AUTH_URL');
 
-    const clientId = env.MCP_OAUTH_CLIENT_ID;
-    if (!clientId || !identifier.test(clientId)) return invalid('MCP_OAUTH_CLIENT_ID');
-    const clientSecret = env.MCP_OAUTH_CLIENT_SECRET;
-    if (!clientSecret || !/^[a-zA-Z0-9_-]{32,128}$/.test(clientSecret)) return invalid('MCP_OAUTH_CLIENT_SECRET');
+    const { origin } = site;
+    const clientId = env.MCP_OAUTH_CLIENT_ID || DEFAULT_CHATGPT_CLIENT_ID;
+    if (!identifier.test(clientId)) return invalid('MCP_OAUTH_CLIENT_ID');
+    const authSecret = env.BETTER_AUTH_SECRET || env.AUTH_SECRET;
+    let clientSecret = env.MCP_OAUTH_CLIENT_SECRET;
+    if (clientSecret === undefined) {
+        if (!authSecret || authSecret.trim().length < 32) return invalid('BETTER_AUTH_SECRET');
+        clientSecret = deriveMcpClientSecret(authSecret, origin, clientId);
+    }
+    if (!/^[a-zA-Z0-9_-]{32,128}$/.test(clientSecret)) return invalid('MCP_OAUTH_CLIENT_SECRET');
     const redirectUri = env.MCP_OAUTH_REDIRECT_URI || DEFAULT_CHATGPT_REDIRECT;
     if (!parseHttpsUrl(redirectUri) || redirectUri.length > 512) return invalid('MCP_OAUTH_REDIRECT_URI');
     const setupUserId = env.MCP_OAUTH_SETUP_USER_ID || undefined;
     if (setupUserId && !identifier.test(setupUserId)) return invalid('MCP_OAUTH_SETUP_USER_ID');
 
-    const requested = env.MCP_OAUTH_SCOPES?.trim().split(/\s+/).filter(Boolean) ?? [];
+    const scopeSetting = env.MCP_OAUTH_SCOPES?.trim();
+    const requested = scopeSetting === 'read-write' ? [...READ_WRITE_PRESET] : scopeSetting?.split(/\s+/).filter(Boolean) ?? [];
     const toolScopes = requested.length
         ? MCP_SCOPES.filter((scope) => requested.includes(scope))
         : [...DEFAULT_MCP_SCOPES];
     if (requested.some((scope) => !toolScopes.includes(scope as McpScope))) return invalid('MCP_OAUTH_SCOPES');
 
-    const { origin } = site;
     return {
         status: McpOAuthStatus.Enabled,
         origin,

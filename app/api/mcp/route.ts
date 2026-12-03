@@ -121,6 +121,13 @@ export async function OPTIONS(request: Request) {
     return new Response(null, { status: 204, headers });
 }
 export async function GET(request: Request) {
+    // Discovery clients can start with GET. Only the anonymous GET changes:
+    // the transport remains POST-only and a GET never runs a tool.
+    const oauth = getMcpOAuthConfig();
+    if (request.method === 'GET' && oauth.status === McpOAuthStatus.Enabled && !request.headers.has('authorization')) {
+        if (!originAllowed(request)) return errorResponse(request, new McpHttpError(403, 'ORIGIN_NOT_ALLOWED'));
+        return errorResponse(request, new McpHttpError(401, 'UNAUTHORIZED'), oauth);
+    }
     const headers = responseHeaders(request);
     headers.set('Allow', 'POST, OPTIONS');
     return Response.json({ error: { code: 'METHOD_NOT_ALLOWED' } }, { status: 405, headers });

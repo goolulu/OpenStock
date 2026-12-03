@@ -1,0 +1,14 @@
+# Standalone HTTPS edge. Native OAuth and website sessions live in OpenStock.
+# Render/validate separately before replacing an existing site block.
+{$OPENSTOCK_PUBLIC_SITE} {
+    tls {
+        issuer acme {
+            # Do not use port 443 for certificate challenges on a shared host.
+            disable_tlsalpn_challenge
+        }
+    }
+    reverse_proxy {$OPENSTOCK_UPSTREAM} {
+        # Preserve the public host for Next.js server actions and OAuth cookies.
+        header_up Host {http.request.hostport}
+    }
+}
