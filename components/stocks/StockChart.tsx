@@ -48,6 +48,7 @@ const BREADTH_INDICATORS = [
 const STUDIES = [...INDICATORS, ...BREADTH_INDICATORS] as const;
 type StudyId = (typeof STUDIES)[number]['id'];
 const STORAGE_KEY = 'openstock:chart-indicators';
+const CANDLE_STYLE_STORAGE_KEY = 'openstock:chart-candle-style';
 const PRICE_SCALE_STORAGE_KEY = 'openstock:chart-price-scale';
 const PARAMETERS_STORAGE_KEY = 'openstock:chart-indicator-parameters';
 const CHART_HEIGHT = 560;
@@ -89,6 +90,7 @@ export default function StockChart({ symbol, tvSymbol, scriptUrl, history, signa
     const [studies, setStudies] = useState<StudyId[] | null>(null);
     const [indicatorParameters, setIndicatorParameters] = useState(DEFAULT_INDICATOR_PARAMETERS);
     const [priceScale, setPriceScale] = useState<'linear' | 'logarithmic'>('linear');
+    const [candleStyle, setCandleStyle] = useState<'solid' | 'hollow'>('hollow');
     const [activeIndicatorSettings, setActiveIndicatorSettings] = useState<IndicatorSettingsName>();
     const indicatorTrigger = useRef<HTMLButtonElement>(null);
     const indicatorSearch = useRef<HTMLInputElement>(null);
@@ -107,6 +109,7 @@ export default function StockChart({ symbol, tvSymbol, scriptUrl, history, signa
         setStudies(readSaved());
         try {
             if (localStorage.getItem(PRICE_SCALE_STORAGE_KEY) === 'logarithmic') setPriceScale('logarithmic');
+            if (localStorage.getItem(CANDLE_STYLE_STORAGE_KEY) === 'solid') setCandleStyle('solid');
         } catch {
             // Keep the linear default when browser storage is unavailable.
         }
@@ -147,6 +150,15 @@ export default function StockChart({ symbol, tvSymbol, scriptUrl, history, signa
     const olderHistory = extraInterval ? extraPages : dailyPages;
     const supportsLogPrice = Boolean(bars?.length && bars.every(({ low }) => low > 0));
     const effectivePriceScale = supportsLogPrice ? priceScale : 'linear';
+    const updateCandleStyle = (next: string) => {
+        if (next !== 'hollow' && next !== 'solid') return;
+        setCandleStyle(next);
+        try {
+            localStorage.setItem(CANDLE_STYLE_STORAGE_KEY, next);
+        } catch {
+            // Still apply the selected style for the current page.
+        }
+    };
     const updatePriceScale = (next: string) => {
         if (next !== 'linear' && (next !== 'logarithmic' || !supportsLogPrice)) return;
         setPriceScale(next);
@@ -365,6 +377,11 @@ export default function StockChart({ symbol, tvSymbol, scriptUrl, history, signa
                                         <Settings aria-hidden className="size-4" />
                                     </DropdownMenuTrigger>
                                     <DropdownMenuContent align="end" container={fullscreen ? frame.current : undefined}>
+                                        <DropdownMenuLabel>{t('candleStyle.label')}</DropdownMenuLabel>
+                                        <DropdownMenuRadioGroup value={candleStyle} onValueChange={updateCandleStyle}>
+                                            <DropdownMenuRadioItem value="hollow">{t('candleStyle.hollow')}</DropdownMenuRadioItem>
+                                            <DropdownMenuRadioItem value="solid">{t('candleStyle.solid')}</DropdownMenuRadioItem>
+                                        </DropdownMenuRadioGroup>
                                         <DropdownMenuLabel>{t('priceScale.label')}</DropdownMenuLabel>
                                         <DropdownMenuRadioGroup value={effectivePriceScale} onValueChange={updatePriceScale}>
                                             <DropdownMenuRadioItem value="linear">{t('priceScale.linear')}</DropdownMenuRadioItem>
@@ -399,7 +416,8 @@ export default function StockChart({ symbol, tvSymbol, scriptUrl, history, signa
                     ) : bars ? (
                         <CandleHistoryChart key={interval} bars={bars} interval={interval} timeZone={activeHistory?.timeZone}
                             studies={priceStudies} indicatorParameters={indicatorParameters}
-                            logarithmicPriceScale={effectivePriceScale === 'logarithmic'} currency={chartCurrency} signalGroups={showSignals ? activeGroups : noSignalGroups}
+                            logarithmicPriceScale={effectivePriceScale === 'logarithmic'} hollowCandles={candleStyle === 'hollow'}
+                            currency={chartCurrency} signalGroups={showSignals ? activeGroups : noSignalGroups}
                             selectedId={selectedId} onSelectSignal={setSelected} eventGroups={chartEvents} patternDrawing={patternDrawing}
                             drawings={drawings[interval] ?? noDrawings} onDrawingsChange={updateDrawings}
                             onLoadOlder={olderHistory.status === ChartHistoryStatus.Ready ? olderHistory.loadOlder : undefined}

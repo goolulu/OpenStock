@@ -20,6 +20,8 @@ const chart = vi.hoisted(() => {
         setIndicator: vi.fn(),
         removeSeries: vi.fn(),
         setPriceScale: vi.fn(),
+        setCandleOptions: vi.fn(),
+        crosshair: undefined as ((event: { time?: string; point?: { x: number; y: number }; paneIndex?: number }) => void) | undefined,
         move: (range: Range) => {
             view.range = range;
             for (const listener of view.listeners) listener(range);
@@ -49,6 +51,7 @@ vi.mock('lightweight-charts', async (importOriginal) => {
                     applyOptions: (options: unknown) => chart.setPriceScale(id, pane, options),
                 }),
                 addSeries: (definition: unknown, options?: { title?: string; color?: string }) => ({
+                    applyOptions: (next: unknown) => { if (definition === lib.CandlestickSeries) chart.setCandleOptions(next); },
                     setData: (data: unknown[]) => {
                         if (definition === lib.LineSeries) chart.setIndicator(options, data);
                         if (definition !== lib.CandlestickSeries) return;
@@ -58,8 +61,8 @@ vi.mock('lightweight-charts', async (importOriginal) => {
                 }),
                 removeSeries: chart.removeSeries,
                 panes: () => [{ setStretchFactor: () => {} }],
-                subscribeCrosshairMove: () => {},
-                remove: () => { chart.listeners.clear(); chart.range = null; },
+                subscribeCrosshairMove: (callback: NonNullable<typeof chart.crosshair>) => { chart.crosshair = callback; },
+                remove: () => { chart.listeners.clear(); chart.range = null; chart.crosshair = undefined; },
             };
         },
     };
@@ -85,12 +88,14 @@ beforeEach(() => {
     chart.setIndicator.mockClear();
     chart.removeSeries.mockClear();
     chart.setPriceScale.mockClear();
+    chart.setCandleOptions.mockClear();
     localStorage.clear();
 });
 afterEach(() => vi.unstubAllGlobals());
 
 describe('scrolling into older stock chart data', () => {
     it('loads one page during a drag, preserves the current view, and shares the history with the weekly chart', async () => {
+        localStorage.setItem('openstock:chart-candle-style', 'solid');
         let deliver: (response: Response) => void = () => {};
         const first = new Promise<Response>((resolve) => { deliver = resolve; });
         const fetch = vi.fn().mockReturnValueOnce(first)
@@ -135,6 +140,7 @@ describe('scrolling into older stock chart data', () => {
     });
 
     it('retries a failed annual page using the same oldest candle and retains the loaded bars', async () => {
+        localStorage.setItem('openstock:chart-candle-style', 'solid');
         const annual = [bar('2025-01-01'), bar('2026-01-01')];
         const fetch = vi.fn()
             .mockResolvedValueOnce(Response.json({ source: 'Yahoo Finance', bars: annual }))
@@ -311,5 +317,62 @@ describe('setting the native chart price scale', () => {
         expect(screen.getByRole('menuitemradio', { name: 'Logarithmic' }).getAttribute('aria-disabled')).toBe('true');
         expect(screen.getByText('Logarithmic scaling requires positive prices.')).toBeTruthy();
         expect(localStorage.getItem('openstock:chart-price-scale')).toBe('logarithmic');
+    });
+});
+
+
+describe('historical indicator readouts', () => {
+    it('follows the crosshair, displays exactly two decimals, and does not substitute a newer value', async () => {
+        localStorage.setItem('openstock:chart-indicators', JSON.stringify(['STD;EMA']));
+        localStorage.setItem('openstock:chart-indicator-parameters', JSON.stringify({ emaPeriods: [2] }));
+        const history: ChartHistory<string> = { ...initial, bars: initial.bars.slice(0, 12).map((candle, index) => ({
+            ...candle, close: index === 2 ? 104 : 100,
+        })) };
+        const view = renderChart(history);
+        await screen.findByTitle('Fit all candles');
+        const surface = view.container.querySelector('[data-stock-candles]')!;
+        Object.defineProperties(surface, { clientWidth: { value: 800 }, clientHeight: { value: 500 } });
+        const move = (index: number, x: number) => act(() => chart.crosshair?.({ time: history.bars[index].time, point: { x, y: 100 }, paneIndex: 0 }));
+        move(2, 55);
+        const tooltip = screen.getByRole('tooltip');
+        expect(tooltip.textContent).toContain(history.bars[2].time);
+        expect(tooltip.textContent).toContain('EMA 2');
+        expect(tooltip.textContent).toContain('102.67');
+        expect(tooltip.style.left).toBe('67px');
+        move(1, 85);
+        expect(tooltip.textContent).toContain('100.00');
+        expect(tooltip.style.left).toBe('97px');
+        move(0, 95);
+        expect(tooltip.textContent).toContain('—');
+        expect(tooltip.textContent).not.toContain('100.00');
+        act(() => chart.crosshair?.({}));
+        expect(screen.queryByRole('tooltip')).toBeNull();
+    });
+});
+
+describe('native candle styles', () => {
+    it('defaults to hollow candles with the previous close determining color and can restore solid candles', async () => {
+        const history: ChartHistory<string> = { ...initial, bars: [
+            { ...bar('2025-12-01'), open: 100, close: 105 },
+            { ...bar('2025-12-02'), open: 101, close: 103 },
+            { ...bar('2025-12-03'), open: 109, close: 104 },
+            { ...bar('2025-12-04'), open: 107, close: 106 },
+            { ...bar('2025-12-05'), open: 108, close: 102 },
+        ] };
+        renderChart(history);
+        await screen.findByTitle('Fit all candles');
+        expect(chart.setCandleOptions).toHaveBeenLastCalledWith({ borderVisible: true });
+        expect(chart.setCandles.mock.lastCall?.[0]).toMatchObject([
+            { color: 'transparent', borderColor: '#26a69a', wickColor: '#26a69a' },
+            { color: 'transparent', borderColor: '#ef5350', wickColor: '#ef5350' },
+            { color: '#26a69a', borderColor: '#26a69a', wickColor: '#26a69a' },
+            { color: '#26a69a', borderColor: '#26a69a', wickColor: '#26a69a' },
+            { color: '#ef5350', borderColor: '#ef5350', wickColor: '#ef5350' },
+        ]);
+        fireEvent.keyDown(screen.getByRole('button', { name: 'Chart settings' }), { key: 'Enter' });
+        fireEvent.click(await screen.findByRole('menuitemradio', { name: 'Solid candles' }));
+        expect(chart.setCandleOptions).toHaveBeenLastCalledWith({ borderVisible: false });
+        expect(chart.setCandles.mock.lastCall?.[0]).toEqual(history.bars);
+        expect(localStorage.getItem('openstock:chart-candle-style')).toBe('solid');
     });
 });

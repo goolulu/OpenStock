@@ -38,6 +38,7 @@ type Props = {
     studies: readonly string[];
     indicatorParameters: IndicatorParameters;
     logarithmicPriceScale: boolean;
+    hollowCandles: boolean;
     signalGroups: ChartSignalGroup[];
     selectedId?: string;
     onSelectSignal: (id: string | null) => void;
@@ -90,27 +91,24 @@ function drawingFromPoints(tool: DrawingTool, end: DrawingPoint, anchor?: Drawin
     }
 }
 
-function addStudies(chart: IChartApi, bars: ChartBar<ChartTime>[], studies: readonly string[], params: IndicatorParameters) {
+type StudyLine = {
+    title: string;
+    color: string;
+    data: (number | undefined)[];
+    pane?: 'rsi' | 'macd' | 'stochastic' | 'atr';
+    label?: string;
+};
+
+function studyLinesFor(bars: ChartBar<ChartTime>[], studies: readonly string[], params: IndicatorParameters) {
     const openHighLow = {
         high: bars.map((bar) => bar.high),
         low: bars.map((bar) => bar.low),
         close: bars.map((bar) => bar.close),
     };
     const values = openHighLow.close;
-    const series: ISeriesApi<'Line'>[] = [];
-    let pane = chart.panes().length;
-    const line = (title: string, color: string, data: (number | undefined)[], paneIndex = 0) => {
-        const offset = bars.length - data.length;
-        const points = data.flatMap((value, index) => value !== undefined && Number.isFinite(value)
-            ? [{ time: toSeriesTime(bars[offset + index].time), value }]
-            : []);
-        if (!points.length) return;
-        const indicator = chart.addSeries(LineSeries, {
-            title, color, lineWidth: 1, priceLineVisible: false,
-        }, paneIndex);
-        indicator.setData(points);
-        series.push(indicator);
-    };
+    const lines: StudyLine[] = [];
+    const line = (title: string, color: string, data: StudyLine['data'], pane?: StudyLine['pane'], label?: string) =>
+        lines.push({ title, color, data, pane, label });
 
     if (studies.includes('STD;SMA')) line(`SMA ${params.smaPeriod}`, BLUE, sma({ period: params.smaPeriod, values }));
     if (studies.includes('STD;EMA')) params.emaPeriods.forEach((period, index) =>
@@ -121,39 +119,55 @@ function addStudies(chart: IChartApi, bars: ChartBar<ChartTime>[], studies: read
         line('BB middle', '#5980ab', bands.map((bar) => bar.middle));
         line('BB lower', BLUE, bands.map((bar) => bar.lower));
     }
-    if (studies.includes('STD;VWAP') && bars.every((bar) => bar.volume !== undefined)) {
+    if (studies.includes('STD;VWAP')) {
         const volume = bars.map((bar) => bar.volume ?? 0);
-        line(params.vwapWindow ? `VWAP ${params.vwapWindow}` : 'VWAP ≈', '#c99af1', params.vwapWindow
+        const data = bars.some((bar) => bar.volume === undefined) ? [] : params.vwapWindow
             ? rollingVwap(bars.map(({ high, low, close }) => (high + low + close) / 3), volume, params.vwapWindow)
-            : vwap({ ...openHighLow, volume }));
+            : vwap({ ...openHighLow, volume });
+        line(params.vwapWindow ? `VWAP ${params.vwapWindow}` : 'VWAP ≈', '#c99af1', data);
     }
     if (studies.includes('STD;RSI')) {
-        line(`RSI ${params.rsiPeriod}`, '#c99af1', rsi({ period: params.rsiPeriod, values }), pane);
-        pane = chart.panes().length;
+        line(`RSI ${params.rsiPeriod}`, '#c99af1', rsi({ period: params.rsiPeriod, values }), 'rsi');
     }
     if (studies.includes('STD;MACD')) {
         const data = macd({
             values, fastPeriod: params.macdFast, slowPeriod: params.macdSlow, signalPeriod: params.macdSignal,
             SimpleMAOscillator: params.macdOscillatorSma === 1, SimpleMASignal: params.macdSignalSma === 1,
         });
-        line('MACD', BLUE, data.map((bar) => bar.MACD), pane);
-        line('Signal', GOLD, data.map((bar) => bar.signal), pane);
-        pane = chart.panes().length;
+        line('MACD', BLUE, data.map((bar) => bar.MACD), 'macd');
+        line('Signal', GOLD, data.map((bar) => bar.signal), 'macd', 'MACD Signal');
     }
     if (studies.includes('STD;Stochastic')) {
         const data = stochastic({ ...openHighLow, period: params.stochasticPeriod, signalPeriod: params.stochasticSignal });
-        line('%K', BLUE, data.map((bar) => bar.k), pane);
-        line('%D', GOLD, data.map((bar) => bar.d), pane);
-        pane = chart.panes().length;
+        line('%K', BLUE, data.map((bar) => bar.k), 'stochastic', 'Stoch %K');
+        line('%D', GOLD, data.map((bar) => bar.d), 'stochastic', 'Stoch %D');
     }
-    if (studies.includes('STD;Average_True_Range')) line(`ATR ${params.atrPeriod}`, GOLD, atr({ ...openHighLow, period: params.atrPeriod }), pane);
+    if (studies.includes('STD;Average_True_Range')) line(`ATR ${params.atrPeriod}`, GOLD, atr({ ...openHighLow, period: params.atrPeriod }), 'atr');
 
+    return lines;
+}
+
+function addStudies(chart: IChartApi, bars: ChartBar<ChartTime>[], lines: StudyLine[]) {
+    const series: ISeriesApi<'Line'>[] = [];
+    const panes = new Map<NonNullable<StudyLine['pane']>, number>();
+    for (const { title, color, data, pane } of lines) {
+        const offset = bars.length - data.length;
+        const points = data.flatMap((value, index) => value !== undefined && Number.isFinite(value)
+            ? [{ time: toSeriesTime(bars[offset + index].time), value }]
+            : []);
+        if (!points.length) continue;
+        const paneIndex = pane ? panes.get(pane) ?? chart.panes().length : 0;
+        const indicator = chart.addSeries(LineSeries, { title, color, lineWidth: 1, priceLineVisible: false }, paneIndex);
+        if (pane) panes.set(pane, paneIndex);
+        indicator.setData(points);
+        series.push(indicator);
+    }
     chart.panes().forEach((entry, index) => entry.setStretchFactor(index === 0 ? 4 : 1));
     return series;
 }
 
 export default function CandleHistoryChart({
-    bars, interval, timeZone, studies, indicatorParameters, logarithmicPriceScale, signalGroups, selectedId, onSelectSignal, currency, eventGroups,
+    bars, interval, timeZone, studies, indicatorParameters, logarithmicPriceScale, hollowCandles, signalGroups, selectedId, onSelectSignal, currency, eventGroups,
     patternDrawing, drawings, onDrawingsChange, onLoadOlder, historyNotice,
 }: Props) {
     const locale = useLocale();
@@ -170,7 +184,7 @@ export default function CandleHistoryChart({
     const renderedFirst = useRef<ChartTime>(undefined);
     const savedRange = useRef<LogicalRange | null>(null);
     const visibleStart = useRef<number>(undefined);
-    const [hovered, setHovered] = useState<ChartTime>();
+    const [hovered, setHovered] = useState<{ time: ChartTime; x: number; y: number; width: number; height: number }>();
     const [overlay, setOverlay] = useState<Overlay>(noOverlay);
     const [tool, setTool] = useState(DrawingTool.Cursor);
     const [anchor, setAnchor] = useState<DrawingPoint>();
@@ -182,6 +196,8 @@ export default function CandleHistoryChart({
     const percentChange = useMemo(() => new Intl.NumberFormat(locale, {
         style: 'percent', maximumFractionDigits: 2, signDisplay: 'exceptZero',
     }), [locale]);
+    const studyLines = useMemo(() => studyLinesFor(bars, studies, indicatorParameters), [bars, studies, indicatorParameters]);
+    const indicatorNumber = useMemo(() => new Intl.NumberFormat(locale, { minimumFractionDigits: 2, maximumFractionDigits: 2 }), [locale]);
     const barIndices = useMemo(() => new Map(bars.map(({ time }, index) => [time, index])), [bars]);
     const timeLabels = useMemo(() => {
         if (!timeZone) return;
@@ -265,7 +281,17 @@ export default function CandleHistoryChart({
         if (hasVolume) {
             volume.current = api.addSeries(HistogramSeries, { priceFormat: { type: 'volume' }, priceLineVisible: false }, 1);
         }
-        api.subscribeCrosshairMove(({ time }) => setHovered(fromSeriesTime(time)));
+        api.subscribeCrosshairMove(({ time, point, paneIndex }) => {
+            const barTime = fromSeriesTime(time);
+            const surface = host.current;
+            if (barTime === undefined || !point || !surface) {
+                setHovered(undefined);
+                return;
+            }
+            const paneY = paneIndex && paneIndex > 0
+                ? api.panes().slice(0, paneIndex).reduce((total, pane) => total + pane.getHeight() + 1, 0) : 0;
+            setHovered({ time: barTime, x: point.x, y: point.y + paneY, width: surface.clientWidth, height: surface.clientHeight });
+        });
         return () => {
             // A page with volume can recreate the chart. Preserve the view only after its first layout settled.
             savedRange.current = visibleStart.current === undefined ? null : api.timeScale().getVisibleLogicalRange();
@@ -283,7 +309,19 @@ export default function CandleHistoryChart({
         const anchor = renderedFirst.current;
         const added = anchor === undefined ? undefined : barIndices.get(anchor);
         visibleStart.current = undefined;
-        candles.current?.setData(bars.map((bar) => ({ ...bar, time: toSeriesTime(bar.time) })));
+        candles.current?.applyOptions({ borderVisible: hollowCandles });
+        candles.current?.setData(bars.map((bar, index) => {
+            const candle = { ...bar, time: toSeriesTime(bar.time) };
+            if (!hollowCandles) return candle;
+            const previousClose = bars[index - 1]?.close ?? bar.open;
+            const trendColor = bar.close >= previousClose ? UP : DOWN;
+            return {
+                ...candle,
+                color: bar.close > bar.open ? 'transparent' : trendColor,
+                borderColor: trendColor,
+                wickColor: trendColor,
+            };
+        }));
         volume.current?.setData(bars.flatMap((bar) => bar.volume === undefined ? [] : [{
             time: toSeriesTime(bar.time), value: bar.volume, color: bar.close >= bar.open ? '#26a69a80' : '#ef535080',
         }]));
@@ -304,7 +342,7 @@ export default function CandleHistoryChart({
             frame = requestAnimationFrame(() => applyRange(initialRange));
         }
         return () => cancelAnimationFrame(frame);
-    }, [barIndices, bars, hasVolume, locale, price, timeLabels]);
+    }, [barIndices, bars, hasVolume, hollowCandles, locale, price, timeLabels]);
 
     useEffect(() => {
         // Only the primary price scale changes. Indicator panes and the time scale keep their settings.
@@ -332,11 +370,11 @@ export default function CandleHistoryChart({
     useEffect(() => {
         const api = chart.current;
         if (!api) return;
-        const overlays = addStudies(api, bars, studies, indicatorParameters);
+        const overlays = addStudies(api, bars, studyLines);
         return () => {
             if (chart.current === api) overlays.forEach((series) => api.removeSeries(series));
         };
-    }, [bars, hasVolume, studies, indicatorParameters, locale, price, timeLabels]);
+    }, [bars, hasVolume, studyLines, locale, price, timeLabels]);
 
     useEffect(() => {
         const api = chart.current;
@@ -585,7 +623,19 @@ export default function CandleHistoryChart({
         };
     }, [bars, hasVolume, locale, price, timeLabels, signalGroups, selectedGroup, selected, currency, eventGroups]);
 
-    const active = bars.find((bar) => bar.time === hovered) ?? bars.at(-1);
+    const hoveredIndex = hovered ? barIndices.get(hovered.time) : undefined;
+    const active = hoveredIndex === undefined ? bars.at(-1) : bars[hoveredIndex];
+    const tooltipColumns = studyLines.length > 8 && (hovered?.width ?? 0) >= 340 ? 2 : 1;
+    const tooltipWidth = tooltipColumns === 2 ? 316 : 156;
+    const tooltipHeight = 32 + Math.ceil(studyLines.length / tooltipColumns) * 20;
+    const tooltipX = hovered && Math.max(4, Math.min(
+        hovered.x + tooltipWidth + 16 <= hovered.width ? hovered.x + 12 : hovered.x - tooltipWidth - 12,
+        hovered.width - tooltipWidth - 4,
+    ));
+    const tooltipY = hovered && Math.max(4, Math.min(
+        hovered.y + tooltipHeight + 16 <= hovered.height ? hovered.y + 12 : hovered.y - tooltipHeight - 12,
+        hovered.height - tooltipHeight - 4,
+    ));
     const activeDate = typeof active?.time === 'number' ? new Date(active.time * 1000) : undefined;
     const dateLabel = typeof active?.time === 'string'
         ? active.time.slice(0, interval === '1y' ? 4 : interval === '1M' ? 7 : 10)
@@ -657,6 +707,23 @@ export default function CandleHistoryChart({
                         <div className="relative min-h-0 flex-1">
                             <div ref={host} data-stock-candles data-chart-pattern-active={patternDrawing?.id}
                                 className={`absolute inset-0 z-0${tool === DrawingTool.Brush ? ' touch-none' : ''}`} />
+                            {hovered && hoveredIndex !== undefined && tool === DrawingTool.Cursor && !!studyLines.length && (
+                                <div role="tooltip" className="pointer-events-none absolute z-[2] max-h-[calc(100%-8px)] max-w-[calc(100%-8px)] overflow-hidden rounded-md border border-line bg-card/95 px-2 py-1.5 text-xs shadow-md"
+                                    style={{ left: tooltipX, top: tooltipY, width: tooltipWidth }}>
+                                    <div className="mb-1 text-faint">{dateLabel}</div>
+                                    <dl className="grid gap-x-3" style={{ gridTemplateColumns: `repeat(${tooltipColumns}, minmax(0, 1fr))` }}>
+                                        {studyLines.map(({ title, label, color, data }) => {
+                                            const value = data[hoveredIndex - (bars.length - data.length)];
+                                            return <div key={title} className="flex min-w-0 items-center justify-between gap-1 py-0.5 leading-4">
+                                                <dt className="truncate" style={{ color }}>{label ?? title}</dt>
+                                                <dd className="num shrink-0 text-foreground">
+                                                    {value !== undefined && Number.isFinite(value) ? indicatorNumber.format(value) : '—'}
+                                                </dd>
+                                            </div>;
+                                        })}
+                                    </dl>
+                                </div>
+                            )}
                             {instruction && <div role="status" className="pointer-events-none absolute start-2 top-2 z-[3] rounded-md border border-line bg-card px-2 py-1 text-xs text-muted-foreground">
                                 {instruction}
                             </div>}

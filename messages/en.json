@@ -576,6 +576,11 @@
     "exitDrawingWorkspace": "Exit workspace",
     "fullDrawingTools": "Full drawing tools on TradingView",
     "chartSettings": "Chart settings",
+    "candleStyle": {
+      "label": "Candle style",
+      "hollow": "Hollow candles",
+      "solid": "Solid candles"
+    },
     "priceScale": {
       "label": "Price scale",
       "linear": "Linear",

@@ -576,6 +576,11 @@
     "exitDrawingWorkspace": "Zakończ rysowanie",
     "fullDrawingTools": "Pełne narzędzia rysowania w TradingView",
     "chartSettings": "Ustawienia wykresu",
+    "candleStyle": {
+      "label": "Styl świec",
+      "hollow": "Świece puste",
+      "solid": "Świece pełne"
+    },
     "priceScale": {
       "label": "Skala cenowa",
       "linear": "Liniowa",

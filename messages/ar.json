@@ -576,6 +576,11 @@
     "exitDrawingWorkspace": "إغلاق مساحة الرسم",
     "fullDrawingTools": "أدوات الرسم الكاملة على TradingView",
     "chartSettings": "إعدادات الرسم البياني",
+    "candleStyle": {
+      "label": "نمط الشموع",
+      "hollow": "شموع مجوفة",
+      "solid": "شموع ممتلئة"
+    },
     "priceScale": {
       "label": "مقياس السعر",
       "linear": "خطي",
