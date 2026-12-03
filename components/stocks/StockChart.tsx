@@ -27,6 +27,7 @@ import IndicatorSettings, { type IndicatorSettingsName } from "@/components/stoc
 import { DEFAULT_INDICATOR_PARAMETERS, normalizeIndicatorParameters, type IndicatorParameters } from "@/lib/chart-indicator-parameters";
 import ChartPatternPanel from "@/components/stocks/ChartPatternPanel";
 import type { ManualChartDrawing } from "@/components/stocks/chart-drawing-primitive";
+import { encodeSavedDrawings, parseSavedDrawings } from "@/components/stocks/chart-drawing-storage";
 
 const CandleHistoryChart = dynamic(() => import('@/components/stocks/CandleHistoryChart'), {
     ssr: false,
@@ -127,6 +128,7 @@ export default function StockChart({ symbol, tvSymbol, scriptUrl, history, signa
     const locale = useLocale();
     // null until the browser's saved list is read, so the chart mounts once with the right indicators
     const [studies, setStudies] = useState<StudyId[] | null>(null);
+    const [indicatorsHidden, setIndicatorsHidden] = useState(false);
     const [indicatorParameters, setIndicatorParameters] = useState(DEFAULT_INDICATOR_PARAMETERS);
     const [priceScale, setPriceScale] = useState<'linear' | 'logarithmic'>('linear');
     const [favorites, setFavorites] = useState<ChartInterval[]>(FAVORITE_INTERVALS);
@@ -186,6 +188,37 @@ export default function StockChart({ symbol, tvSymbol, scriptUrl, history, signa
     const [interval, setInterval] = useState<ChartInterval>('1d');
     const [extraHistory, setExtraHistory] = useState<Partial<Record<ExtraChartInterval, HistoryResult>>>({});
     const [drawingHistory, setDrawingHistory] = useState<Partial<Record<ChartInterval, DrawingHistory>>>({});
+    const drawingSyncKey = `openstock:chart-drawings:${tvSymbol}`;
+    const [syncKey, setSyncKey] = useState<string>();
+    const syncDrawings = syncKey === drawingSyncKey;
+    useEffect(() => {
+        const load = (raw: string | null) => {
+            const remote = parseSavedDrawings(raw);
+            setSyncKey(remote ? drawingSyncKey : undefined);
+            if (!remote) return;
+            setDrawingHistory(Object.fromEntries(Object.entries(remote).map(([id,current]) => [id,{...emptyDrawingHistory,current}])));
+        };
+        try { load(localStorage.getItem(drawingSyncKey)); } catch { /* optional storage */ }
+        const onStorage = (event: StorageEvent) => {
+            if (event.key === drawingSyncKey) load(event.newValue);
+        };
+        window.addEventListener('storage', onStorage);
+        return () => window.removeEventListener('storage', onStorage);
+    }, [drawingSyncKey]);
+    useEffect(() => {
+        if (!syncDrawings) return;
+        try {
+            const current = Object.fromEntries(Object.entries(drawingHistory).map(([id,h]) => [id,h.current]));
+            const next = encodeSavedDrawings(current);
+            if (next.length <= 4_000_000 && localStorage.getItem(drawingSyncKey) !== next) localStorage.setItem(drawingSyncKey,next);
+        } catch { /* chart remains usable without persistence */ }
+    }, [drawingHistory, drawingSyncKey, syncDrawings]);
+    const toggleDrawingSync = () => {
+        if (syncDrawings) {
+            setSyncKey(undefined);
+            try { localStorage.removeItem(drawingSyncKey); } catch { /* optional storage */ }
+        } else setSyncKey(drawingSyncKey);
+    };
     const [lockByInterval, setLockByInterval] = useState<Partial<Record<ChartInterval, boolean>>>({});
     const drawingsLocked = lockByInterval[interval] ?? false;
     const onDrawingsLockChange = useCallback((locked: boolean) => {
@@ -356,6 +389,7 @@ export default function StockChart({ symbol, tvSymbol, scriptUrl, history, signa
         updateCandleStyle(layout.candleStyle);
         setPriceScale(layout.priceScale);
         setStudies(layout.studies);
+        setIndicatorsHidden(false);
         saveIndicatorParameters(layout.parameters);
         try {
             localStorage.setItem(STORAGE_KEY, JSON.stringify(layout.studies));
@@ -371,6 +405,7 @@ export default function StockChart({ symbol, tvSymbol, scriptUrl, history, signa
     };
 
     const toggle = (id: StudyId) => {
+        setIndicatorsHidden(false);
         const current = studies ?? [];
         const next = STUDIES.map((i) => i.id).filter((i) => (i === id ? !current.includes(id) : current.includes(i)));
         setStudies(next);
@@ -385,7 +420,7 @@ export default function StockChart({ symbol, tvSymbol, scriptUrl, history, signa
     const indicatorSettingsTitle = (key: IndicatorSettingsName) => `${t('settings.title')}: ${t(`indicators.${key}`)}`;
 
     const priceStudies = useMemo(() => INDICATORS.filter(({ id }) => studies?.includes(id)).map(({ id }) => id), [studies]);
-    const activeBreadth = BREADTH_INDICATORS.filter(({ id }) => studies?.includes(id));
+    const activeBreadth = BREADTH_INDICATORS.filter(({ id }) => !indicatorsHidden && studies?.includes(id));
     const searchTerms = indicatorQuery.toLocaleLowerCase(locale).trim().split(/\s+/).filter(Boolean);
     const filteredIndicators = STUDIES.filter((entry) => {
         const { id, labelKey } = entry;
@@ -648,12 +683,20 @@ export default function StockChart({ symbol, tvSymbol, scriptUrl, history, signa
                         </div>
                     ) : bars ? (
                         <CandleHistoryChart key={interval} bars={bars} interval={interval} timeZone={activeHistory?.timeZone}
-                            studies={priceStudies} indicatorParameters={indicatorParameters}
+                            studies={indicatorsHidden ? [] : priceStudies} indicatorParameters={indicatorParameters}
+                            hasIndicators={!!studies.length} indicatorsHidden={indicatorsHidden}
+                            onHideIndicators={() => setIndicatorsHidden(!indicatorsHidden)}
+                            onRemoveIndicators={() => {
+                                setStudies([]);
+                                setIndicatorsHidden(false);
+                                try { localStorage.setItem(STORAGE_KEY, '[]'); } catch { /* optional storage */ }
+                            }}
                             logarithmicPriceScale={effectivePriceScale === 'logarithmic'} hollowCandles={candleStyle === 'hollow'}
                             currency={chartCurrency} signalGroups={showSignals ? activeGroups : noSignalGroups}
                             selectedId={selectedId} onSelectSignal={setSelected} eventGroups={chartEvents} patternDrawing={patternDrawing}
                             drawings={displayedDrawings.current} onDrawingsChange={updateDrawings}
                             drawingsLocked={drawingsLocked} onDrawingsLockChange={onDrawingsLockChange}
+                            syncDrawings={syncDrawings} onSyncDrawings={toggleDrawingSync}
                             chartType={chartType} comparisonPoints={comparisonPoints} comparisonSymbol={comparisonSymbol}
                             snapshotRef={chartSnapshot} symbolForSnapshot={symbol} toolbarContainer={fullscreen ? frame.current : undefined}
                             onLoadOlder={olderHistory.status === ChartHistoryStatus.Ready ? olderHistory.loadOlder : undefined}
