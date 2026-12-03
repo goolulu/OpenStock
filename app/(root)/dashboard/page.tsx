@@ -4,6 +4,7 @@ import { getLocale, getTranslations } from "next-intl/server";
 import type { Messages } from "next-intl";
 import TradingViewWidget from "@/components/TradingViewWidget";
 import Panel from "@/components/Panel";
+import CnnFearGreedPanel from "@/components/CnnFearGreedPanel";
 import IndexPulse, { PulseSkeleton } from "@/components/IndexPulse";
 import { LocalizedDataFreshness } from "@/components/DataFreshness";
 import MarketSwitcher from "@/components/MarketSwitcher";
@@ -69,6 +70,14 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
                     <IndexPulse market={market} locale={locale} />
                 </Suspense>
             </section>
+
+            {market.id === 'us' && (
+                <Suspense fallback={<Panel title={t('fearGreed.title')} sub={t('fearGreed.source')}>
+                    <p className="p-4 text-sm text-faint" role="status">{t('fearGreed.loading')}</p>
+                </Panel>}>
+                    <CnnFearGreedPanel locale={locale} />
+                </Suspense>
+            )}
 
             <div key={market.id} className="flex flex-col gap-3">
                 <div className="grid gap-3 xl:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]">

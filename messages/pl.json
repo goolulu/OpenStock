@@ -324,6 +324,23 @@
     "submitting": "Zmienianie…"
   },
   "Dashboard": {
+    "fearGreed": {
+      "title": "Indeks strachu i chciwości CNN",
+      "source": "Nastroje na rynku akcji USA · CNN Business",
+      "official": "Zobacz w CNN",
+      "loading": "Wczytywanie indeksu…",
+      "unavailable": "Dane CNN są tu obecnie niedostępne. Zobacz indeks w CNN.",
+      "historical": "Historia dzienna",
+      "historyUnavailable": "Dane historyczne są obecnie niedostępne.",
+      "updated": "Aktualizacja: {date} ET",
+      "ratings": {
+        "extreme_fear": "Skrajny strach",
+        "fear": "Strach",
+        "neutral": "Neutralnie",
+        "greed": "Chciwość",
+        "extreme_greed": "Skrajna chciwość"
+      }
+    },
     "title": "Rynki",
     "pulseTitle": "Puls",
     "pulseSubFMP": "Wspólne notowania z FMP",

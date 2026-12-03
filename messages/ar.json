@@ -324,6 +324,23 @@
     "submitting": "جارٍ التغيير…"
   },
   "Dashboard": {
+    "fearGreed": {
+      "title": "مؤشر الخوف والطمع من CNN",
+      "source": "معنويات سوق الأسهم الأمريكية · CNN Business",
+      "official": "عرض على CNN",
+      "loading": "جارٍ تحميل المؤشر…",
+      "unavailable": "بيانات CNN غير متاحة هنا الآن. يمكنك عرض المؤشر على CNN.",
+      "historical": "السجل اليومي",
+      "historyUnavailable": "البيانات التاريخية غير متاحة حالياً.",
+      "updated": "آخر تحديث {date} بتوقيت شرق الولايات المتحدة",
+      "ratings": {
+        "extreme_fear": "خوف شديد",
+        "fear": "خوف",
+        "neutral": "محايد",
+        "greed": "طمع",
+        "extreme_greed": "طمع شديد"
+      }
+    },
     "title": "السوق",
     "sub": "{market} · {status, select, open {مفتوح الآن} other {مغلق الآن}} · {feed, select, live {بيانات مباشرة} delayed {بيانات متأخرة} other {بيانات إغلاق اليوم}}",
     "pulseTitle": "النبض",

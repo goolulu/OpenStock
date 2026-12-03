@@ -9,3 +9,7 @@ All new indicators are opt-in through **Saved indicators**. Existing defaults an
 - **US options and IV percentile:** Requires existing access to [ORATS Cores History and IV Rank History](https://orats.com/docs/historical-data-api) and `ORATS_API_TOKEN` in the server runtime only. All option totals are for the underlying's full chain. Put/call ratios are put count ÷ call count, not percentages. The IV panel uses the provider's one-year percentile, not IV Rank and not realized volatility. Without a configured provider or entitlement, the panel reports the missing data rather than inventing history.
 
 For self-hosted Compose, the service reads the optional token from its `.env`. Production installations provisioning this file through a separate trusted workflow must expose the optional token to that workflow's environment separately. No separate feed is required for the native technical studies; the historical panels only request data when selected.
+
+## CNN Fear & Greed Index on Overview
+
+The U.S. market Overview shows a CNN Business Fear & Greed card by default. It uses the index's own graph feed, not VIX, a crypto sentiment index, or a recalculation. The score and category are CNN's; the chart shows only the daily dates the feed returns, on a fixed 0–100 scale. Updates are shown in U.S. Eastern time. No API key is used. CNN does not document this endpoint as a supported public API and may reject server requests. The card links to the original CNN page even if the feed is unavailable, without displaying a substitute score.
