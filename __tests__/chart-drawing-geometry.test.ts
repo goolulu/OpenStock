@@ -44,7 +44,7 @@ describe('native chart drawing tools', () => {
     it('emits drawable geometry for all non-data tools in the catalog', () => {
         const points=[node(30,100),node(77,130),node(145,90),node(180,150),node(240,112),node(275,105),node(300,114)];
         for (const [tool,count] of Object.entries(extendedTools) as [ExtendedTool,number][]) {
-            if (tool === 'regression' || tool === 'anchoredVwap' || tool === 'shortPosition') continue;
+            if (tool === 'regression' || tool === 'anchoredVwap' || tool === 'shortPosition' || tool === 'image') continue;
             const text = textTools.has(tool) || tool === 'sticker' ? 'Chart note' : '';
             expect(render(tool,points.slice(0,count),text).length,tool).toBeGreaterThan(0);
         }
@@ -55,6 +55,34 @@ describe('native chart drawing tools', () => {
         expect(parseSavedDrawings(data)).toEqual({'1d':[{type:'horizontal_line',price:103}]});
         expect(parseSavedDrawings('{"v":1,"drawings":{"1d":[{"type":"extended","tool":"nonexistent","points":[]}]}}')).toEqual({'1d':[]});
         expect(parseSavedDrawings('invalid')).toBeUndefined();
+    });
+
+    it('places directional marks and a flag at their selected point', () => {
+        const point = node(70,110);
+        expect(hitMarks({x:87,y:140},render('arrowLeft',[point]))).toBe(true);
+        expect(hitMarks({x:53,y:140},render('arrowRight',[point]))).toBe(true);
+        expect(hitMarks({x:53,y:140},render('arrowLeft',[point]))).toBe(false);
+        expect(hitMarks({x:70,y:122},render('flagMark',[point]))).toBe(true);
+        expect(labels(render('anchoredNote',[point],'Private note'))).toEqual([]);
+        expect(labels(render('anchoredText',[point],'Pinned text'))).toEqual(['Pinned text']);
+    });
+
+    it('letterboxes image annotations without distorting the image or swallowing clicks outside it', () => {
+        const image = {src:'data:image/webp;base64,YQ==',width:100,height:50};
+        const marks = geometry('image',[node(55,100),node(255,200)],800,400,priceY,format,'',image);
+        expect(marks).toEqual([{kind:'image',point:{x:55,y:50},width:200,height:100,src:image.src}]);
+        const portrait = geometry('image',[node(55,100),node(155,200)],800,400,priceY,format,'',image);
+        expect(hitMarks({x:100,y:95},portrait)).toBe(true);
+        expect(hitMarks({x:100,y:55},portrait)).toBe(false);
+    });
+
+    it('restores uploaded raster annotations but rejects URL, SVG and oversized data in storage', () => {
+        const image = {src:'data:image/png;base64,YQ==',width:10,height:10};
+        const annotation = {type:'extended',tool:'image',image,points:[{time:'2026-01-01',price:1},{time:'2026-01-02',price:2}]} as const;
+        expect(parseSavedDrawings(JSON.stringify({v:1,drawings:{'1d':[annotation]}}))).toEqual({'1d':[annotation]});
+        const srcs = ['https://example.com/image.png','data:image/svg+xml;base64,YQ==','data:image/png;base64,'+'A'.repeat(190000)];
+        const invalid = srcs.map(src => ({...annotation,image:{...image,src}}));
+        expect(parseSavedDrawings(JSON.stringify({v:1,drawings:{'1d':invalid}}))).toEqual({'1d':[]});
     });
 
     it('weights anchored VWAP by reported volume and recomputes regression bands', () => {

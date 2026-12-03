@@ -1,10 +1,10 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
-    ArrowDown, ArrowUp, ArrowUpRight, Brush, ChartBarBig, ChevronRight, Circle, Crosshair, Dot, Eraser, Eye, EyeOff,
-    Globe, Grid2X2, Heart, Highlighter, Lock, LockOpen, Magnet, Minus, MousePointer2, MoveUpRight, Pencil, Ruler, Scan, SeparatorVertical,
-    Network, SlidersHorizontal, Spline, Square, Trash2, Triangle, Type, ZoomIn, type LucideIcon,
+    ArrowDown, ArrowLeft, ArrowRight, ArrowUp, ArrowUpRight, Brush, ChartBarBig, ChevronRight, Circle, Crosshair, Dot, Eraser, Eye, EyeOff, Flag,
+    Globe, Grid2X2, Heart, Highlighter, ImageIcon, Lock, LockOpen, Magnet, Minus, MousePointer2, MoveUpRight, Pencil, Ruler, Scan, SeparatorVertical,
+    Network, Pin, SlidersHorizontal, Spline, Square, Star, Trash2, Triangle, Type, ZoomIn, type LucideIcon,
 } from 'lucide-react';
 import { useLocale, useTranslations } from 'next-intl';
 import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
@@ -56,14 +56,15 @@ const groups: { key: string; label: string; icon: LucideIcon; sections: Section[
         [D.Brush,'Brush',Brush],[D.Highlighter,'Highlighter',Highlighter],
     ]],['Arrows',[
         ['arrow','Arrow',ArrowUpRight],['arrowMarker','Arrow marker',ArrowUpRight],['arrowUp','Arrow mark up',ArrowUp],['arrowDown','Arrow mark down',ArrowDown],
+        ['arrowLeft','Arrow mark left',ArrowLeft],['arrowRight','Arrow mark right',ArrowRight],
     ]],['Shapes',[
         [D.PriceZone,'Rectangle',Square],['rotatedRectangle','Rotated rectangle',Square],['path','Path',Spline],['circle','Circle',Circle],
         ['ellipse','Ellipse',Circle],['polyline','Polyline',Spline],['triangle','Triangle',Triangle],['arc','Arc',Spline],['curve','Curve',Spline],['doubleCurve','Double curve',Spline],
     ]]]},
     {key:'annotation',label:'Annotation tools',icon:Type,sections:[['Text and notes',[
-        ['text','Text',Type],['anchoredText','Anchored text',Type],[D.Note,'Note'],['priceNote','Price note'],['pin','Pin'],
-        ['table','Table',Grid2X2],['callout','Callout'],['comment','Comment'],['priceLabel','Price label'],['signpost','Signpost'],
-    ]]]},
+        ['text','Text',Type],['anchoredText','Anchored text',Type],[D.Note,'Note'],['anchoredNote','Anchored note',Pin],['priceNote','Price note'],['pin','Pin'],
+        ['table','Table',Grid2X2],['callout','Callout'],['comment','Comment'],['priceLabel','Price label'],['signpost','Signpost'],['flagMark','Flag mark',Flag],
+    ]],['Media', [['image','Image',ImageIcon]]]]},
 ];
 const stickers = [
     ['Symbols',['★','♥','✓','✕','⚠️','❓','❗','💡','🎯','🔥','⚡','🚀']],
@@ -75,8 +76,71 @@ export const toolName = (tool: Tool) => groups.flatMap(g => g.sections.flatMap(s
     tool === 'zoom' ? 'Zoom in' : tool === D.Measure ? 'Measure' : 'Icons'
 );
 
+const favoriteCatalog = new Map<Tool, { title: string; Icon: LucideIcon }>();
+for (const group of groups.filter(group => group.key !== 'cursors')) {
+    for (const [,entries] of group.sections) {
+        for (const [id,title,Icon = group.icon] of entries) favoriteCatalog.set(id,{title,Icon});
+    }
+}
+const favoritesKey = 'openstock:chart-drawing-favorites';
+type Favorites = { ids: Tool[]; visible: boolean };
+const emptyFavorites: Favorites = {ids:[],visible:true};
+function readFavorites(raw: string | null): Favorites {
+    try {
+        const value = JSON.parse(raw ?? 'null');
+        if (!Array.isArray(value?.ids)) return emptyFavorites;
+        const ids = [...new Set<Tool>(value.ids.filter((id: Tool) => favoriteCatalog.has(id)))];
+        return {ids,visible:value.visible !== false};
+    } catch { return emptyFavorites; }
+}
+
+export function useDrawingFavorites() {
+    const [favorites,setFavorites] = useState(emptyFavorites);
+    useEffect(() => {
+        try { setFavorites(readFavorites(localStorage.getItem(favoritesKey))); } catch { /* storage optional */ }
+        const sync = (event: StorageEvent) => {
+            if (event.key === favoritesKey || event.key === null) setFavorites(readFavorites(event.newValue));
+        };
+        window.addEventListener('storage',sync);
+        return () => window.removeEventListener('storage',sync);
+    },[]);
+    const update = (next: Favorites) => {
+        setFavorites(next);
+        try { localStorage.setItem(favoritesKey,JSON.stringify(next)); } catch { /* storage optional */ }
+    };
+    const toggle = (id: Tool) => {
+        const exists = favorites.ids.includes(id);
+        update({ids:exists ? favorites.ids.filter(value => value !== id) : [...favorites.ids,id],
+            visible:exists ? favorites.visible : true});
+    };
+    return { favorites, toggle, toggleVisible:() => update({...favorites,visible:!favorites.visible}) };
+}
+
+const allowedTool = (tool: Tool, locked: boolean, canVolume: boolean) => (!locked || isCursor(tool) || tool === 'zoom')
+    && (canVolume || ![D.VolumeProfile,'anchoredProfile','anchoredVwap'].includes(tool));
+
+export function DrawingFavoritesBar({ favorites, tool, onTool, locked, canVolume }: Pick<Props,'favorites'|'tool'|'onTool'|'locked'|'canVolume'>) {
+    if (!favorites.visible || !favorites.ids.length) return null;
+    return <div role="group" aria-label="Favorite drawing tools"
+        className="mx-2 my-1 flex w-fit max-w-[calc(100%-16px)] shrink-0 items-center gap-0.5 overflow-x-auto rounded-md border border-[#383a44] bg-[#20232b] p-0.5 [scrollbar-width:thin]">
+        {favorites.ids.map(id => {
+            const entry = favoriteCatalog.get(id);
+            if (!entry) return null;
+            const {Icon,title} = entry;
+            return <button key={id} type="button" title={title} aria-pressed={tool === id} disabled={!allowedTool(id,locked,canVolume)}
+                onClick={() => onTool(id)}
+                className="flex min-h-8 shrink-0 items-center gap-1.5 rounded px-2 text-xs text-[#ced2dd] hover:bg-[#343947] hover:text-white aria-pressed:bg-[#303847] aria-pressed:text-[#8ba8ff] disabled:opacity-35">
+                <Icon aria-hidden className="size-4 stroke-[1.55]" />{title}
+            </button>;
+        })}
+    </div>;
+}
+
 type Props = {
     tool: Tool;
+    favorites: Favorites;
+    onFavorite: (tool: Tool) => void;
+    onToggleFavorites: () => void;
     onTool: (tool: Tool) => void;
     sticker: string;
     onSticker: (value: string) => void;
@@ -138,8 +202,7 @@ export default function ChartDrawingToolbar(p: Props) {
     const locale = useLocale();
     const [last, setLast] = useState<Record<string,Tool>>({});
     const [stickerTab, setStickerTab] = useState(0);
-    const allowed = (tool: Tool) => (!p.locked || isCursor(tool) || tool === 'zoom')
-        && (p.canVolume || ![D.VolumeProfile,'anchoredProfile','anchoredVwap'].includes(tool));
+    const allowed = (tool: Tool) => allowedTool(tool,p.locked,p.canVolume);
     const active = (tool: Tool) => p.tool === tool;
     const menu = (label: string, content: React.ReactNode) => (
         <DrawingMenu label={label} container={p.container}>{content}</DrawingMenu>
@@ -161,11 +224,22 @@ export default function ChartDrawingToolbar(p: Props) {
                     {menu(groupName(key,label),sections.map(([heading,items],i) => <div role="group" aria-label={heading || label} key={heading}>
                         {!!i && <DropdownMenuSeparator />}
                         {heading && <DropdownMenuLabel className="px-2 pt-1.5 text-[10px] font-medium tracking-[.13em] text-[#a5a9b5] uppercase">{heading}</DropdownMenuLabel>}
-                        {items.map(([value,title,ItemIcon = icon]) => <DropdownMenuItem key={value} aria-label={title} disabled={!allowed(value)}
-                            className={active(value) ? 'bg-[#303847] text-[#8ba8ff]' : undefined} onSelect={() => choose(key,value)}>
-                            <ItemIcon aria-hidden className="size-[17px] stroke-[1.55]" />{title}
-                            {shortcuts[value] && <kbd className="ml-auto pl-4 text-[10px] text-[#c2c7d3]">{shortcuts[value]}</kbd>}
-                        </DropdownMenuItem>)}
+                        {items.map(([value,title,ItemIcon = icon]) => {
+                            const favorited = p.favorites.ids.includes(value);
+                            return <div role="presentation" className="flex items-center" key={value}>
+                                <DropdownMenuItem aria-label={title} disabled={!allowed(value)}
+                                    className={'min-w-0 flex-1 ' + (active(value) ? 'bg-[#303847] text-[#8ba8ff]' : '')} onSelect={() => choose(key,value)}>
+                                    <ItemIcon aria-hidden className="size-[17px] stroke-[1.55]" />{title}
+                                    {shortcuts[value] && <kbd className="ml-auto pl-2 text-[10px] text-[#c2c7d3]">{shortcuts[value]}</kbd>}
+                                </DropdownMenuItem>
+                                {favoriteCatalog.has(value) && <DropdownMenuItem role="menuitemcheckbox" aria-checked={favorited}
+                                    aria-label={'Favorite '+title} title={(favorited ? 'Remove from favorites: ' : 'Add to favorites: ')+title}
+                                    className={'ml-1 grid size-8 shrink-0 place-items-center p-0 ' + (favorited ? 'text-[#f2c766]' : 'text-[#aeb2bc]')}
+                                    onSelect={event => { event.preventDefault(); p.onFavorite(value); }}>
+                                    <Star aria-hidden className={'size-4 text-current ' + (favorited ? 'fill-current' : '')} />
+                                </DropdownMenuItem>}
+                            </div>;
+                        })}
                     </div>))}
                 </div>;
             })}
@@ -182,6 +256,9 @@ export default function ChartDrawingToolbar(p: Props) {
                         className={i === stickerTab ? 'bg-[#303847]' : undefined} onSelect={event => { event.preventDefault(); setStickerTab(i); }}>{label}</DropdownMenuItem>)}</div>
                 </>)}
             </div>
+            {!!p.favorites.ids.length && <div className={toolRowClass}>
+                {btn('Show favorite drawing tools',Star,p.onToggleFavorites,p.favorites.visible)}
+            </div>}
             {divider}
             <div className={toolRowClass}>{btn(t('measure'),Ruler,() => p.onTool(D.Measure),active(D.Measure),p.locked)}</div>
             <div className={toolRowClass}>

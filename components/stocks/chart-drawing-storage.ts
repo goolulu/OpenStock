@@ -1,5 +1,6 @@
 import { CHART_INTERVALS, type ChartInterval } from '@/lib/chart-bars';
 import type { ManualChartDrawing } from './chart-drawing-primitive';
+import { isDrawingImage } from './chart-drawing-image';
 import { isExtendedTool } from './chart-drawing-tools';
 
 type SavedDrawings = Partial<Record<ChartInterval, ManualChartDrawing[]>>;
@@ -20,6 +21,7 @@ const drawing = (value: unknown): value is ManualChartDrawing => {
         case 'vertical_line': return time(value.time);
         case 'note': return point(value.point) && word(value.text);
         case 'extended': return typeof value.tool === 'string' && isExtendedTool(value.tool) && points(value.points)
+            && (value.tool === 'image' ? isDrawingImage(value.image) && Array.isArray(value.points) && value.points.length === 2 : value.image === undefined)
             && (value.text === undefined || word(value.text)) && (value.coordinates === undefined || value.coordinates === 'screen');
         case 'computed': return ['regression','anchoredVwap','barsPattern'].some(tool=>value.tool === tool)
             && point(value.point) && Array.isArray(value.paths) && value.paths.length <= 15000 && value.paths.every(points);

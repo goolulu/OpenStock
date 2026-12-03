@@ -1,11 +1,14 @@
 import { patternLabels, type ExtendedTool } from './chart-drawing-tools';
 
+import type { DrawingImage } from './chart-drawing-image';
+
 export type Pixel = { x: number; y: number };
 type Node = Pixel & { price: number };
 export type Mark =
     | { kind: 'line'; points: Pixel[]; closed?: boolean; tint?: 'up' | 'down'; dashed?: boolean; wide?: boolean }
     | { kind: 'ellipse'; center: Pixel; rx: number; ry: number; from?: number; to?: number }
-    | { kind: 'label'; point: Pixel; text: string; plain?: boolean };
+    | { kind: 'label'; point: Pixel; text: string; plain?: boolean }
+    | { kind: 'image'; point: Pixel; width: number; height: number; src: string };
 
 const fib = [0, .236, .382, .5, .618, .786, 1];
 const periods = [0, 1, 2, 3, 5, 8, 13, 21, 34];
@@ -15,7 +18,7 @@ const clamp = (x: number, min: number, max: number) => Math.max(min, Math.min(ma
 
 export function geometry(
     tool: ExtendedTool, nodes: Node[], width: number, height: number, priceY: (n: number) => number | null,
-    format: (n: number) => string, text = '',
+    format: (n: number) => string, text = '', image?: DrawingImage,
 ): Mark[] {
     const [a, b, c, d] = nodes;
     if (!a) return [];
@@ -57,6 +60,29 @@ export function geometry(
     if (tool === 'arrowUp' || tool === 'arrowDown') {
         const direction = tool === 'arrowUp' ? 1 : -1;
         arrow(add(a,0,24*direction), a, true);
+        return marks;
+    }
+    if (tool === 'arrowLeft' || tool === 'arrowRight') {
+        arrow(add(a,tool === 'arrowLeft' ? 22 : -22,0),a,true);
+        return marks;
+    }
+    if (tool === 'flagMark') {
+        line([a,add(a,0,-23)]);
+        line([add(a,0,-23),add(a,17,-23),add(a,13,-17),add(a,17,-11),add(a,0,-11)],{closed:true,tint:'up'});
+        return marks;
+    }
+    if (tool === 'anchoredNote') {
+        line([add(a,0,-11),add(a,7,-11),add(a,7,-4),add(a,0,2),add(a,-7,-4),add(a,-7,-11)],{closed:true,tint:'up'});
+        return marks;
+    }
+    if (tool === 'image') {
+        if (!b || !image) return marks;
+        const w = Math.abs(b.x-a.x), h = Math.abs(b.y-a.y);
+        const ratio = Math.min(w/image.width,h/image.height);
+        if (ratio > 0) marks.push({kind:'image',point:{
+            x:Math.min(a.x,b.x)+(w-image.width*ratio)/2,
+            y:Math.min(a.y,b.y)+(h-image.height*ratio)/2,
+        },width:image.width*ratio,height:image.height*ratio,src:image.src});
         return marks;
     }
     if (tool === 'priceLabel' || tool === 'priceNote') {
@@ -276,6 +302,8 @@ export function distanceToSegment(p: Pixel, a: Pixel, b: Pixel) {
 
 export function hitMarks(p: Pixel, marks: Mark[], tolerance = 7) {
     return marks.some(mark => {
+        if (mark.kind === 'image') return p.x >= mark.point.x && p.x <= mark.point.x+mark.width
+            && p.y >= mark.point.y && p.y <= mark.point.y+mark.height;
         if (mark.kind === 'label') {
             const x = p.x-mark.point.x, y = p.y-mark.point.y;
             return x >= -tolerance && x <= Math.min(180,mark.text.length*7)+tolerance && y >= -24 && y <= tolerance;

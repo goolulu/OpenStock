@@ -6,6 +6,7 @@ import type { ChartPattern } from '@/lib/chart-patterns';
 import type { VolumeProfile } from '@/lib/chart-volume-profile';
 
 import { geometry, hitMarks, type Mark, type Pixel } from './chart-drawing-geometry';
+import type { DrawingImage } from './chart-drawing-image';
 import type { ExtendedTool } from './chart-drawing-tools';
 
 export enum DrawingTool {
@@ -39,7 +40,7 @@ export type ManualChartDrawing =
     | { type: DrawingTool.Brush; points: DrawingPoint[] }
     | { type: DrawingTool.Highlighter; points: DrawingPoint[] }
     | { type: DrawingTool.Note; point: DrawingPoint; text: string }
-    | { type: 'extended'; tool: ExtendedTool; points: DrawingPoint[]; text?: string; coordinates?: 'screen' }
+    | { type: 'extended'; tool: ExtendedTool; points: DrawingPoint[]; text?: string; coordinates?: 'screen'; image?: DrawingImage }
     | { type: 'computed'; tool: 'anchoredVwap' | 'regression' | 'barsPattern'; paths: DrawingPoint[][]; point: DrawingPoint };
 
 type Drawing = ChartPattern['drawings'][number] | ManualChartDrawing;
@@ -92,7 +93,7 @@ export function createChartDrawingPrimitive(
     candles: Pick<ISeriesApi<'Candlestick'>, 'priceToCoordinate' | 'priceFormatter'>,
     drawings: readonly Drawing[],
     manual = false,
-): ISeriesPrimitive & { setPreview: (preview: Preview) => void; drawingIndexAt: (point: Pixel, pane: PaneSize) => number } {
+): ISeriesPrimitive & { setPreview: (preview: Preview) => void; drawingIndexAt: (point: Pixel, pane: PaneSize) => number; targetNote: (point: Pixel | undefined, pane: PaneSize, click?: boolean) => void } {
     const scale = chart.timeScale();
     const color = manual ? '#67dbc5' : '#baa0ff';
     const xAt = (time: ChartTime) => scale.timeToCoordinate(toSeriesTime(time));
@@ -102,6 +103,9 @@ export function createChartDrawingPrimitive(
         if (isCoordinate(x) && isCoordinate(y)) return { x: x + (point.barOffset ?? 0) * spacing, y };
     };
     let preview: Preview = {};
+    let hoveredNote: Drawing | undefined;
+    let openNote: Drawing | undefined;
+    const imageElements = new Map<string,HTMLImageElement>();
     let refresh: (() => void) | undefined;
     const visibleDrawings = () => preview.drawing
         ? [...drawings.filter((_,i) => i !== preview.replace),preview.drawing] : drawings;
@@ -120,7 +124,7 @@ export function createChartDrawingPrimitive(
         });
         if (nodes.some(p => p === undefined)) return [];
         return geometry(drawing.tool, nodes.filter(p => p !== undefined), pane.width, pane.height,
-            v => candles.priceToCoordinate(v), v => candles.priceFormatter().format(v),drawing.text);
+            v => candles.priceToCoordinate(v), v => candles.priceFormatter().format(v),drawing.text,drawing.image);
     };
 
     function paintMarks(context: CanvasRenderingContext2D, pane: PaneSize, marks: Mark[]) {
@@ -131,6 +135,15 @@ export function createChartDrawingPrimitive(
                     context.font = /\p{Extended_Pictographic}/u.test(mark.text) ? '20px system-ui' : '12px system-ui';
                     context.fillText(mark.text, mark.point.x, mark.point.y, 240);
                 } else drawLabel(context, pane, mark.text, mark.point);
+            } else if (mark.kind === 'image') {
+                let image = imageElements.get(mark.src);
+                if (!image) {
+                    image = new Image();
+                    image.onload = () => refresh?.();
+                    image.src = mark.src;
+                    imageElements.set(mark.src,image);
+                }
+                if (image.complete && image.naturalWidth) context.drawImage(image,mark.point.x,mark.point.y,mark.width,mark.height);
             } else if (mark.kind === 'ellipse') {
                 if (mark.rx > 0 && mark.ry > 0) {
                     context.beginPath();
@@ -378,6 +391,11 @@ export function createChartDrawingPrimitive(
                         context.fill();
                     }
                 }
+                const shownNote = hoveredNote ?? openNote;
+                if (shownNote?.type === 'extended' && shownNote.tool === 'anchoredNote' && shownNote.text && shownNote.points[0]) {
+                    const p = shownNote.points[0];
+                    drawLabel(context,mediaSize,shownNote.text,{x:(p.barOffset ?? 0)*mediaSize.width+5,y:p.price*mediaSize.height-12});
+                }
                 if (preview.anchor && !preview.drawing) {
                     const x = xAt(preview.anchor.time);
                     const y = candles.priceToCoordinate(preview.anchor.price);
@@ -401,9 +419,20 @@ export function createChartDrawingPrimitive(
             refresh = requestUpdate;
             refresh();
         },
-        detached: () => { refresh = undefined; },
+        detached: () => { refresh = undefined; imageElements.clear(); },
         paneViews: () => views,
         drawingIndexAt,
+        targetNote: (point,pane,click) => {
+            if (!click && !hoveredNote && !point) return;
+            const hit = point && drawings[drawingIndexAt(point,pane)];
+            const note = hit && hit.type === 'extended' && hit.tool === 'anchoredNote' ? hit : undefined;
+            if (click) {
+                openNote = openNote === note ? undefined : note;
+                hoveredNote = undefined;
+            } else if (hoveredNote === note) return;
+            else hoveredNote = note;
+            refresh?.();
+        },
         setPreview: (next) => {
             preview = next;
             refresh?.();

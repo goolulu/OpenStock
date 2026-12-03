@@ -449,6 +449,32 @@ describe('Supercharts-style chart toolbar', () => {
         expect(screen.getByRole('button', { name: 'Horizontal line' }).getAttribute('aria-pressed')).toBe('true');
     });
 
+    it('pins a drawing shortcut without activating it or closing the menu, then restores it after reload', async () => {
+        const original = renderChart();
+        const menuTrigger = await screen.findByRole('button',{name:'Geometric shapes'});
+        fireEvent.keyDown(menuTrigger,{key:'Enter'});
+        fireEvent.click(await screen.findByRole('menuitemcheckbox',{name:'Favorite Arrow mark left'}));
+        expect(screen.getByRole('menu')).toBeTruthy();
+        expect(screen.getByRole('menuitemcheckbox',{name:'Favorite Arrow mark left'}).getAttribute('aria-checked')).toBe('true');
+        fireEvent.keyDown(screen.getByRole('menu'),{key:'Escape'});
+        const bar = await screen.findByRole('group',{name:'Favorite drawing tools'});
+        const arrow = within(bar).getByRole('button',{name:'Arrow mark left'});
+        expect(arrow.getAttribute('aria-pressed')).toBe('false');
+        fireEvent.click(arrow);
+        expect(arrow.getAttribute('aria-pressed')).toBe('true');
+        original.unmount();
+
+        renderChart();
+        await screen.findByRole('group',{name:'Favorite drawing tools'});
+        const toggle = screen.getByRole('button',{name:'Show favorite drawing tools'});
+        fireEvent.click(toggle);
+        expect(screen.queryByRole('group',{name:'Favorite drawing tools'})).toBeNull();
+        fireEvent.click(toggle);
+        fireEvent.keyDown(screen.getByRole('button',{name:'Geometric shapes'}),{key:'Enter'});
+        fireEvent.click(await screen.findByRole('menuitemcheckbox',{name:'Favorite Arrow mark left'}));
+        expect(screen.queryByRole('group',{name:'Favorite drawing tools'})).toBeNull();
+    });
+
     it('saves and restores a chart layout for this browser', async () => {
         renderChart();
         await screen.findByTitle('Zoom in');
