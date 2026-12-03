@@ -34,7 +34,7 @@ export default function CnnFearGreedHistory({
         return () => chart.remove();
     }, [locale, points]);
 
-    return <div className="relative mt-3" role="group" aria-label={label}>
+    return <div className="relative mt-3 min-w-0 overflow-hidden" role="group" aria-label={label}>
         {hover && <div className="pointer-events-none absolute start-2 top-1 z-10 rounded bg-canvas px-2 py-1 text-xs text-foreground">
             <time dateTime={hover.time}>{hover.time}</time>: <bdi>{new Intl.NumberFormat(locale, {
                 minimumFractionDigits: 2, maximumFractionDigits: 2,

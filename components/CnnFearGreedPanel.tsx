@@ -21,7 +21,7 @@ export default async function CnnFearGreedPanel({ locale }: { locale: string }) 
     }>
         <div className="p-4">
             {!data ? <p role="status" className="text-sm text-faint">{t('unavailable')}</p> : <>
-                <div className="grid min-w-0 items-center gap-4 sm:grid-cols-[9rem_minmax(0,1fr)]">
+                <div className="grid min-w-0 grid-cols-1 items-center gap-4 sm:grid-cols-[9rem_minmax(0,1fr)]">
                     <div className="text-center">
                         <div className="relative mx-auto grid size-28 place-items-center" role="meter"
                             aria-label={t('title')} aria-valuemin={0} aria-valuemax={100} aria-valuenow={data.score}>
