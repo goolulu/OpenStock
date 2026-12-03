@@ -575,6 +575,7 @@
     "drawingWorkspace": "مساحة الرسم",
     "exitDrawingWorkspace": "إغلاق مساحة الرسم",
     "fullDrawingTools": "أدوات الرسم الكاملة على TradingView",
+    "breadthExplanation": "النسبة اليومية للأسهم التي تتجاوز متوسطها المتحرك البسيط لـ 200 يوم. المصدر: TradingView.",
     "searchIndicators": "البحث عن المؤشرات",
     "noMatchingIndicators": "لا توجد مؤشرات مطابقة",
     "indicatorsButton": "المؤشرات المحفوظة",
@@ -635,6 +636,8 @@
       "placeSecondPoint": "اختر النقطة الثانية."
     },
     "indicators": {
+      "nasdaqBreadth": "اتساع ناسداك 100 (MA200)",
+      "sp500Breadth": "اتساع S&P 500 (MA200)",
       "sma": "المتوسط المتحرك (SMA)",
       "ema": "المتوسط الأسّي (EMA)",
       "bollingerBands": "نطاقات بولنجر",

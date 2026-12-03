@@ -40,7 +40,13 @@ const INDICATORS = [
     { id: 'STD;Stochastic', labelKey: 'stochastic' },
     { id: 'STD;Average_True_Range', labelKey: 'atr' },
 ] as const;
-type StudyId = (typeof INDICATORS)[number]['id'];
+// These provider series already measure index constituents above their own daily SMA 200.
+const BREADTH_INDICATORS = [
+    { id: 'BREADTH_NDX', labelKey: 'nasdaqBreadth', symbol: 'INDEX:NDTH', aliases: 'ndx qqq nasdaq 100 breadth sma200 ma200 participation 納指 纳指 參與度 参与度' },
+    { id: 'BREADTH_SPX', labelKey: 'sp500Breadth', symbol: 'INDEX:S5TH', aliases: 'spx spy s&p 500 sp500 breadth sma200 ma200 participation 標普 标普 參與度 参与度' },
+] as const;
+const STUDIES = [...INDICATORS, ...BREADTH_INDICATORS] as const;
+type StudyId = (typeof STUDIES)[number]['id'];
 const STORAGE_KEY = 'openstock:chart-indicators';
 const PARAMETERS_STORAGE_KEY = 'openstock:chart-indicator-parameters';
 const CHART_HEIGHT = 560;
@@ -51,7 +57,7 @@ const noDrawings: ManualChartDrawing[] = [];
 const readSaved = (): StudyId[] => {
     try {
         const saved = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? '[]');
-        return Array.isArray(saved) ? INDICATORS.map((i) => i.id).filter((id) => saved.includes(id)) : [];
+        return Array.isArray(saved) ? STUDIES.map((i) => i.id).filter((id) => saved.includes(id)) : [];
     } catch {
         console.warn('[StockChart] Could not read saved indicators. Starting with an empty list.', { storageKey: STORAGE_KEY });
         return [];
@@ -208,7 +214,7 @@ export default function StockChart({ symbol, tvSymbol, scriptUrl, history, signa
 
     const toggle = (id: StudyId) => {
         const current = studies ?? [];
-        const next = INDICATORS.map((i) => i.id).filter((i) => (i === id ? !current.includes(id) : current.includes(i)));
+        const next = STUDIES.map((i) => i.id).filter((i) => (i === id ? !current.includes(id) : current.includes(i)));
         setStudies(next);
         try {
             localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
@@ -220,9 +226,13 @@ export default function StockChart({ symbol, tvSymbol, scriptUrl, history, signa
 
     const indicatorSettingsTitle = (key: IndicatorSettingsName) => `${t('settings.title')}: ${t(`indicators.${key}`)}`;
 
+    const priceStudies = useMemo(() => INDICATORS.filter(({ id }) => studies?.includes(id)).map(({ id }) => id), [studies]);
+    const activeBreadth = BREADTH_INDICATORS.filter(({ id }) => studies?.includes(id));
     const searchTerms = indicatorQuery.toLocaleLowerCase(locale).trim().split(/\s+/).filter(Boolean);
-    const filteredIndicators = INDICATORS.filter(({ id, labelKey }) => {
-        const searchable = `${t(`indicators.${labelKey}`)} ${labelKey} ${id.slice(4).replaceAll('_', ' ')}`.toLocaleLowerCase(locale);
+    const filteredIndicators = STUDIES.filter((entry) => {
+        const { id, labelKey } = entry;
+        const names = 'aliases' in entry ? entry.aliases : id.slice(4).replaceAll('_', ' ');
+        const searchable = `${t(`indicators.${labelKey}`)} ${labelKey} ${names}`.toLocaleLowerCase(locale);
         return searchTerms.every((term) => searchable.includes(term));
     });
 
@@ -267,16 +277,16 @@ export default function StockChart({ symbol, tvSymbol, scriptUrl, history, signa
                 </div>
                 <DropdownMenuLabel className="text-[12px] font-normal text-faint">{t('keptNote')}</DropdownMenuLabel>
                 {!filteredIndicators.length && <p role="status" className="px-2 py-1.5 text-sm text-faint">{t('noMatchingIndicators')}</p>}
-                {filteredIndicators.map(({ id, labelKey }) => (
-                    <div key={id} role="presentation" className="flex items-stretch gap-0.5">
-                        <DropdownMenuCheckboxItem className="min-w-0 grow" checked={studies?.includes(id) ?? false}
-                            onCheckedChange={() => toggle(id)} onSelect={(event) => event.preventDefault()}>
-                            {t(`indicators.${labelKey}`)}
+                {filteredIndicators.map((entry) => (
+                    <div key={entry.id} role="presentation" className="flex items-stretch gap-0.5">
+                        <DropdownMenuCheckboxItem className="min-w-0 grow" checked={studies?.includes(entry.id) ?? false}
+                            onCheckedChange={() => toggle(entry.id)} onSelect={(event) => event.preventDefault()}>
+                            {t(`indicators.${entry.labelKey}`)}
                         </DropdownMenuCheckboxItem>
-                        {!useEmbed && bars && (
+                        {!('symbol' in entry) && !useEmbed && bars && (
                             <DropdownMenuItem className="w-8 shrink-0 justify-center px-0"
-                                aria-label={indicatorSettingsTitle(labelKey)} title={indicatorSettingsTitle(labelKey)}
-                                onSelect={() => setActiveIndicatorSettings(labelKey)}>
+                                aria-label={indicatorSettingsTitle(entry.labelKey)} title={indicatorSettingsTitle(entry.labelKey)}
+                                onSelect={() => setActiveIndicatorSettings(entry.labelKey)}>
                                 <Settings aria-hidden className="size-4" />
                             </DropdownMenuItem>
                         )}
@@ -353,7 +363,7 @@ export default function StockChart({ symbol, tvSymbol, scriptUrl, history, signa
                         </div>
                     ) : bars ? (
                         <CandleHistoryChart key={interval} bars={bars} interval={interval} timeZone={activeHistory?.timeZone}
-                            studies={studies} indicatorParameters={indicatorParameters} currency={chartCurrency} signalGroups={showSignals ? activeGroups : noSignalGroups}
+                            studies={priceStudies} indicatorParameters={indicatorParameters} currency={chartCurrency} signalGroups={showSignals ? activeGroups : noSignalGroups}
                             selectedId={selectedId} onSelectSignal={setSelected} eventGroups={chartEvents} patternDrawing={patternDrawing}
                             drawings={drawings[interval] ?? noDrawings} onDrawingsChange={updateDrawings}
                             onLoadOlder={olderHistory.status === ChartHistoryStatus.Ready ? olderHistory.loadOlder : undefined}
@@ -361,7 +371,7 @@ export default function StockChart({ symbol, tvSymbol, scriptUrl, history, signa
                     ) : useEmbed ? (
                         // The widget is a fallback for symbols without candle history. Only one chart is mounted.
                         <TradingViewWidget scriptUrl={scriptUrl}
-                            config={{ ...CANDLE_CHART_WIDGET_CONFIG(tvSymbol, locale), interval: interval === '1w' ? 'W' : 'D', studies }}
+                            config={{ ...CANDLE_CHART_WIDGET_CONFIG(tvSymbol, locale), interval: interval === '1w' ? 'W' : 'D', studies: priceStudies }}
                             height={CHART_HEIGHT} allowExpand={!fullscreen}
                             chartHeader={{
                                 title: t('title'),
@@ -391,6 +401,20 @@ export default function StockChart({ symbol, tvSymbol, scriptUrl, history, signa
                     {!bars && <FundamentalEventPreview />}
                 </div>
             </Panel>
+            {activeBreadth.length > 0 && <div className={`grid min-w-0 gap-3 ${activeBreadth.length > 1 ? 'xl:grid-cols-2' : ''}`}>
+                {activeBreadth.map(({ id, labelKey, symbol: breadthSymbol }) => (
+                    <Panel key={id} title={t(`indicators.${labelKey}`)} sub={t('breadthExplanation')}
+                        action={<a href={tradingViewSymbolUrl(breadthSymbol)} target="_blank" rel="noopener noreferrer"
+                            className="btn btn-ghost shrink-0 text-xs">{pageText('openOnTradingView')}</a>}>
+                        <TradingViewWidget scriptUrl={scriptUrl} height={280} config={{
+                            ...CANDLE_CHART_WIDGET_CONFIG(breadthSymbol, locale),
+                            interval: '1D', style: 3, range: '6M', details: false,
+                            disabled_features: ['use_localstorage_for_settings'],
+                            hide_side_toolbar: true, hide_volume: true,
+                        }} />
+                    </Panel>
+                ))}
+            </div>}
             {showPatterns && <ChartPatternPanel patterns={patterns} selection={daily ? {
                 pattern: selectedPattern,
                 onSelect: selectPattern,

@@ -575,6 +575,7 @@
     "drawingWorkspace": "Drawing workspace",
     "exitDrawingWorkspace": "Exit workspace",
     "fullDrawingTools": "Full drawing tools on TradingView",
+    "breadthExplanation": "Daily percentage of constituents above their own 200-day simple moving average. Source: TradingView.",
     "searchIndicators": "Search indicators",
     "noMatchingIndicators": "No matching indicators",
     "indicatorsButton": "Saved indicators",
@@ -635,6 +636,8 @@
       "placeSecondPoint": "Select the second point."
     },
     "indicators": {
+      "nasdaqBreadth": "Nasdaq 100 breadth (MA200)",
+      "sp500Breadth": "S&P 500 breadth (MA200)",
       "sma": "Moving average (SMA)",
       "ema": "Exponential MA (EMA)",
       "bollingerBands": "Bollinger Bands",

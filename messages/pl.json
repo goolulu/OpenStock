@@ -575,6 +575,7 @@
     "drawingWorkspace": "Tryb rysowania",
     "exitDrawingWorkspace": "Zakończ rysowanie",
     "fullDrawingTools": "Pełne narzędzia rysowania w TradingView",
+    "breadthExplanation": "Dzienny odsetek spółek powyżej ich własnej 200-dniowej prostej średniej kroczącej. Źródło: TradingView.",
     "searchIndicators": "Szukaj wskaźników",
     "noMatchingIndicators": "Brak pasujących wskaźników",
     "indicatorsButton": "Zapisane wskaźniki",
@@ -635,6 +636,8 @@
       "placeSecondPoint": "Wybierz drugi punkt."
     },
     "indicators": {
+      "nasdaqBreadth": "Szerokość Nasdaq 100 (MA200)",
+      "sp500Breadth": "Szerokość S&P 500 (MA200)",
       "sma": "Średnia krocząca (SMA)",
       "ema": "Średnia krocząca wykładnicza (EMA)",
       "bollingerBands": "Wstęgi Bollingera",

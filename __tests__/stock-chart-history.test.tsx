@@ -229,4 +229,38 @@ describe('configuring stock chart indicators', () => {
         expect((await screen.findByRole('searchbox') as HTMLInputElement).value).toBe('');
         expect(screen.getByRole('menuitemcheckbox', { name: 'RSI' })).toBeTruthy();
     });
+
+    it('uses two opt-in, daily market breadth charts without mixing them into the stock studies', async () => {
+        const preferenceKey = 'openstock:chart-indicators';
+        const first = renderChart();
+        await screen.findByTitle('Fit all candles');
+        expect(screen.queryByRole('heading', { name: /nasdaq 100 breadth/i })).toBeNull();
+        openIndicatorMenu();
+        const search = await screen.findByRole('searchbox', { name: 'Search indicators' });
+        fireEvent.change(search, { target: { value: 'ma200' } });
+        const nasdaq = screen.getByRole('menuitemcheckbox', { name: /nasdaq 100 breadth/i });
+        const sp500 = screen.getByRole('menuitemcheckbox', { name: /s&p 500 breadth/i });
+        expect(screen.queryByRole('menuitem', { name: /indicator settings/i })).toBeNull();
+        fireEvent.click(nasdaq);
+        fireEvent.click(sp500);
+        expect(JSON.parse(localStorage.getItem(preferenceKey) ?? '[]')).toEqual(['BREADTH_NDX', 'BREADTH_SPX']);
+        fireEvent.keyDown(search, { key: 'Escape' });
+        await screen.findByRole('heading', { name: /s&p 500 breadth/i });
+        expect(chart.setIndicator).not.toHaveBeenCalled();
+        const readWidgets = (root: HTMLElement) => [...root.querySelectorAll('.tradingview-widget-container script')]
+            .map((script) => JSON.parse(script.textContent ?? '{}'));
+        expect(readWidgets(first.container)).toEqual([
+            expect.objectContaining({ symbol: 'INDEX:NDTH', interval: '1D', hide_volume: true, disabled_features: ['use_localstorage_for_settings'] }),
+            expect.objectContaining({ symbol: 'INDEX:S5TH', interval: '1D', hide_volume: true, disabled_features: ['use_localstorage_for_settings'] }),
+        ]);
+        first.unmount();
+
+        const second = renderChart();
+        await screen.findByRole('heading', { name: /nasdaq 100 breadth/i });
+        expect(readWidgets(second.container)).toHaveLength(2);
+        openIndicatorMenu();
+        fireEvent.click(await screen.findByRole('menuitemcheckbox', { name: /nasdaq 100 breadth/i }));
+        expect(JSON.parse(localStorage.getItem(preferenceKey) ?? '[]')).toEqual(['BREADTH_SPX']);
+        expect(readWidgets(second.container)).toEqual([expect.objectContaining({ symbol: 'INDEX:S5TH' })]);
+    });
 });
