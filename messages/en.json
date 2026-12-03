@@ -659,6 +659,7 @@
       "brush": "Freehand brush",
       "note": "Text note",
       "snap": "Snap to candle prices",
+      "barChange": "Change vs. previous close",
       "lockDrawings": "Lock drawing edits",
       "unlockDrawings": "Unlock drawing edits",
       "hideDrawings": "Hide drawings",

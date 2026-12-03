@@ -220,6 +220,9 @@ export default function CandleHistoryChart({
     }), [locale]);
     const studyLines = useMemo(() => studyLinesFor(bars, studies, indicatorParameters), [bars, studies, indicatorParameters]);
     const indicatorNumber = useMemo(() => new Intl.NumberFormat(locale, { minimumFractionDigits: 2, maximumFractionDigits: 2 }), [locale]);
+    const barPercent = useMemo(() => new Intl.NumberFormat(locale, {
+        style: 'percent', minimumFractionDigits: 2, maximumFractionDigits: 2, signDisplay: 'exceptZero',
+    }), [locale]);
     const barIndices = useMemo(() => new Map(bars.map(({ time }, index) => [time, index])), [bars]);
     const timeLabels = useMemo(() => {
         if (!timeZone) return;
@@ -931,7 +934,13 @@ export default function CandleHistoryChart({
     }, [chartType, bars, hasVolume, locale, price, timeLabels, signalGroups, selectedGroup, selected, currency, eventGroups]);
 
     const hoveredIndex = hovered ? barIndices.get(hovered.time) : undefined;
-    const active = hoveredIndex === undefined ? bars.at(-1) : bars[hoveredIndex];
+    const activeIndex = hoveredIndex ?? bars.length - 1;
+    const active = bars[activeIndex];
+    const previousClose = activeIndex > 0 ? bars[activeIndex - 1].close : undefined;
+    // Compare like periods: the previous trading day on 1D, previous week on 1W, etc.
+    const returnFromPrevious = active && previousClose !== undefined && previousClose > 0
+        ? (active.close - previousClose) / previousClose : undefined;
+    const barReturn = returnFromPrevious !== undefined && Number.isFinite(returnFromPrevious) ? returnFromPrevious : undefined;
     const tooltipColumns = studyLines.length > 8 && (hovered?.width ?? 0) >= 340 ? 2 : 1;
     const tooltipWidth = tooltipColumns === 2 ? 316 : 156;
     const tooltipHeight = 32 + Math.ceil(studyLines.length / tooltipColumns) * 20;
@@ -1007,6 +1016,11 @@ export default function CandleHistoryChart({
                             <time dateTime={typeof active.time === 'string' ? active.time : activeDate?.toISOString()}>{dateLabel}</time>
                             <span>O {price.format(active.open)}</span><span>H {price.format(active.high)}</span>
                             <span>L {price.format(active.low)}</span><span>C {price.format(active.close)}</span>
+                            <span className="num whitespace-nowrap" title={t('barChange')}
+                                style={{ color: barReturn === undefined || barReturn === 0 ? undefined : barReturn > 0 ? UP : DOWN }}>
+                                <span className="sr-only">{t('barChange')}: </span>
+                                {barReturn === undefined ? '—' : <bdi>{barPercent.format(barReturn)}</bdi>}
+                            </span>
                         </div>}
                         <div className="relative min-h-0 flex-1">
                             <div ref={host} data-stock-candles data-chart-pattern-active={patternDrawing?.id}

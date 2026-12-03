@@ -659,6 +659,7 @@
       "brush": "Pędzel odręczny",
       "note": "Notatka tekstowa",
       "snap": "Przyciągaj do cen świec",
+      "barChange": "Zmiana względem poprzedniego zamknięcia",
       "lockDrawings": "Zablokuj edycję rysunków",
       "unlockDrawings": "Odblokuj edycję rysunków",
       "hideDrawings": "Ukryj rysunki",

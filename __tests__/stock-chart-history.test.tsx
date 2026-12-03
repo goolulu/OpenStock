@@ -330,6 +330,31 @@ describe('setting the native chart price scale', () => {
 });
 
 
+describe('candle change readout', () => {
+    it('shows the selected bar’s move from the previous close, not its own open', async () => {
+        const history: ChartHistory<string> = { ...initial, bars: initial.bars.slice(0, 12).map((candle, index) => ({
+            ...candle, open: 90, close: [100,108,99,99][index] ?? (index === 11 ? 102 : 100),
+        })) };
+        const view = renderChart(history);
+        await screen.findByTitle('Zoom in');
+        const surface = view.container.querySelector('[data-stock-candles]')!;
+        Object.defineProperties(surface, { clientWidth: { value: 800 }, clientHeight: { value: 500 } });
+        const change = screen.getByTitle('Change vs. previous close');
+        const move = (i: number) => act(() => chart.crosshair?.({ time: history.bars[i].time, point: { x: 80, y: 100 }, paneIndex: 0 }));
+        expect(change.textContent).toContain('+2.00%');
+        move(1);
+        expect(change.textContent).toContain('+8.00%');
+        move(2);
+        expect(change.textContent).toContain('-8.33%');
+        move(3);
+        expect(change.textContent).toContain('0.00%');
+        move(0);
+        expect(change.textContent).toContain('—');
+        act(() => chart.crosshair?.({}));
+        expect(change.textContent).toContain('+2.00%');
+    });
+});
+
 describe('historical indicator readouts', () => {
     it('follows the crosshair, displays exactly two decimals, and does not substitute a newer value', async () => {
         localStorage.setItem('openstock:chart-indicators', JSON.stringify(['STD;EMA']));
