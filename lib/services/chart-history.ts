@@ -251,49 +251,10 @@ export async function getOlderChartHistory(
 export type IntradaySession = {
     date: string;
     day: ChartHistory<number>;
-    overnight?: ChartBar<number>[];
-    overnightStatus: 'unsupported' | 'unconfigured' | 'unavailable' | 'available';
     minutes: 5 | 15;
 };
 
-const NY = 'America/New_York';
-const noon = exchangeDateFormatter(NY);
 const shifted = (date: string, days: number) => utcDate(Date.parse(date) + days * DAY_MS);
-
-async function getOvernight(ticker: string, date: string, now: number): Promise<Pick<IntradaySession, 'overnight' | 'overnightStatus'>> {
-    if (!/^[A-Z][A-Z0-9.-]{0,9}$/.test(ticker) || !hasFmpQuotes(ticker)) return { overnightStatus: 'unsupported' };
-    const key = process.env.ALPACA_API_KEY?.trim();
-    const secret = process.env.ALPACA_API_SECRET?.trim();
-    if (!key || !secret) return { overnightStatus: 'unconfigured' };
-    const start = fmpTimestamp(shifted(date, -1) + 'T20:00:00', NY);
-    const close = fmpTimestamp(date + 'T04:00:00', NY);
-    if (start === null || close === null || now <= start) return { overnightStatus: 'unavailable' };
-    // Historical BOATS is delayed on the free plan. Keeping a margin also works with paid data.
-    const end = Math.min(close, now - 16 * 60);
-    if (end <= start) return { overnightStatus: 'unavailable' };
-    const params = new URLSearchParams({
-        start: new Date(start * 1000).toISOString(), end: new Date(end * 1000).toISOString(),
-        timeframe: '5Min', feed: 'boats', adjustment: 'raw', limit: '1000',
-    });
-    try {
-        const response = await fetch(`https://data.alpaca.markets/v2/stocks/${encodeURIComponent(ticker)}/bars?${params}`, {
-            headers: { 'APCA-API-KEY-ID': key, 'APCA-API-SECRET-KEY': secret },
-            next: { revalidate: INTRADAY_TTL }, signal: AbortSignal.timeout(5000),
-        });
-        if (!response.ok) return { overnightStatus: 'unavailable' };
-        const payload = await response.json() as { bars?: { t: string; o: number; h: number; l: number; c: number; v: number }[] };
-        const overnight = (Array.isArray(payload.bars) ? payload.bars : []).flatMap((bar) => {
-            const time = Date.parse(bar.t) / 1000;
-            if (!Number.isSafeInteger(time) || time < start || time >= close || time > end
-                || ![bar.o, bar.h, bar.l, bar.c].every((value) => Number.isFinite(value) && value > 0)) return [];
-            return [{ time, open: bar.o, high: bar.h, low: bar.l, close: bar.c,
-                volume: Number.isFinite(bar.v) && bar.v >= 0 ? bar.v : undefined }];
-        }).sort((a, b) => a.time - b.time);
-        return overnight.length ? { overnight, overnightStatus: 'available' } : { overnightStatus: 'unavailable' };
-    } catch {
-        return { overnightStatus: 'unavailable' };
-    }
-}
 
 export async function getIntradaySession(ticker: string, requested?: string): Promise<IntradaySession | null> {
     const { fmp, yahoo, currency } = historySymbols(ticker);
@@ -301,7 +262,6 @@ export async function getIntradaySession(ticker: string, requested?: string): Pr
     const fallbackZone = fmpTimeZone(ticker);
     const fallbackDate = requested ?? exchangeDateFormatter(fallbackZone)(now);
     const dayMs = Date.parse(fallbackDate);
-    const overnightPromise = getOvernight(ticker, requested ?? noon(now), now);
     const localBars = (bars: ChartBar<number>[], zone: string, date: string) => {
         const localDate = exchangeDateFormatter(zone);
         return bars.filter(({ time }) => localDate(time) === date && time <= now);
@@ -339,10 +299,9 @@ export async function getIntradaySession(ticker: string, requested?: string): Pr
             }
         }
     }
-    const overnight = await overnightPromise;
-    if (!day && !overnight.overnight?.length) {
+    if (!day) {
         if (failed) throw new Error('Intraday provider request failed');
         return null;
     }
-    return { date, day: day ?? { bars: [], source: 'Yahoo Finance', timeZone: NY, currency: 'USD' }, minutes, ...overnight };
+    return { date, day, minutes };
 }
