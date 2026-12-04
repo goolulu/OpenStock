@@ -574,6 +574,12 @@
     "marketCap": "Market cap"
   },
   "StockChart": {
+      "earnings": {
+        "title": "Earnings report",
+        "epsActual": "Actual EPS",
+        "epsEstimated": "Estimated EPS",
+        "revenue": "Revenue"
+      },
     "toolbar": {
       "compareFailed": "Could not load comparison data for {symbol}.",
       "layouts": "Layouts",

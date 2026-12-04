@@ -574,6 +574,12 @@
     "marketCap": "القيمة السوقية"
   },
   "StockChart": {
+      "earnings": {
+        "title": "تقرير الأرباح",
+        "epsActual": "ربحية السهم الفعلية",
+        "epsEstimated": "ربحية السهم المتوقعة",
+        "revenue": "الإيرادات"
+      },
     "toolbar": {
       "compareFailed": "تعذر تحميل بيانات المقارنة لـ {symbol}.",
       "layouts": "التخطيطات",

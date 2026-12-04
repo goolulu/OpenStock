@@ -574,6 +574,12 @@
     "marketCap": "Kapitalizacja rynkowa"
   },
   "StockChart": {
+      "earnings": {
+        "title": "Raport wyników",
+        "epsActual": "Rzeczywisty EPS",
+        "epsEstimated": "Prognozowany EPS",
+        "revenue": "Przychody"
+      },
     "toolbar": {
       "compareFailed": "Nie udało się pobrać danych porównawczych dla {symbol}.",
       "layouts": "Układy",

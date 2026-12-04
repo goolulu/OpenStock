@@ -38,6 +38,10 @@ vi.mock('lightweight-charts', async (importOriginal) => {
         createChart: () => {
             const scale = {
                 getVisibleLogicalRange: () => chart.range,
+                width: () => 600,
+                timeToCoordinate: () => 210,
+                subscribeSizeChange: vi.fn(),
+                unsubscribeSizeChange: vi.fn(),
                 setVisibleLogicalRange: (range: NonNullable<typeof chart.range>) => {
                     // Chart layout can publish a wider transient range before the final range is applied.
                     chart.move({ from: range.from - 125, to: range.to });
@@ -66,7 +70,7 @@ vi.mock('lightweight-charts', async (importOriginal) => {
                 applyOptions: vi.fn(),
                 unsubscribeCrosshairMove: vi.fn(),
                 removeSeries: chart.removeSeries,
-                panes: () => [{ setStretchFactor: () => {} }],
+                panes: () => [{ setStretchFactor: () => {}, getHeight: () => 400 }],
                 subscribeDblClick: (callback: NonNullable<typeof chart.doubleClick>) => { chart.doubleClick = callback; },
                 unsubscribeDblClick: () => { chart.doubleClick = undefined; },
                 subscribeCrosshairMove: (callback: NonNullable<typeof chart.crosshair>) => { chart.crosshair = callback; },
@@ -83,10 +87,16 @@ const initial: ChartHistory<string> = { source: 'FMP', currency: 'USD', bars: ba
 const request = (fetch: ReturnType<typeof vi.fn>, index: number) => new URL(fetch.mock.calls[index][0], 'http://localhost').searchParams;
 const settleChart = () => act(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
 
-function renderChart(history = initial) {
+function stubChartFetch(fetch: (url: string, options?: RequestInit) => unknown) {
+    vi.stubGlobal('fetch', (url: string, options?: RequestInit) => url.startsWith('/api/chart-earnings?')
+        ? Promise.resolve(Response.json({ events: [] }))
+        : fetch(url, options));
+}
+
+function renderChart(history = initial, symbol = 'AAPL') {
     return render(<StrictMode><NextIntlClientProvider locale="en" messages={en} timeZone="UTC">
         <FundamentalResearch analyses={[]}>
-            <StockChart symbol="AAPL" tvSymbol="NASDAQ:AAPL" scriptUrl="" history={history} signals={[]} patterns={[]} />
+            <StockChart symbol={symbol} tvSymbol={`NASDAQ:${symbol}`} scriptUrl="" history={history} signals={[]} patterns={[]} />
         </FundamentalResearch>
     </NextIntlClientProvider></StrictMode>);
 }
@@ -101,6 +111,21 @@ beforeEach(() => {
 });
 afterEach(() => vi.unstubAllGlobals());
 
+it('loads AMZN earnings on the native timeline and keeps the release date when switching to weekly', async () => {
+    const history = { ...initial, bars: bars('2026-10-19', 20) };
+    const fetch = vi.fn().mockImplementation(() => Promise.resolve(Response.json({
+        events: [{ date:'2026-10-29', fiscalQuarter:'FY2026 Q3', epsActual:1.89 }],
+    })));
+    vi.stubGlobal('fetch', fetch);
+    renderChart(history, 'AMZN');
+    const marker = await screen.findByRole('button', { name: /Earnings report: Oct 29, 2026/ });
+    expect(marker.closest('[data-earnings-timeline]')).not.toBeNull();
+    expect(fetch.mock.calls.every(([url]) => url === '/api/chart-earnings?symbol=AMZN')).toBe(true);
+    fireEvent.click(screen.getByRole('button', { name:'1W' }));
+    fireEvent.click(await screen.findByRole('button', { name: /Earnings report: Oct 29, 2026/ }));
+    expect(screen.getByRole('tooltip').textContent).toContain('FY2026 Q3');
+});
+
 describe('scrolling into older stock chart data', () => {
     it('loads one page during a drag, preserves the current view, and shares the history with the weekly chart', async () => {
         localStorage.setItem('openstock:chart-candle-style', 'solid');
@@ -108,7 +133,7 @@ describe('scrolling into older stock chart data', () => {
         const first = new Promise<Response>((resolve) => { deliver = resolve; });
         const fetch = vi.fn().mockReturnValueOnce(first)
             .mockResolvedValueOnce(Response.json({ source: 'FMP', bars: [] }));
-        vi.stubGlobal('fetch', fetch);
+        stubChartFetch(fetch);
 
         renderChart();
         await screen.findByTitle('Zoom in');
@@ -154,7 +179,7 @@ describe('scrolling into older stock chart data', () => {
             .mockResolvedValueOnce(Response.json({ source: 'Yahoo Finance', bars: annual }))
             .mockResolvedValueOnce(new Response(null, { status: 502 }))
             .mockResolvedValueOnce(Response.json({ source: 'Yahoo Finance', bars: [bar('2024-01-01')] }));
-        vi.stubGlobal('fetch', fetch);
+        stubChartFetch(fetch);
 
         renderChart();
         await screen.findByTitle('Zoom in');
@@ -414,7 +439,7 @@ describe('native candle styles', () => {
 describe('intraday entry', () => {
     it('opens today from the toolbar and the selected history date from a daily candle', async () => {
         const fetch = vi.fn().mockImplementation(() => Promise.resolve(new Response(null, { status: 404 })));
-        vi.stubGlobal('fetch', fetch);
+        stubChartFetch(fetch);
         renderChart();
         fireEvent.click(screen.getByRole('button', { name: 'Intraday' }));
         expect(await screen.findByRole('dialog', { name: 'AAPL · Intraday' })).toBeTruthy();
@@ -515,7 +540,7 @@ describe('Supercharts-style chart toolbar', () => {
 
     it('shows a benchmark rebased to the same starting bar', async () => {
         const fetch = vi.fn().mockResolvedValue(Response.json({ source: 'FMP', bars: initial.bars.slice(0, 4) }));
-        vi.stubGlobal('fetch', fetch);
+        stubChartFetch(fetch);
         renderChart();
         await screen.findByTitle('Zoom in');
         fireEvent.click(screen.getByRole('button', { name: 'Compare symbol' }));

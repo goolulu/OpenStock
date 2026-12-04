@@ -1,5 +1,6 @@
 'use client';
 
+import { groupEarningsEvents, type ChartEarningsEvent } from '@/lib/chart-earnings';
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import dynamic from "next/dynamic";
 import { Activity, Bell, Camera, CandlestickChart, ChevronDown, LayoutGrid, Maximize2, Minimize2, Plus, Redo2, Search, Settings, Star, Undo2 } from "lucide-react";
@@ -352,6 +353,23 @@ export default function StockChart({ symbol, tvSymbol, scriptUrl, history, signa
         try { localStorage.setItem(FAVORITE_INTERVALS_KEY, JSON.stringify(next)); } catch { /* optional storage */ }
     };
 
+    const [earnings, setEarnings] = useState<{ symbol: string; events: ChartEarningsEvent[] }>();
+    const loadEarnings = (interval === '1d' || interval === '1w') && !!daily?.length;
+    useEffect(() => {
+        if (!loadEarnings) return;
+        const controller = new AbortController();
+        const params = new URLSearchParams({ symbol });
+        void fetch(`/api/chart-earnings?${params}`, { signal: controller.signal })
+            .then(async response => response.ok ? await response.json() as { events?: ChartEarningsEvent[] } : undefined)
+            .then(data => {
+                if (!controller.signal.aborted && Array.isArray(data?.events)) setEarnings({ symbol, events: data.events });
+            })
+            .catch(() => { /* optional markers never block prices */ });
+        return () => controller.abort();
+    }, [symbol, loadEarnings]);
+    const earningsGroups = useMemo(() => daily && loadEarnings && earnings?.symbol === symbol
+        ? groupEarningsEvents(daily, earnings.events, interval === '1w', weekStart)
+        : undefined, [daily, earnings, interval, loadEarnings, symbol, weekStart]);
     const chartEvents = useMemo(() => daily && showEvents && !extraInterval
         ? groupChartEvents(daily, events, interval === '1w', weekStart)
         : noEventGroups, [daily, events, extraInterval, interval, showEvents, weekStart]);
@@ -715,7 +733,7 @@ export default function StockChart({ symbol, tvSymbol, scriptUrl, history, signa
                             }}
                             logarithmicPriceScale={effectivePriceScale === 'logarithmic'} hollowCandles={candleStyle === 'hollow'}
                             currency={chartCurrency} signalGroups={showSignals ? activeGroups : noSignalGroups}
-                            selectedId={selectedId} onSelectSignal={setSelected} eventGroups={chartEvents} patternDrawing={patternDrawing}
+                            selectedId={selectedId} onSelectSignal={setSelected} eventGroups={chartEvents} earningsGroups={earningsGroups} patternDrawing={patternDrawing}
                             drawings={displayedDrawings.current} onDrawingsChange={updateDrawings}
                             drawingsLocked={drawingsLocked} onDrawingsLockChange={onDrawingsLockChange}
                             syncDrawings={syncDrawings} onSyncDrawings={toggleDrawingSync}
