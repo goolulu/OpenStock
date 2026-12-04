@@ -1,3 +1,4 @@
+import { fetchYahooFinance } from '@/lib/services/yahoo-fetch';
 import {
     calendarChartBars, exchangeDateFormatter, fmpChartBars, fmpIntradayChartBars, isIntradayChartInterval,
     normalizeChartDate, yahooChartBars, yahooChartCurrency, yahooIntradayChartBars, type CalendarChartInterval,
@@ -75,7 +76,7 @@ async function fetchYahoo(symbol: string | null, interval: string, range: YahooR
         ? new URLSearchParams({ interval, range })
         : new URLSearchParams({ interval, period1: String(range.period1), period2: String(range.period2) });
     if (extended) params.set('includePrePost', 'true');
-    const res = await fetch(`https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(symbol)}?${params}`, {
+    const res = await fetchYahooFinance(`https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(symbol)}?${params}`, {
         headers: { 'User-Agent': 'Mozilla/5.0' },
         next: { revalidate },
         signal: AbortSignal.timeout(5000),

@@ -11,6 +11,8 @@ services:
       - "${OPENSTOCK_PORT:-3000}:3000"
     env_file:
       - .env
+    environment:
+      YAHOO_FINANCE_PROXY_URL: ${YAHOO_FINANCE_PROXY_URL:-}
     # Reach MongoDB running on the host, including on Linux Docker Engine.
     extra_hosts:
       - "host.docker.internal:host-gateway"

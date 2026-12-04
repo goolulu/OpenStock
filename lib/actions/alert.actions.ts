@@ -6,7 +6,8 @@ import { revalidatePath } from 'next/cache';
 import { requireUserId, requireUserIdForRead } from '@/lib/better-auth/auth';
 import { validateAlertSymbol, readAlerts, MAX_ACTIVE_ALERTS } from '@/lib/services/alerts';
 import { alertsEnabled } from '@/lib/market-data';
-import { getDailyCloses, isSmaPeriod, sideOf, sma } from '@/lib/sma';
+import { getDailyCloses } from '@/lib/services/sma-history';
+import { isSmaPeriod, sideOf, sma } from '@/lib/sma';
 import { getQuote } from '@/lib/actions/fmp.actions';
 
 // A ticker (AAPL, BRK.B) or a Binance pair. Anything else, including markup, is rejected:

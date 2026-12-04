@@ -14,6 +14,16 @@ fi
 # A stable project name ensures each release updates the existing service.
 # Use the image tag, host port and build settings saved with this release.
 unset OPENSTOCK_IMAGE OPENSTOCK_PORT OPENSTOCK_NPM_REGISTRY NEXT_PUBLIC_OPENSTOCK_DATA_MODE
+# Optional host-local setting, separate from generated credentials and releases.
+# An explicit shell value still takes priority, and absence keeps Yahoo direct.
+if [[ -z "${YAHOO_FINANCE_PROXY_URL:-}" && -r "$deploy_path/yahoo-finance-proxy-url" ]]; then
+    YAHOO_FINANCE_PROXY_URL="$(<"$deploy_path/yahoo-finance-proxy-url")"
+    if [[ ! "$YAHOO_FINANCE_PROXY_URL" =~ ^https?://[a-zA-Z0-9.-]+:[0-9]{1,5}$ ]]; then
+        echo "Invalid host-local Yahoo Finance proxy URL." >&2
+        exit 1
+    fi
+    export YAHOO_FINANCE_PROXY_URL
+fi
 compose=(docker compose --project-name openstock --env-file "$release_path/.env"
     --project-directory "$release_path" -f "$release_path/docker-compose.yml")
 
