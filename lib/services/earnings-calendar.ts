@@ -1,15 +1,20 @@
 import 'server-only';
 
-import { addCalendarDays, normalizeEarningsWeek } from '@/lib/earnings-calendar';
-import { fetchFmp } from '@/lib/fmp-client';
+import { connectToDatabase } from '@/database/mongoose';
+import { normalizeEarningsWeek } from '@/lib/earnings-calendar';
 import { readUsStockDirectory } from '@/lib/services/us-stock-directory';
 
+type CalendarWeek = { _id:string; refreshedAt:Date; rows:unknown[] };
+
 export async function getEarningsCalendar(week: string) {
-    const [rows, directory] = await Promise.all([
-        fetchFmp('earnings-calendar', { from:week, to:addCalendarDays(week,4) }, 900),
+    const [snapshot, directory] = await Promise.all([
+        connectToDatabase().then(connection=>connection.connection.db?.collection<CalendarWeek>('earnings_calendar_weeks')
+            .findOne({ _id:week }, {projection:{ rows:1, refreshedAt:1 }, maxTimeMS:1500})),
         readUsStockDirectory(),
     ]);
-    return { events:normalizeEarningsWeek(rows,directory.companies,week),
+    if (!Array.isArray(snapshot?.rows) || !(snapshot.refreshedAt instanceof Date) || !Number.isFinite(snapshot.refreshedAt.valueOf())) return null;
+    return { events:normalizeEarningsWeek(snapshot.rows,directory.companies,week),
+        calendarUpdatedAt:snapshot.refreshedAt.toISOString(),
         ...(directory.partialCoverage ? { partialCoverage:true } : {}),
         ...(directory.updatedAt ? { directoryUpdatedAt:directory.updatedAt } : {}),
     };

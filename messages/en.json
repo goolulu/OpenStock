@@ -340,7 +340,7 @@
         "reports": "{count, plural, one {# report} other {# reports}}",
         "loading": "Loading earnings…",
         "unavailable": "Earnings data is unavailable.",
-        "not_configured": "FMP is not configured.",
+        "not_synced": "This week’s earnings data has not synced yet.",
         "retry": "Retry",
         "empty": "No reports for this date.",
         "emptyWatchlist": "No watchlist reports for this date.",

@@ -1,8 +1,19 @@
-# Earnings calendar: U.S. equity directory
+# Earnings calendar: MongoDB data and scheduling
 
-The earnings calendar fetches the requested week from FMP. Company symbols
-and names come from the last validated MongoDB snapshot; opening the page does
-not request NASDAQ, NYSE, or AMEX directories.
+The Overview earnings calendar reads a weekly event snapshot and a U.S. equity
+directory from MongoDB, with no FMP requests on the page load. Seed the event
+store with `node scripts/sync-earnings-calendar.mjs` inside the app container
+before switching traffic. It backfills the visible calendar window (52 past
+weeks through 12 future weeks), then refreshes the previous two weeks through
+12 weeks ahead every two hours. It also retries any missing past weeks.
+Weeks are written independently and only after a successful provider response.
+Unsynced weeks are distinguished from confirmed empty weeks. Failed batches
+retain the prior snapshot. The event collection uses a TTL so old weeks are
+removed after 400 days. Install and enable `openstock-earnings-calendar.timer`
+using the same systemd procedure below. Its service runs Docker with the
+deploy user's existing docker-group membership (it does not add privileges).
+
+## Equity directory
 
 Run `node scripts/sync-us-stock-directory.mjs` once in the production app
 container to seed the snapshot. It reads the app's existing FMP and MongoDB

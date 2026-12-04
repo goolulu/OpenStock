@@ -340,7 +340,7 @@
         "reports": "{count, plural, one {# raport} few {# raporty} other {# raportów}}",
         "loading": "Wczytywanie wyników…",
         "unavailable": "Dane o wynikach są niedostępne.",
-        "not_configured": "FMP nie jest skonfigurowane.",
+        "not_synced": "Dane o wynikach za ten tydzień nie zostały jeszcze zsynchronizowane.",
         "retry": "Spróbuj ponownie",
         "empty": "Brak raportów dla tej daty.",
         "emptyWatchlist": "Brak raportów obserwowanych spółek dla tej daty.",
