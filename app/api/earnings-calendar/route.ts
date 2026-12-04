@@ -18,7 +18,7 @@ export async function GET(request: NextRequest) {
         return NextResponse.json({ error:'rate_limited' }, { status:429 });
     }
     try {
-        return NextResponse.json({ week, events:await getEarningsCalendar(week) }, { headers:{ 'Cache-Control':'private, max-age=120' } });
+        return NextResponse.json({ week, ...await getEarningsCalendar(week) }, { headers:{ 'Cache-Control':'private, max-age=120' } });
     } catch {
         return NextResponse.json({ error:'unavailable' }, { status:502 });
     }

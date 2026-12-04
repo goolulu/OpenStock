@@ -325,6 +325,8 @@
   },
   "Dashboard": {
       "earningsCalendar": {
+        "partial": "Część danych o spółkach z USA jest niedostępna. Wyniki i liczby mogą być niepełne.",
+        "emptyPartial": "Brak pasujących raportów w dostępnych danych.",
         "title": "Kalendarz wyników",
         "source": "Akcje USA · czas wschodni · FMP",
         "filter": "Filtruj wyniki",

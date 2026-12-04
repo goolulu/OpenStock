@@ -10,7 +10,7 @@ import {
     type EarningsCalendarEvent,
 } from '@/lib/earnings-calendar';
 
-type Result = { week: string; events?: EarningsCalendarEvent[]; error?: 'unavailable' | 'not_configured' };
+type Result = { week: string; events?: EarningsCalendarEvent[]; partialCoverage?: boolean; error?: 'unavailable' | 'not_configured' };
 const step = 20;
 const dateForLabel = (date: string) => new Date(`${date}T12:00:00Z`);
 export default function EarningsCalendar({ initialToday, watchlist }: { initialToday: string; watchlist: string[] | null }) {
@@ -44,7 +44,7 @@ export default function EarningsCalendar({ initialToday, watchlist }: { initialT
                 const response = await fetch(`/api/earnings-calendar?${new URLSearchParams({ week })}`, { signal:controller.signal });
                 const payload = await response.json();
                 if (controller.signal.aborted) return;
-                if (response.ok && payload?.week === week && Array.isArray(payload.events)) setResult({ week, events:payload.events });
+                if (response.ok && payload?.week === week && Array.isArray(payload.events)) setResult({ week, events:payload.events, partialCoverage:payload.partialCoverage === true });
                 else setResult({ week, error:payload?.error === 'not_configured' ? 'not_configured' : 'unavailable' });
             } catch {
                 if (!controller.signal.aborted) setResult({ week, error:'unavailable' });
@@ -107,6 +107,7 @@ export default function EarningsCalendar({ initialToday, watchlist }: { initialT
                     <span className="block text-[10px] text-faint sm:text-xs">{series?.events ? t('reports', { count:counts.get(date) ?? 0 }) : '—'}</span>
                 </button>)}
             </div>
+            {series?.partialCoverage && <p role="status" className="mt-2 px-1 text-xs text-faint">{t('partial')}</p>}
             <div className="mt-3 min-h-24" aria-busy={!series}>
                 {!series ? <p role="status" className="p-3 text-sm text-faint">{t('loading')}</p>
                     : series.error ? <div role="status" className="flex flex-wrap items-center justify-between gap-2 p-3 text-sm text-faint">
@@ -114,7 +115,7 @@ export default function EarningsCalendar({ initialToday, watchlist }: { initialT
                         {series.error !== 'not_configured' && <button type="button" className="btn btn-ghost h-8 px-2 text-xs"
                             onClick={() => { setResult(undefined); setRequest(value => value+1); }}>{t('retry')}</button>}
                     </div> : daily.length === 0 ? <p role="status" className="p-3 text-sm text-faint">
-                        {t(scope === 'watchlist' ? 'emptyWatchlist' : 'empty')}
+                        {t(series.partialCoverage ? 'emptyPartial' : scope === 'watchlist' ? 'emptyWatchlist' : 'empty')}
                     </p> : <>
                         <div className="overflow-x-auto rounded-md border border-line">
                             <table className="w-full min-w-[500px] border-collapse text-start text-xs">

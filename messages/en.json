@@ -325,6 +325,8 @@
   },
   "Dashboard": {
       "earningsCalendar": {
+        "partial": "Some U.S. listing data is unavailable. Results and counts may be incomplete.",
+        "emptyPartial": "No matching reports in currently available data.",
         "title": "Earnings Calendar",
         "source": "U.S. equities · Eastern Time · FMP",
         "filter": "Filter earnings",

@@ -38,6 +38,12 @@ describe('Overview calendar UI', () => {
         expect(fetchWeek.mock.calls.at(-1)?.[0]).toBe('/api/earnings-calendar?week=2026-12-07');
     });
 
+    it('does not report a partial empty result as no earnings', async () => {
+        vi.stubGlobal('fetch', vi.fn().mockResolvedValue(Response.json({ week:'2026-11-30', events:[], partialCoverage:true })));
+        view();
+        expect(await screen.findByText(/Results and counts may be incomplete/)).not.toBeNull();
+        expect(screen.getByText('No matching reports in currently available data.')).not.toBeNull();
+    });
     it('provides retry when the vendor fails', async () => {
         const fetchWeek = vi.fn().mockResolvedValueOnce(Response.json({ error:'unavailable' }, { status:502 }))
             .mockResolvedValueOnce(Response.json({ week:'2026-11-30', events:[] }));
