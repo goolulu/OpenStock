@@ -1,9 +1,16 @@
 import { patternLabels, type ExtendedTool } from './chart-drawing-tools';
+import { isPositionTool, positivePosition } from './chart-position';
 
 import type { DrawingImage } from './chart-drawing-image';
 
 export type Pixel = { x: number; y: number };
 type Node = Pixel & { price: number };
+export function positionHandles(a:Pixel,b:Pixel,c:Pixel):[Pixel,Pixel,Pixel] {
+    // Preserve the chosen side; near the chart's right edge a new box opens to the left.
+    const edge = Math.abs(b.x-a.x)>=Math.abs(c.x-a.x) ? b.x : c.x;
+    const end=a.x+Math.sign(edge-a.x || 1)*Math.max(8,Math.abs(edge-a.x));
+    return [a,{x:end,y:b.y},{x:end,y:c.y}];
+}
 export type Mark =
     | { kind: 'line'; points: Pixel[]; closed?: boolean; tint?: 'up' | 'down'; dashed?: boolean; wide?: boolean }
     | { kind: 'ellipse'; center: Pixel; rx: number; ry: number; from?: number; to?: number }
@@ -249,16 +256,15 @@ export function geometry(
                 return {x,y:mid+(a.y-mid)*Math.cos(Math.PI*(x-a.x)/span)};
             }));
         }
-    } else if (tool === 'longPosition' || tool === 'shortPosition') {
+    } else if (isPositionTool(tool)) {
         if (!c) return [{kind:'line',points:[a,b]}];
-        const dir = tool === 'longPosition' ? 1 : -1;
-        const reward = (b.price-a.price)*dir, risk = (a.price-c.price)*dir;
-        if (reward <= 0 || risk <= 0) return [];
-        const edge = Math.max(a.x+8,b.x,c.x);
-        rect(a.x,edge,a.y,b.y,'up'); rect(a.x,edge,a.y,c.y,'down');
-        label({x:a.x,y:Math.min(a.y,b.y)}, 'Target ' + format(b.price));
-        label({x:a.x,y:Math.max(a.y,c.y)}, 'Stop ' + format(c.price));
-        label({x:a.x,y:a.y}, 'R/R ' + (reward/risk).toFixed(2));
+        if (!positivePosition(tool,a.price,b.price,c.price)) return [];
+        const [,target,stop]=positionHandles(a,b,c);
+        const edge=target.x, left=Math.min(a.x,edge), right=Math.max(a.x,edge);
+        rect(left,right,a.y,b.y,'up'); rect(left,right,a.y,c.y,'down');
+        label({x:left,y:b.y}, 'Target ' + format(b.price));
+        label({x:left,y:c.y}, 'Stop ' + format(c.price));
+        label({x:left,y:a.y}, 'R/R ' + (Math.abs(b.price-a.price)/Math.abs(a.price-c.price)).toFixed(2));
     } else if (tool === 'priceRange' || tool === 'dateRange' || tool === 'datePriceRange') {
         rect(left,right,tool === 'dateRange' ? 0 : top,tool === 'dateRange' ? height : bottom,'up');
         label({x:left,y:top},text);

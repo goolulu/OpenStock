@@ -5,9 +5,10 @@ import type { ChartTime } from '@/lib/chart-bars';
 import type { ChartPattern } from '@/lib/chart-patterns';
 import type { VolumeProfile } from '@/lib/chart-volume-profile';
 
-import { geometry, hitMarks, type Mark, type Pixel } from './chart-drawing-geometry';
+import { geometry, hitMarks, positionHandles, type Mark, type Pixel } from './chart-drawing-geometry';
 import type { DrawingImage } from './chart-drawing-image';
 import type { ExtendedTool } from './chart-drawing-tools';
+import { isPositionDrawing, positivePosition, type PositionHandle } from './chart-position';
 
 export enum DrawingTool {
     Cursor = 'cursor',
@@ -44,7 +45,7 @@ export type ManualChartDrawing =
     | { type: 'computed'; tool: 'anchoredVwap' | 'regression' | 'barsPattern'; paths: DrawingPoint[][]; point: DrawingPoint };
 
 type Drawing = ChartPattern['drawings'][number] | ManualChartDrawing;
-type Preview = { anchor?: DrawingPoint; drawing?: ManualChartDrawing; replace?: number };
+type Preview = { anchor?: DrawingPoint; snap?:DrawingPoint; drawing?: ManualChartDrawing; replace?: number };
 type PaneSize = { width: number; height: number };
 
 const FIBONACCI_LEVELS = [0, 0.236, 0.382, 0.5, 0.618, 0.786, 1];
@@ -93,7 +94,7 @@ export function createChartDrawingPrimitive(
     candles: Pick<ISeriesApi<'Candlestick'>, 'priceToCoordinate' | 'priceFormatter'>,
     drawings: readonly Drawing[],
     manual = false,
-): ISeriesPrimitive & { setPreview: (preview: Preview) => void; drawingIndexAt: (point: Pixel, pane: PaneSize) => number; targetNote: (point: Pixel | undefined, pane: PaneSize, click?: boolean) => void } {
+): ISeriesPrimitive & { setPreview: (preview: Preview) => void; drawingIndexAt: (point: Pixel, pane: PaneSize) => number; positionHandleAt:(point:Pixel)=>{index:number;handle:PositionHandle}|undefined; targetNote: (point: Pixel | undefined, pane: PaneSize, click?: boolean) => void } {
     const scale = chart.timeScale();
     const color = manual ? '#67dbc5' : '#baa0ff';
     const xAt = (time: ChartTime) => scale.timeToCoordinate(toSeriesTime(time));
@@ -126,6 +127,15 @@ export function createChartDrawingPrimitive(
         return geometry(drawing.tool, nodes.filter(p => p !== undefined), pane.width, pane.height,
             v => candles.priceToCoordinate(v), v => candles.priceFormatter().format(v),drawing.text,drawing.image);
     };
+
+    function handlesFor(drawing:Drawing) {
+        if (drawing.type !== 'extended' || !isPositionDrawing(drawing)) return;
+        const [entry,target,stop]=drawing.points;
+        if (!positivePosition(drawing.tool,entry.price,target.price,stop.price)) return;
+        const spacing=chartBarSpacing(scale);
+        const a=pixelAt(entry,spacing), b=pixelAt(target,spacing), c=pixelAt(stop,spacing);
+        if (a && b && c) return positionHandles(a,b,c);
+    }
 
     function paintMarks(context: CanvasRenderingContext2D, pane: PaneSize, marks: Mark[]) {
         for (const mark of marks) {
@@ -294,6 +304,13 @@ export function createChartDrawingPrimitive(
                 for (const drawing of visibleDrawings()) {
                     if (drawing.type === 'extended' || drawing.type === 'computed') {
                         paintMarks(context,mediaSize,extendedMarks(drawing,mediaSize));
+                        if (manual && drawing!==preview.drawing) handlesFor(drawing)?.forEach(({x,y},i)=>{
+                            context.save();
+                            context.strokeStyle=i===1 ? '#2cbaa6' : i===2 ? '#ef5350' : color;
+                            context.fillStyle='#24262b';
+                            context.beginPath(); context.arc(x,y,4,0,Math.PI*2); context.fill(); context.stroke();
+                            context.restore();
+                        });
                         continue;
                     }
                     if (drawing.type === 'horizontal_line') {
@@ -396,7 +413,17 @@ export function createChartDrawingPrimitive(
                     const p = shownNote.points[0];
                     drawLabel(context,mediaSize,shownNote.text,{x:(p.barOffset ?? 0)*mediaSize.width+5,y:p.price*mediaSize.height-12});
                 }
-                if (preview.anchor && !preview.drawing) {
+                if (preview.snap) {
+                    const p=pixelAt(preview.snap,chartBarSpacing(scale));
+                    if (p) {
+                        context.save();
+                        context.strokeStyle='#ffd166';
+                        context.lineWidth=2;
+                        context.beginPath(); context.arc(p.x,p.y,6,0,Math.PI*2); context.stroke();
+                        context.restore();
+                    }
+                }
+                if (preview.anchor && !preview.drawing && !preview.snap) {
                     const x = xAt(preview.anchor.time);
                     const y = candles.priceToCoordinate(preview.anchor.price);
                     if (isCoordinate(x) && isCoordinate(y)) {
@@ -422,6 +449,18 @@ export function createChartDrawingPrimitive(
         detached: () => { refresh = undefined; imageElements.clear(); },
         paneViews: () => views,
         drawingIndexAt,
+        positionHandleAt: point => {
+            for (let index=drawings.length-1;index>=0;index--) {
+                const handles=handlesFor(drawings[index]);
+                let nearest:PositionHandle|undefined;
+                let distance=10;
+                handles?.forEach(({x,y},i)=>{
+                    const d=Math.hypot(x-point.x,y-point.y);
+                    if (d<distance) { distance=d; nearest=i as PositionHandle; }
+                });
+                if (nearest!==undefined) return {index,handle:nearest};
+            }
+        },
         targetNote: (point,pane,click) => {
             if (!click && !hoveredNote && !point) return;
             const hit = point && drawings[drawingIndexAt(point,pane)];

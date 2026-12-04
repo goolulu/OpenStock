@@ -17,6 +17,7 @@ const chart = vi.hoisted(() => {
         range: null as Range | null,
         listeners: new Set<(range: Range) => void>(),
         setCandles: vi.fn(),
+        attachPrimitive: vi.fn(),
         setIndicator: vi.fn(),
         removeSeries: vi.fn(),
         setPriceScale: vi.fn(),
@@ -40,6 +41,9 @@ vi.mock('lightweight-charts', async (importOriginal) => {
                 getVisibleLogicalRange: () => chart.range,
                 width: () => 600,
                 timeToCoordinate: () => 210,
+                coordinateToTime: () => chart.setCandles.mock.lastCall?.[0].at(-1)?.time,
+                coordinateToLogical: () => (chart.setCandles.mock.lastCall?.[0].length ?? 1)-1,
+                logicalToCoordinate: (index:number) => index*10,
                 subscribeSizeChange: vi.fn(),
                 unsubscribeSizeChange: vi.fn(),
                 setVisibleLogicalRange: (range: NonNullable<typeof chart.range>) => {
@@ -57,7 +61,10 @@ vi.mock('lightweight-charts', async (importOriginal) => {
                 }),
                 addSeries: (definition: unknown, options?: { title?: string; color?: string }) => ({
                     seriesType: () => definition === lib.BarSeries ? 'Bar' : 'Line',
-                    attachPrimitive: vi.fn(), detachPrimitive: vi.fn(),
+                    attachPrimitive: chart.attachPrimitive, detachPrimitive: vi.fn(),
+                    coordinateToPrice: (y:number) => 150-y*.2,
+                    priceToCoordinate: (price:number) => (150-price)*5,
+                    priceFormatter: () => ({ format:String }),
                     applyOptions: (next: unknown) => { if (definition === lib.CandlestickSeries) chart.setCandleOptions(next); },
                     setData: (data: unknown[]) => {
                         if (definition === lib.LineSeries) chart.setIndicator(options, data);
@@ -103,6 +110,7 @@ function renderChart(history = initial, symbol = 'AAPL') {
 
 beforeEach(() => {
     chart.setCandles.mockClear();
+    chart.attachPrimitive.mockClear();
     chart.setIndicator.mockClear();
     chart.removeSeries.mockClear();
     chart.setPriceScale.mockClear();
@@ -124,6 +132,45 @@ it('loads AMZN earnings on the native timeline and keeps the release date when s
     fireEvent.click(screen.getByRole('button', { name:'1W' }));
     fireEvent.click(await screen.findByRole('button', { name: /Earnings report: Oct 29, 2026/ }));
     expect(screen.getByRole('tooltip').textContent).toContain('FY2026 Q3');
+});
+
+it.each(['Long position','Short position'])('places %s from the real toolbar in one click with weak magnet on', async (label) => {
+    stubChartFetch(() => Promise.resolve(Response.json([])));
+    renderChart();
+    const magnet=screen.getByRole('button',{name:en.StockChart.tools.snap});
+    fireEvent.click(magnet);
+    const menu=screen.getByRole('button',{name:'Forecasting and measurement tools'});
+    fireEvent.keyDown(menu,{key:'Enter'});
+    const item=await screen.findByRole('menuitem',{name:label});
+    fireEvent.click(item);
+    expect(screen.getByText(new RegExp(label+': click to place'))).toBeTruthy();
+    const surface=screen.getByLabelText('Chart canvas');
+    const send=(type:string,x:number,y:number) => {
+        const e=new MouseEvent(type,{bubbles:true,clientX:x,clientY:y,button:0});
+        Object.defineProperties(e,{isPrimary:{value:true},pointerId:{value:1},pointerType:{value:'mouse'}});
+        fireEvent(surface,e);
+    };
+    send('pointerdown',210,217);
+    send('pointerup',210,217);
+    expect(screen.queryByText(new RegExp(label+': click to place'))).toBeNull();
+    const primitive=chart.attachPrimitive.mock.lastCall?.[0];
+    // At 217px the raw price is 106.6. The handle must land at the candle close, 107 (215px).
+    expect(primitive.positionHandleAt({x:210,y:215})).toEqual({index:0,handle:0});
+    const targetY=label==='Long position' ? 173 : 257;
+    expect(primitive.positionHandleAt({x:330,y:targetY})).toEqual({index:0,handle:1});
+    Object.defineProperty(surface,'setPointerCapture',{value:()=>{}});
+    const adjustedY=label==='Long position' ? 200 : 237;
+    const cursorY=label==='Long position' ? 202 : 237;
+    send('pointerdown',330,targetY);
+    send('pointermove',210,cursorY);
+    send('pointerup',210,cursorY);
+    const edited=chart.attachPrimitive.mock.lastCall?.[0];
+    expect(edited.positionHandleAt({x:330,y:adjustedY})).toEqual({index:0,handle:1});
+    expect(edited.positionHandleAt({x:330,y:targetY})).toBeUndefined();
+    if (label==='Long position') {
+        // Within the <10px handle radius, distinguish a snapped level at 200 from the raw 202.
+        expect(edited.positionHandleAt({x:330,y:191})).toEqual({index:0,handle:1});
+    }
 });
 
 describe('scrolling into older stock chart data', () => {

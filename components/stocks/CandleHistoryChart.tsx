@@ -9,6 +9,7 @@ import { adx, atr, bollingerbands, ema, macd, rsi, sma, stochastic, vwap } from 
 import { useLocale, useTranslations } from 'next-intl';
 import ChartDrawingToolbar, { DrawingFavoritesBar, useDrawingFavorites, isCursor, toolName, type Cursor, type MagnetMode, type Tool } from './ChartDrawingToolbar';
 import { isExtendedTool, extendedTools, textTools } from './chart-drawing-tools';
+import { adjustPosition, canAdjustPosition, defaultPosition, isPositionDrawing, isPositionTool, magneticPrice, type PositionHandle } from './chart-position';
 import { prepareDrawingImage, type DrawingImage } from './chart-drawing-image';
 import { anchoredVwapPath, regressionPaths } from './chart-drawing-data';
 import type { ChartBar, ChartInterval, ChartTime } from '@/lib/chart-bars';
@@ -549,14 +550,14 @@ export default function CandleHistoryChart({
         const rangeTool = tool === 'zoom' || tool === DrawingTool.Measure;
         let dragStart: DrawingPoint | undefined;
         let down: PointerEvent | undefined;
-        let dragging: { index:number; start:{x:number;y:number}; pointer:number; next?:ManualChartDrawing } | undefined;
+        let dragging: { index:number; start:{x:number;y:number}; pointer:number; handle?:PositionHandle; next?:ManualChartDrawing } | undefined;
         let stroke: { points: DrawingPoint[]; lastX: number; lastY: number } | undefined;
         const scrollOptions = api.options().handleScroll;
         const originalScroll = typeof scrollOptions === 'object' ? { ...scrollOptions } : scrollOptions;
         if (freehand) api.applyOptions({ handleScroll: { pressedMouseMove: false, horzTouchDrag: false, vertTouchDrag: false } });
         const pane = () => ({width:scale.width(),height:api.panes()[0].getHeight()});
 
-        const pointAt = (x: number, y: number): DrawingPoint | undefined => {
+        const pointAt = (x: number, y: number, accept?: (price:number)=>boolean): DrawingPoint | undefined => {
             const {width,height} = pane();
             if (x < 0 || x >= width || y < 0 || y >= height) return;
             const logical = scale.coordinateToLogical(x);
@@ -567,26 +568,20 @@ export default function CandleHistoryChart({
             const value = series.coordinateToPrice(y);
             if (value === null || !Number.isFinite(value)) return;
             const index = barIndices.get(barTime);
-            if (!freehand && magnet !== 'off' && index !== undefined && logical !== null && Math.abs(index-logical) < .52) {
+            const center = scale.timeToCoordinate(toSeriesTime(barTime));
+            const spacing = chartBarSpacing(scale);
+            if (!freehand && magnet !== 'off' && index !== undefined && center !== null && Math.abs(center-x) < spacing*.52) {
                 const {open,high,low,close} = bars[index];
                 const values = [open,high,low,close];
                 if (snapIndicators) studyLines.forEach(line => {
                     const level = line.data[index - (bars.length-line.data.length)];
                     if (!line.pane && level !== undefined && Number.isFinite(level)) values.push(level);
                 });
-                let closest = magnet === 'strong' ? Infinity : 11;
-                let target: number | undefined;
-                values.forEach(level => {
-                    const coordinate = series.priceToCoordinate(level);
-                    if (coordinate !== null && Math.abs(coordinate-y) < closest) {
-                        closest = Math.abs(coordinate-y);
-                        target = level;
-                    }
-                });
+                const target=magneticPrice({mode:magnet,y,levels:values,priceToY:level=>series.priceToCoordinate(level),accept});
                 if (target !== undefined) return {time:barTime,price:target};
             }
-            const center = scale.timeToCoordinate(toSeriesTime(barTime));
-            const barOffset = center === null ? 0 : (x-center)/chartBarSpacing(scale);
+            if (accept && !accept(value)) return;
+            const barOffset = center===null || spacing<=0 ? 0 : (x-center)/spacing;
             return {time:barTime,price:value,barOffset};
         };
 
@@ -607,7 +602,28 @@ export default function CandleHistoryChart({
             const elapsed = mins >= 1440 ? `${Math.floor(mins/1440)}d ${Math.floor(mins%1440/60)}h` : `${Math.floor(mins/60)}h ${mins%60}m`;
             return {price:`${change} (${percent})`,date:`${n} bars · ${elapsed}`,combined:t('measurement',{change,percent,count:n})+` · ${elapsed}`};
         };
+        const createPosition = (point:DrawingPoint) => {
+            if (!isPositionTool(tool)) return;
+            const {width,height}=pane();
+            const spacing=chartBarSpacing(scale);
+            const timeX=scale.timeToCoordinate(toSeriesTime(point.time));
+            const entryY=series.priceToCoordinate(point.price);
+            if (timeX===null || entryY===null || !Number.isFinite(spacing) || spacing<=0) return;
+            const entryX=timeX+(point.barOffset ?? 0)*spacing;
+            const span=Math.max(54,Math.min(144,spacing*12));
+            const roomRight=width-entryX-5;
+            const offset=(roomRight>=span || roomRight>=entryX ? Math.min(span,roomRight) : -Math.min(span,entryX-5))/spacing;
+            const above=series.coordinateToPrice(Math.max(1,entryY-42));
+            const below=series.coordinateToPrice(Math.min(height-1,entryY+42));
+            const profitPrice=(tool==='longPosition' ? above : below) ?? point.price;
+            const lossPrice=(tool==='longPosition' ? below : above) ?? point.price;
+            const visibleRisk=Math.min(Math.abs(profitPrice-point.price)/2,Math.abs(lossPrice-point.price));
+            const risk=visibleRisk>point.price*.0001 ? visibleRisk : point.price*.01;
+            return defaultPosition(tool,point,offset,risk);
+        };
+
         const draft = (point:DrawingPoint): ManualChartDrawing | undefined => {
+            if (isPositionTool(tool)) return createPosition(point);
             if (isExtendedTool(tool)) {
                 if (tool === 'image') {
                     const origin = vertices[0];
@@ -628,7 +644,7 @@ export default function CandleHistoryChart({
         };
         const move = ({ point, paneIndex }: MouseEventParams) => {
             const next = point && paneIndex === 0 ? pointAt(point.x,point.y) : undefined;
-            primitive.setPreview({anchor:vertices.at(-1) ?? anchor,drawing:next && draft(next)});
+            primitive.setPreview({anchor:vertices.at(-1) ?? anchor,drawing:next && draft(next),snap:next?.barOffset === undefined && magnet!=='off' ? next : undefined});
         };
         const translateDrawing = (drawing:ManualChartDrawing, dx:number, dy:number): ManualChartDrawing | undefined => {
             const shiftPrice = (v:number) => {
@@ -690,10 +706,11 @@ export default function CandleHistoryChart({
             if (isCursor(tool)) {
                 const start=position(event);
                 if (start.x < 0 || start.x >= pane().width || start.y < 0 || start.y >= pane().height) return;
-                const index=primitive.drawingIndexAt(start,pane());
+                const handle=drawingsLocked ? undefined : primitive.positionHandleAt(start);
+                const index=handle?.index ?? primitive.drawingIndexAt(start,pane());
                 if (index < 0) { if (hasAnchoredNotes) primitive.targetNote(start,pane(),true); return; }
                 if (drawingsLocked) { if (hasAnchoredNotes) primitive.targetNote(start,pane(),true); return; }
-                dragging={index,start,pointer:event.pointerId};
+                dragging={index,start,pointer:event.pointerId,handle:handle?.handle};
                 surface.setPointerCapture(event.pointerId);
                 event.stopPropagation();
                 return;
@@ -717,7 +734,19 @@ export default function CandleHistoryChart({
             if (dragging?.pointer === event.pointerId) {
                 const {x,y}=position(event);
                 const dx=x-dragging.start.x, dy=y-dragging.start.y;
-                if (Math.hypot(dx,dy)>3) dragging.next=translateDrawing(visibleDrawings[dragging.index],dx,dy);
+                const drawing=visibleDrawings[dragging.index];
+                const handle=dragging.handle;
+                if (handle!==undefined && isPositionDrawing(drawing)) {
+                    if (Math.abs(dy)>2) {
+                        const next=pointAt(x,y,value=>value>0 && canAdjustPosition(drawing,handle,value));
+                        if (next) dragging.next=adjustPosition(drawing,handle,next.price);
+                        primitive.setPreview(dragging.next ? {drawing:dragging.next,replace:dragging.index,
+                            snap:next && next.barOffset===undefined && magnet!=='off' ? next : undefined} : {});
+                    }
+                    event.stopPropagation();
+                    return;
+                }
+                if (Math.hypot(dx,dy)>3) dragging.next=translateDrawing(drawing,dx,dy);
                 else dragging.next=undefined;
                 primitive.setPreview(dragging.next ? {drawing:dragging.next,replace:dragging.index} : {});
                 event.stopPropagation();
@@ -842,10 +871,11 @@ export default function CandleHistoryChart({
                     addDrawing({type:'computed',tool,point:a,paths:regressionPaths(bars.slice(Math.min(i,j),Math.max(i,j)+1))});
                     return;
                 }
-                if (a && (tool === 'longPosition' || tool === 'shortPosition')) {
-                    const direction = tool === 'longPosition' ? 1 : -1;
-                    const correct = (point.price-a.price)*direction*(vertices.length === 1 ? 1 : -1) > 0;
-                    if (!correct) { setToolMessage(vertices.length === 1 ? 'Place the target on the profit side of the entry.' : 'Place the stop on the loss side of the entry.'); return; }
+                if (isPositionTool(tool)) {
+                    const drawing=createPosition(point);
+                    if (drawing) addDrawing(drawing);
+                    else setToolMessage('Select a visible entry price above zero.');
+                    return;
                 }
                 if (vertices.length+1 >= extendedTools[tool]) {
                     const drawing = draft(point);
@@ -1016,8 +1046,8 @@ export default function CandleHistoryChart({
     else if (tool === 'barsPattern') instruction = ['Select the first bar to copy.','Select the last bar to copy.','Select where to place the copy.'][vertices.length];
     else if (tool === 'path' || tool === 'polyline' || tool === 'ghostFeed') instruction = 'Click to add points, then choose Done.';
     else if (isExtendedTool(tool) && !editingNote) {
-        instruction = tool === 'longPosition' || tool === 'shortPosition'
-            ? [`${toolName(tool)}: select entry.`,'Select target.','Select stop.'][vertices.length]
+        instruction = isPositionTool(tool)
+            ? `${toolName(tool)}: click to place, then drag the price handles to adjust.`
             : `${toolName(tool)}: select point ${vertices.length+1} of ${extendedTools[tool]}.`;
     } else if (!isCursor(tool) && !editingNote) instruction = t(anchor ? 'placeSecondPoint' : 'placeFirstPoint');
     const showSelected = selected && overlay.selectedId === selected.id;
