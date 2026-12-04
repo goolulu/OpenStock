@@ -126,11 +126,11 @@ export function yahooChartBars(json: unknown, limit = DAILY_LIMIT): ChartBar[] {
     }, limit);
 }
 
-export function yahooIntradayChartBars(json: unknown, interval: IntradayChartInterval) {
+export function yahooIntradayChartBars(json: unknown, interval: IntradayChartInterval | '5m') {
     const result = (json as YahooHistory | null)?.chart?.result?.[0];
     const timeZone = result?.meta?.exchangeTimezoneName || 'UTC';
     const granularity = result?.meta?.dataGranularity;
-    const expected = interval === '15m' ? ['15m'] : ['1h', '60m'];
+    const expected = interval === '5m' ? ['5m'] : interval === '15m' ? ['15m'] : ['1h', '60m'];
     if (!result || (granularity && !expected.includes(granularity))) return { bars: [], timeZone };
 
     const rows = yahooRows(result);
@@ -193,4 +193,17 @@ export function weeklyChartBars(bars: ChartBar[], startDay: 0 | 1 = 1): ChartBar
 
 export function calendarChartBars(bars: ChartBar[], interval: CalendarChartInterval): ChartBar[] {
     return aggregateChartBars(bars, (time) => interval === '1M' ? `${time.slice(0, 7)}-01` : `${time.slice(0, 4)}-01-01`);
+}
+
+/** Compare only bars with matching timestamps; rebase both series on their first common close. */
+export function chartRelativeComparison(bars: readonly ChartBar<ChartTime>[], benchmark: readonly ChartBar<ChartTime>[]) {
+    const byTime = new Map(benchmark.map(({ time, close }) => [time, close]));
+    const overlap = bars.flatMap(({ time, close }) => {
+        const other = byTime.get(time);
+        return close > 0 && other !== undefined && other > 0 ? [{ time, close, other }] : [];
+    });
+    const base = overlap[0];
+    return base ? overlap.map(({ time, close, other }) => ({
+        time, primary: 100 * (close / base.close - 1), comparison: 100 * (other / base.other - 1),
+    })) : [];
 }

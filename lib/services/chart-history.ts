@@ -69,11 +69,12 @@ function historySymbols(ticker: string) {
     return { fmp, yahoo, currency };
 }
 
-async function fetchYahoo(symbol: string | null, interval: string, range: YahooRange, revalidate: number): Promise<unknown> {
+async function fetchYahoo(symbol: string | null, interval: string, range: YahooRange, revalidate: number, extended = false): Promise<unknown> {
     if (!symbol) return null;
     const params = typeof range === 'string'
         ? new URLSearchParams({ interval, range })
         : new URLSearchParams({ interval, period1: String(range.period1), period2: String(range.period2) });
+    if (extended) params.set('includePrePost', 'true');
     const res = await fetch(`https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(symbol)}?${params}`, {
         headers: { 'User-Agent': 'Mozilla/5.0' },
         next: { revalidate },
@@ -245,4 +246,62 @@ export async function getOlderChartHistory(
         console.warn('[chart-history] Earlier candles request failed.', { ...context, status, error: error instanceof Error ? error.name : undefined });
         throw error;
     }
+}
+
+export type IntradaySession = {
+    date: string;
+    day: ChartHistory<number>;
+    minutes: 5 | 15;
+};
+
+const shifted = (date: string, days: number) => utcDate(Date.parse(date) + days * DAY_MS);
+
+export async function getIntradaySession(ticker: string, requested?: string): Promise<IntradaySession | null> {
+    const { fmp, yahoo, currency } = historySymbols(ticker);
+    const now = Math.floor(Date.now() / (5 * 60 * 1000)) * 5 * 60;
+    const fallbackZone = fmpTimeZone(ticker);
+    const fallbackDate = requested ?? exchangeDateFormatter(fallbackZone)(now);
+    const dayMs = Date.parse(fallbackDate);
+    const localBars = (bars: ChartBar<number>[], zone: string, date: string) => {
+        const localDate = exchangeDateFormatter(zone);
+        return bars.filter(({ time }) => localDate(time) === date && time <= now);
+    };
+    let day: ChartHistory<number> | undefined;
+    let date = fallbackDate;
+    let minutes: IntradaySession['minutes'] = 5;
+    let failed = false;
+    try {
+        const period1 = Math.floor((dayMs - DAY_MS) / 1000);
+        const period2 = Math.min(now + 299, Math.floor((dayMs + 2 * DAY_MS) / 1000));
+        if (period1 < period2) {
+            const json = await fetchYahoo(yahoo, '5m', { period1, period2 }, requested ? HISTORY_TTL : INTRADAY_TTL, true);
+            const { bars, timeZone } = yahooIntradayChartBars(json, '5m');
+            if (json) date = requested ?? exchangeDateFormatter(timeZone)(now);
+            const selected = localBars(bars, timeZone, date);
+            if (selected.length) day = { bars: selected, source: 'Yahoo Finance', timeZone, currency: yahooChartCurrency(json) };
+        }
+    } catch {
+        failed = true;
+    }
+    if (!day && fmp && hasFmpQuotes(ticker) && hasFmpKey()) {
+        for (const interval of [5, 15] as const) {
+            try {
+                const rows = await fetchFmp(`historical-chart/${interval}min`, { symbol: fmp, from: fallbackDate, to: shifted(fallbackDate, 1) },
+                    requested ? HISTORY_TTL : INTRADAY_TTL);
+                const bars = localBars(fmpIntradayChartBars(rows, fallbackZone), fallbackZone, fallbackDate);
+                if (!bars.length) continue;
+                date = fallbackDate;
+                minutes = interval;
+                day = { bars, source: 'FMP', timeZone: fallbackZone, currency };
+                break;
+            } catch (error) {
+                if (!(error instanceof FmpHttpError) || ![401, 403, 404].includes(error.status)) failed = true;
+            }
+        }
+    }
+    if (!day) {
+        if (failed) throw new Error('Intraday provider request failed');
+        return null;
+    }
+    return { date, day, minutes };
 }

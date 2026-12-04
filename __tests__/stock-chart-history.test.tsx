@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
 
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { StrictMode } from 'react';
 import { NextIntlClientProvider } from 'next-intl';
+import { PriceScaleMode } from 'lightweight-charts';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import StockChart from '@/components/stocks/StockChart';
 import { FundamentalResearch } from '@/components/stocks/FundamentalResearch';
@@ -16,6 +17,12 @@ const chart = vi.hoisted(() => {
         range: null as Range | null,
         listeners: new Set<(range: Range) => void>(),
         setCandles: vi.fn(),
+        setIndicator: vi.fn(),
+        removeSeries: vi.fn(),
+        setPriceScale: vi.fn(),
+        setCandleOptions: vi.fn(),
+        doubleClick: undefined as ((event: { time?: string; paneIndex?: number }) => void) | undefined,
+        crosshair: undefined as ((event: { time?: string; point?: { x: number; y: number }; paneIndex?: number }) => void) | undefined,
         move: (range: Range) => {
             view.range = range;
             for (const listener of view.listeners) listener(range);
@@ -31,6 +38,10 @@ vi.mock('lightweight-charts', async (importOriginal) => {
         createChart: () => {
             const scale = {
                 getVisibleLogicalRange: () => chart.range,
+                width: () => 600,
+                timeToCoordinate: () => 210,
+                subscribeSizeChange: vi.fn(),
+                unsubscribeSizeChange: vi.fn(),
                 setVisibleLogicalRange: (range: NonNullable<typeof chart.range>) => {
                     // Chart layout can publish a wider transient range before the final range is applied.
                     chart.move({ from: range.from - 125, to: range.to });
@@ -41,16 +52,29 @@ vi.mock('lightweight-charts', async (importOriginal) => {
             };
             return {
                 timeScale: () => scale,
-                addSeries: (definition: unknown) => ({
+                priceScale: (id: string, pane: number) => ({
+                    applyOptions: (options: unknown) => chart.setPriceScale(id, pane, options),
+                }),
+                addSeries: (definition: unknown, options?: { title?: string; color?: string }) => ({
+                    seriesType: () => definition === lib.BarSeries ? 'Bar' : 'Line',
+                    attachPrimitive: vi.fn(), detachPrimitive: vi.fn(),
+                    applyOptions: (next: unknown) => { if (definition === lib.CandlestickSeries) chart.setCandleOptions(next); },
                     setData: (data: unknown[]) => {
+                        if (definition === lib.LineSeries) chart.setIndicator(options, data);
                         if (definition !== lib.CandlestickSeries) return;
                         chart.range ??= { from: data.length - 200, to: data.length - 1 };
                         chart.setCandles(data);
                     },
                 }),
-                panes: () => [{ setStretchFactor: () => {} }],
-                subscribeCrosshairMove: () => {},
-                remove: () => { chart.listeners.clear(); chart.range = null; },
+                options: () => ({ handleScroll: {} }),
+                applyOptions: vi.fn(),
+                unsubscribeCrosshairMove: vi.fn(),
+                removeSeries: chart.removeSeries,
+                panes: () => [{ setStretchFactor: () => {}, getHeight: () => 400 }],
+                subscribeDblClick: (callback: NonNullable<typeof chart.doubleClick>) => { chart.doubleClick = callback; },
+                unsubscribeDblClick: () => { chart.doubleClick = undefined; },
+                subscribeCrosshairMove: (callback: NonNullable<typeof chart.crosshair>) => { chart.crosshair = callback; },
+                remove: () => { chart.listeners.clear(); chart.range = null; chart.crosshair = undefined; },
             };
         },
     };
@@ -63,27 +87,56 @@ const initial: ChartHistory<string> = { source: 'FMP', currency: 'USD', bars: ba
 const request = (fetch: ReturnType<typeof vi.fn>, index: number) => new URL(fetch.mock.calls[index][0], 'http://localhost').searchParams;
 const settleChart = () => act(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
 
-function renderChart() {
+function stubChartFetch(fetch: (url: string, options?: RequestInit) => unknown) {
+    vi.stubGlobal('fetch', (url: string, options?: RequestInit) => url.startsWith('/api/chart-earnings?')
+        ? Promise.resolve(Response.json({ events: [] }))
+        : fetch(url, options));
+}
+
+function renderChart(history = initial, symbol = 'AAPL') {
     return render(<StrictMode><NextIntlClientProvider locale="en" messages={en} timeZone="UTC">
         <FundamentalResearch analyses={[]}>
-            <StockChart symbol="AAPL" tvSymbol="NASDAQ:AAPL" scriptUrl="" history={initial} signals={[]} patterns={[]} />
+            <StockChart symbol={symbol} tvSymbol={`NASDAQ:${symbol}`} scriptUrl="" history={history} signals={[]} patterns={[]} />
         </FundamentalResearch>
     </NextIntlClientProvider></StrictMode>);
 }
 
-beforeEach(() => chart.setCandles.mockClear());
+beforeEach(() => {
+    chart.setCandles.mockClear();
+    chart.setIndicator.mockClear();
+    chart.removeSeries.mockClear();
+    chart.setPriceScale.mockClear();
+    chart.setCandleOptions.mockClear();
+    localStorage.clear();
+});
 afterEach(() => vi.unstubAllGlobals());
+
+it('loads AMZN earnings on the native timeline and keeps the release date when switching to weekly', async () => {
+    const history = { ...initial, bars: bars('2026-10-19', 20) };
+    const fetch = vi.fn().mockImplementation(() => Promise.resolve(Response.json({
+        events: [{ date:'2026-10-29', fiscalQuarter:'FY2026 Q3', epsActual:1.89 }],
+    })));
+    vi.stubGlobal('fetch', fetch);
+    renderChart(history, 'AMZN');
+    const marker = await screen.findByRole('button', { name: /Earnings report: Oct 29, 2026/ });
+    expect(marker.closest('[data-earnings-timeline]')).not.toBeNull();
+    expect(fetch.mock.calls.every(([url]) => url === '/api/chart-earnings?symbol=AMZN')).toBe(true);
+    fireEvent.click(screen.getByRole('button', { name:'1W' }));
+    fireEvent.click(await screen.findByRole('button', { name: /Earnings report: Oct 29, 2026/ }));
+    expect(screen.getByRole('tooltip').textContent).toContain('FY2026 Q3');
+});
 
 describe('scrolling into older stock chart data', () => {
     it('loads one page during a drag, preserves the current view, and shares the history with the weekly chart', async () => {
+        localStorage.setItem('openstock:chart-candle-style', 'solid');
         let deliver: (response: Response) => void = () => {};
         const first = new Promise<Response>((resolve) => { deliver = resolve; });
         const fetch = vi.fn().mockReturnValueOnce(first)
             .mockResolvedValueOnce(Response.json({ source: 'FMP', bars: [] }));
-        vi.stubGlobal('fetch', fetch);
+        stubChartFetch(fetch);
 
         renderChart();
-        await screen.findByTitle('Fit all candles');
+        await screen.findByTitle('Zoom in');
         await settleChart();
         expect(chart.range).toEqual({ from: 49, to: 142 });
         expect(fetch).not.toHaveBeenCalled();
@@ -120,16 +173,18 @@ describe('scrolling into older stock chart data', () => {
     });
 
     it('retries a failed annual page using the same oldest candle and retains the loaded bars', async () => {
+        localStorage.setItem('openstock:chart-candle-style', 'solid');
         const annual = [bar('2025-01-01'), bar('2026-01-01')];
         const fetch = vi.fn()
             .mockResolvedValueOnce(Response.json({ source: 'Yahoo Finance', bars: annual }))
             .mockResolvedValueOnce(new Response(null, { status: 502 }))
             .mockResolvedValueOnce(Response.json({ source: 'Yahoo Finance', bars: [bar('2024-01-01')] }));
-        vi.stubGlobal('fetch', fetch);
+        stubChartFetch(fetch);
 
         renderChart();
-        await screen.findByTitle('Fit all candles');
-        fireEvent.click(screen.getByRole('button', { name: '1Y' }));
+        await screen.findByTitle('Zoom in');
+        fireEvent.keyDown(screen.getByRole('button', { name: 'Interval: 1D' }), { key: 'Enter' });
+        fireEvent.click(await screen.findByRole('menuitem', { name: '1Y' }));
         await waitFor(() => expect(chart.setCandles.mock.lastCall?.[0]).toEqual(annual));
         await settleChart();
         expect(fetch).toHaveBeenCalledTimes(1);
@@ -142,5 +197,356 @@ describe('scrolling into older stock chart data', () => {
         expect(request(fetch, 1).toString()).toBe(request(fetch, 2).toString());
         expect(request(fetch, 2).get('before')).toBe('2025-01-01');
         expect(chart.range).toEqual({ from: -2, to: 3 });
+    });
+});
+
+describe('configuring stock chart indicators', () => {
+    const openIndicatorMenu = () => fireEvent.keyDown(screen.getByRole('button', { name: 'Saved indicators' }), { key: 'Enter' });
+
+    async function openSettings(name = /indicator settings:.*ema/i) {
+        openIndicatorMenu();
+        fireEvent.click(await screen.findByRole('menuitem', { name }));
+        return screen.findByRole('dialog', { name });
+    }
+
+    it('applies multiple EMA lines, replaces the defaults, and restores settings after reloading', async () => {
+        localStorage.setItem('openstock:chart-indicators', JSON.stringify(['STD;EMA']));
+        const first = renderChart();
+        await screen.findByTitle('Zoom in');
+        expect(chart.setIndicator).toHaveBeenCalledWith(expect.objectContaining({ title: 'EMA 20' }), expect.any(Array));
+        await openSettings();
+        const periods = screen.getByLabelText('EMA periods (comma separated)');
+        expect((periods as HTMLInputElement).value).toBe('20');
+        fireEvent.change(periods, { target: { value: '9, 20, 50' } });
+        chart.setIndicator.mockClear();
+        fireEvent.click(screen.getByRole('button', { name: 'Apply' }));
+        await waitFor(() => expect(chart.setIndicator.mock.calls.map(([options]) => options.title)).toEqual(['EMA 9', 'EMA 20', 'EMA 50']));
+        expect(chart.setIndicator.mock.calls.map(([, points]) => points.length)).toEqual([132, 121, 91]);
+        expect(new Set(chart.setIndicator.mock.calls.map(([options]) => options.color)).size).toBe(3);
+        expect(chart.removeSeries).toHaveBeenCalledTimes(1);
+        first.unmount();
+        chart.setIndicator.mockClear();
+
+        renderChart();
+        await screen.findByTitle('Zoom in');
+        expect(new Set(chart.setIndicator.mock.calls.map(([options]) => options.title))).toEqual(new Set(['EMA 9', 'EMA 20', 'EMA 50']));
+    });
+
+    it('does not save invalid periods and can reset the draft to defaults', async () => {
+        renderChart();
+        await screen.findByTitle('Zoom in');
+        await openSettings();
+        fireEvent.change(screen.getByLabelText('EMA periods (comma separated)'), { target: { value: '9,-1' } });
+        fireEvent.click(screen.getByRole('button', { name: 'Apply' }));
+        expect(screen.getByRole('alert').textContent).toContain('EMA periods');
+        expect(localStorage.getItem('openstock:chart-indicator-parameters')).toBeNull();
+        fireEvent.click(screen.getByRole('button', { name: 'Reset defaults' }));
+        expect((screen.getByLabelText('EMA periods (comma separated)') as HTMLInputElement).value).toBe('20');
+        fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+        await openSettings(/indicator settings: macd/i);
+        fireEvent.change(screen.getByLabelText('Fast period'), { target: { value: '30' } });
+        fireEvent.click(screen.getByRole('button', { name: 'Apply' }));
+        expect(screen.getByRole('alert').textContent).toContain('MACD fast period');
+    });
+
+    it('searches by indicator abbreviation and configures only the selected indicator without toggling it on', async () => {
+        localStorage.setItem('openstock:chart-indicator-parameters', JSON.stringify({ rsiPeriod: 25, emaPeriods: [9, 50] }));
+        renderChart();
+        await screen.findByTitle('Zoom in');
+        openIndicatorMenu();
+        const search = await screen.findByRole('searchbox', { name: 'Search indicators' });
+        await waitFor(() => expect(document.activeElement).toBe(search));
+        fireEvent.change(search, { target: { value: 'nothing here' } });
+        expect(screen.getByRole('status').textContent).toBe('No matching indicators');
+        fireEvent.change(search, { target: { value: 'eMa' } });
+        expect(screen.queryByRole('menuitemcheckbox', { name: 'RSI' })).toBeNull();
+        const ema = screen.getByRole('menuitemcheckbox', { name: /exponential ma/i });
+        fireEvent.keyDown(search, { key: 'ArrowDown' });
+        expect(document.activeElement).toBe(ema);
+        fireEvent.click(screen.getByRole('menuitem', { name: /indicator settings:.*ema/i }));
+        await screen.findByRole('dialog', { name: /indicator settings:.*ema/i });
+        expect(screen.queryByLabelText('RSI period')).toBeNull();
+        fireEvent.click(screen.getByRole('button', { name: 'Reset defaults' }));
+        fireEvent.click(screen.getByRole('button', { name: 'Apply' }));
+        expect(JSON.parse(localStorage.getItem('openstock:chart-indicator-parameters') ?? '{}'))
+            .toMatchObject({ rsiPeriod: 25, emaPeriods: [20] });
+        expect(localStorage.getItem('openstock:chart-indicators')).toBeNull();
+        openIndicatorMenu();
+        expect((await screen.findByRole('searchbox') as HTMLInputElement).value).toBe('');
+        expect(screen.getByRole('menuitemcheckbox', { name: 'RSI' })).toBeTruthy();
+    });
+
+    it('uses two opt-in, daily market breadth charts without mixing them into the stock studies', async () => {
+        const preferenceKey = 'openstock:chart-indicators';
+        const first = renderChart();
+        await screen.findByTitle('Zoom in');
+        expect(screen.queryByRole('heading', { name: /nasdaq 100 breadth/i })).toBeNull();
+        openIndicatorMenu();
+        const search = await screen.findByRole('searchbox', { name: 'Search indicators' });
+        fireEvent.change(search, { target: { value: 'ma200' } });
+        const nasdaq = screen.getByRole('menuitemcheckbox', { name: /nasdaq 100 breadth/i });
+        const sp500 = screen.getByRole('menuitemcheckbox', { name: /s&p 500 breadth/i });
+        expect(screen.queryByRole('menuitem', { name: /indicator settings/i })).toBeNull();
+        fireEvent.click(nasdaq);
+        fireEvent.click(sp500);
+        expect(JSON.parse(localStorage.getItem(preferenceKey) ?? '[]')).toEqual(['BREADTH_NDX', 'BREADTH_SPX']);
+        fireEvent.keyDown(search, { key: 'Escape' });
+        await screen.findByRole('heading', { name: /s&p 500 breadth/i });
+        expect(chart.setIndicator).not.toHaveBeenCalled();
+        const readWidgets = (root: HTMLElement) => [...root.querySelectorAll('.tradingview-widget-container script')]
+            .map((script) => JSON.parse(script.textContent ?? '{}'));
+        expect(readWidgets(first.container)).toEqual([
+            expect.objectContaining({ symbol: 'INDEX:NDTH', interval: '1D', hide_volume: true, disabled_features: ['use_localstorage_for_settings'] }),
+            expect.objectContaining({ symbol: 'INDEX:S5TH', interval: '1D', hide_volume: true, disabled_features: ['use_localstorage_for_settings'] }),
+        ]);
+        first.unmount();
+
+        const second = renderChart();
+        await screen.findByRole('heading', { name: /nasdaq 100 breadth/i });
+        expect(readWidgets(second.container)).toHaveLength(2);
+        openIndicatorMenu();
+        fireEvent.click(await screen.findByRole('menuitemcheckbox', { name: /nasdaq 100 breadth/i }));
+        expect(JSON.parse(localStorage.getItem(preferenceKey) ?? '[]')).toEqual(['BREADTH_SPX']);
+        expect(readWidgets(second.container)).toEqual([expect.objectContaining({ symbol: 'INDEX:S5TH' })]);
+    });
+});
+
+
+describe('setting the native chart price scale', () => {
+    async function openChartSettings() {
+        fireEvent.keyDown(screen.getByRole('button', { name: 'Chart settings' }), { key: 'Enter' });
+        return screen.findByRole('menu');
+    }
+
+    it('updates only the price pane, preserves chart data and zoom, and remembers the selection', async () => {
+        const first = renderChart();
+        await screen.findByTitle('Zoom in');
+        await settleChart();
+        expect(chart.setPriceScale).toHaveBeenLastCalledWith('right', 0, { mode: PriceScaleMode.Normal });
+        const range = chart.range;
+        const renders = chart.setCandles.mock.calls.length;
+        await openChartSettings();
+        fireEvent.click(screen.getByRole('menuitemradio', { name: 'Logarithmic' }));
+        expect(chart.setPriceScale).toHaveBeenLastCalledWith('right', 0, { mode: PriceScaleMode.Logarithmic });
+        expect(chart.range).toEqual(range);
+        expect(chart.setCandles.mock.calls.length).toBe(renders);
+        expect(localStorage.getItem('openstock:chart-price-scale')).toBe('logarithmic');
+        first.unmount();
+
+        renderChart();
+        await screen.findByTitle('Zoom in');
+        expect(chart.setPriceScale).toHaveBeenLastCalledWith('right', 0, { mode: PriceScaleMode.Logarithmic });
+        await openChartSettings();
+        expect(screen.getByRole('menuitemradio', { name: 'Logarithmic' }).getAttribute('aria-checked')).toBe('true');
+        fireEvent.click(screen.getByRole('menuitemradio', { name: 'Linear' }));
+        expect(chart.setPriceScale).toHaveBeenLastCalledWith('right', 0, { mode: PriceScaleMode.Normal });
+    });
+
+    it('falls back to linear for nonpositive prices without erasing the preference', async () => {
+        localStorage.setItem('openstock:chart-price-scale', 'logarithmic');
+        renderChart({ ...initial, bars: initial.bars.map((candle, index) => index ? candle : { ...candle, low: -1 }) });
+        await screen.findByTitle('Zoom in');
+        expect(chart.setPriceScale).toHaveBeenLastCalledWith('right', 0, { mode: PriceScaleMode.Normal });
+        await openChartSettings();
+        expect(screen.getByRole('menuitemradio', { name: 'Logarithmic' }).getAttribute('aria-disabled')).toBe('true');
+        expect(screen.getByText('Logarithmic scaling requires positive prices.')).toBeTruthy();
+        expect(localStorage.getItem('openstock:chart-price-scale')).toBe('logarithmic');
+    });
+});
+
+
+describe('candle change readout', () => {
+    it('shows the selected bar’s move from the previous close, not its own open', async () => {
+        const history: ChartHistory<string> = { ...initial, bars: initial.bars.slice(0, 12).map((candle, index) => ({
+            ...candle, open: 90, close: [100,108,99,99][index] ?? (index === 11 ? 102 : 100),
+        })) };
+        const view = renderChart(history);
+        await screen.findByTitle('Zoom in');
+        const surface = view.container.querySelector('[data-stock-candles]')!;
+        Object.defineProperties(surface, { clientWidth: { value: 800 }, clientHeight: { value: 500 } });
+        const change = screen.getByTitle('Change vs. previous close');
+        const move = (i: number) => act(() => chart.crosshair?.({ time: history.bars[i].time, point: { x: 80, y: 100 }, paneIndex: 0 }));
+        expect(change.textContent).toContain('+2.00%');
+        move(1);
+        expect(change.textContent).toContain('+8.00%');
+        move(2);
+        expect(change.textContent).toContain('-8.33%');
+        move(3);
+        expect(change.textContent).toContain('0.00%');
+        move(0);
+        expect(change.textContent).toContain('—');
+        act(() => chart.crosshair?.({}));
+        expect(change.textContent).toContain('+2.00%');
+    });
+});
+
+describe('historical indicator readouts', () => {
+    it('follows the crosshair, displays exactly two decimals, and does not substitute a newer value', async () => {
+        localStorage.setItem('openstock:chart-indicators', JSON.stringify(['STD;EMA']));
+        localStorage.setItem('openstock:chart-indicator-parameters', JSON.stringify({ emaPeriods: [2] }));
+        const history: ChartHistory<string> = { ...initial, bars: initial.bars.slice(0, 12).map((candle, index) => ({
+            ...candle, close: index === 2 ? 104 : 100,
+        })) };
+        const view = renderChart(history);
+        await screen.findByTitle('Zoom in');
+        const surface = view.container.querySelector('[data-stock-candles]')!;
+        Object.defineProperties(surface, { clientWidth: { value: 800 }, clientHeight: { value: 500 } });
+        const move = (index: number, x: number) => act(() => chart.crosshair?.({ time: history.bars[index].time, point: { x, y: 100 }, paneIndex: 0 }));
+        move(2, 55);
+        const tooltip = screen.getByRole('tooltip');
+        expect(tooltip.textContent).toContain(history.bars[2].time);
+        expect(tooltip.textContent).toContain('EMA 2');
+        expect(tooltip.textContent).toContain('102.67');
+        expect(tooltip.style.left).toBe('67px');
+        move(1, 85);
+        expect(tooltip.textContent).toContain('100.00');
+        expect(tooltip.style.left).toBe('97px');
+        move(0, 95);
+        expect(tooltip.textContent).toContain('—');
+        expect(tooltip.textContent).not.toContain('100.00');
+        act(() => chart.crosshair?.({}));
+        expect(screen.queryByRole('tooltip')).toBeNull();
+    });
+});
+
+describe('native candle styles', () => {
+    it('defaults to hollow candles with the previous close determining color and can restore solid candles', async () => {
+        const history: ChartHistory<string> = { ...initial, bars: [
+            { ...bar('2025-12-01'), open: 100, close: 105 },
+            { ...bar('2025-12-02'), open: 101, close: 103 },
+            { ...bar('2025-12-03'), open: 109, close: 104 },
+            { ...bar('2025-12-04'), open: 107, close: 106 },
+            { ...bar('2025-12-05'), open: 108, close: 102 },
+        ] };
+        renderChart(history);
+        await screen.findByTitle('Zoom in');
+        expect(chart.setCandleOptions).toHaveBeenLastCalledWith({ borderVisible: true });
+        expect(chart.setCandles.mock.lastCall?.[0]).toMatchObject([
+            { color: 'transparent', borderColor: '#26a69a', wickColor: '#26a69a' },
+            { color: 'transparent', borderColor: '#ef5350', wickColor: '#ef5350' },
+            { color: '#26a69a', borderColor: '#26a69a', wickColor: '#26a69a' },
+            { color: '#26a69a', borderColor: '#26a69a', wickColor: '#26a69a' },
+            { color: '#ef5350', borderColor: '#ef5350', wickColor: '#ef5350' },
+        ]);
+        fireEvent.keyDown(screen.getByRole('button', { name: 'Chart settings' }), { key: 'Enter' });
+        fireEvent.click(await screen.findByRole('menuitemradio', { name: 'Solid candles' }));
+        expect(chart.setCandleOptions).toHaveBeenLastCalledWith({ borderVisible: false });
+        expect(chart.setCandles.mock.lastCall?.[0]).toEqual(history.bars);
+        expect(localStorage.getItem('openstock:chart-candle-style')).toBe('solid');
+    });
+});
+
+describe('intraday entry', () => {
+    it('opens today from the toolbar and the selected history date from a daily candle', async () => {
+        const fetch = vi.fn().mockImplementation(() => Promise.resolve(new Response(null, { status: 404 })));
+        stubChartFetch(fetch);
+        renderChart();
+        fireEvent.click(screen.getByRole('button', { name: 'Intraday' }));
+        expect(await screen.findByRole('dialog', { name: 'AAPL · Intraday' })).toBeTruthy();
+        await waitFor(() => expect(fetch).toHaveBeenCalled());
+        expect(request(fetch, 0).get('date')).toBeNull();
+        expect(await screen.findByText(/No intraday data for this trading date/)).toBeTruthy();
+        fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+        await screen.findByTitle('Zoom in');
+        act(() => chart.doubleClick?.({ time: '2025-12-02', paneIndex: 0 }));
+        expect(await screen.findByRole('dialog', { name: 'AAPL · Intraday' })).toBeTruthy();
+        await waitFor(() => expect(fetch.mock.calls.some(([uri]) => String(uri).includes('date=2025-12-02'))).toBe(true));
+    });
+});
+
+describe('Supercharts-style chart toolbar', () => {
+    it('opens the existing symbol search and supports interval favorites without introducing replay', async () => {
+        const openSearch = vi.fn();
+        window.addEventListener('open-search', openSearch);
+        try {
+            renderChart();
+            const toolbar = await screen.findByRole('toolbar', { name: 'Chart actions' });
+            fireEvent.click(within(toolbar).getByRole('button', { name: 'Search symbol: AAPL' }));
+            expect(openSearch).toHaveBeenCalledOnce();
+            expect(within(toolbar).queryByRole('button', { name: /backtest|replay/i })).toBeNull();
+            fireEvent.keyDown(within(toolbar).getByRole('button', { name: 'Interval: 1D' }), { key: 'Enter' });
+            fireEvent.click(await screen.findByRole('menuitemcheckbox', { name: 'Toggle favorite interval: 1Y' }));
+            expect(localStorage.getItem('openstock:favorite-chart-intervals')).toBe('["1d","1w","1y"]');
+            fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape' });
+            expect(await within(toolbar).findByRole('button', { name: '1Y' })).toBeTruthy();
+        } finally {
+            window.removeEventListener('open-search', openSearch);
+        }
+    });
+
+    it('allows changing the chart type and accessing a grouped drawing tool', async () => {
+        renderChart();
+        await screen.findByTitle('Zoom in');
+        fireEvent.keyDown(screen.getByRole('button', { name: 'Chart type' }), { key: 'Enter' });
+        fireEvent.click(await screen.findByRole('menuitemradio', { name: 'Line' }));
+        await waitFor(() => expect(chart.setIndicator).toHaveBeenCalledWith(expect.objectContaining({ lineWidth: 2 }), expect.any(Array)));
+        fireEvent.keyDown(screen.getByRole('button', { name: 'Trend tools' }), { key: 'Enter' });
+        fireEvent.click(await screen.findByRole('menuitem', { name: 'Horizontal line' }));
+        expect(screen.getByRole('button', { name: 'Horizontal line' }).getAttribute('aria-pressed')).toBe('true');
+    });
+
+    it('keeps the chart pointer interactive when a drawing menu closes', async () => {
+        renderChart();
+        await screen.findByTitle('Zoom in');
+        const trigger = screen.getByRole('button', { name: 'Trend tools' });
+        fireEvent.keyDown(trigger, { key: 'Enter' });
+        const item = await screen.findByRole('menuitem', { name: 'Horizontal line' });
+        expect(document.body.style.pointerEvents).not.toBe('none');
+        expect(item.closest('[data-radix-popper-content-wrapper]')).not.toBeNull();
+        fireEvent.click(item);
+        expect(screen.queryByRole('menu')).toBeNull();
+        expect(document.querySelector('[data-radix-popper-content-wrapper]')).toBeNull();
+        expect(screen.getByRole('button', { name: 'Horizontal line' }).getAttribute('aria-pressed')).toBe('true');
+    });
+
+    it('pins a drawing shortcut without activating it or closing the menu, then restores it after reload', async () => {
+        const original = renderChart();
+        const menuTrigger = await screen.findByRole('button',{name:'Geometric shapes'});
+        fireEvent.keyDown(menuTrigger,{key:'Enter'});
+        fireEvent.click(await screen.findByRole('menuitemcheckbox',{name:'Favorite Arrow mark left'}));
+        expect(screen.getByRole('menu')).toBeTruthy();
+        expect(screen.getByRole('menuitemcheckbox',{name:'Favorite Arrow mark left'}).getAttribute('aria-checked')).toBe('true');
+        fireEvent.keyDown(screen.getByRole('menu'),{key:'Escape'});
+        const bar = await screen.findByRole('group',{name:'Favorite drawing tools'});
+        const arrow = within(bar).getByRole('button',{name:'Arrow mark left'});
+        expect(arrow.getAttribute('aria-pressed')).toBe('false');
+        fireEvent.click(arrow);
+        expect(arrow.getAttribute('aria-pressed')).toBe('true');
+        original.unmount();
+
+        renderChart();
+        await screen.findByRole('group',{name:'Favorite drawing tools'});
+        const toggle = screen.getByRole('button',{name:'Show favorite drawing tools'});
+        fireEvent.click(toggle);
+        expect(screen.queryByRole('group',{name:'Favorite drawing tools'})).toBeNull();
+        fireEvent.click(toggle);
+        fireEvent.keyDown(screen.getByRole('button',{name:'Geometric shapes'}),{key:'Enter'});
+        fireEvent.click(await screen.findByRole('menuitemcheckbox',{name:'Favorite Arrow mark left'}));
+        expect(screen.queryByRole('group',{name:'Favorite drawing tools'})).toBeNull();
+    });
+
+    it('saves and restores a chart layout for this browser', async () => {
+        renderChart();
+        await screen.findByTitle('Zoom in');
+        fireEvent.click(screen.getByRole('button', { name: '1W' }));
+        fireEvent.keyDown(screen.getByRole('button', { name: 'Layouts' }), { key: 'Enter' });
+        fireEvent.click(await screen.findByRole('menuitem', { name: 'Save to layout 2' }));
+        expect(JSON.parse(localStorage.getItem('openstock:chart-layouts') ?? '{}')['2'].interval).toBe('1w');
+        fireEvent.click(screen.getByRole('button', { name: '1D' }));
+        fireEvent.keyDown(screen.getByRole('button', { name: 'Layouts' }), { key: 'Enter' });
+        fireEvent.click(await screen.findByRole('menuitem', { name: 'Load layout 2' }));
+        expect(screen.getByRole('button', { name: '1W' }).getAttribute('aria-pressed')).toBe('true');
+    });
+
+    it('shows a benchmark rebased to the same starting bar', async () => {
+        const fetch = vi.fn().mockResolvedValue(Response.json({ source: 'FMP', bars: initial.bars.slice(0, 4) }));
+        stubChartFetch(fetch);
+        renderChart();
+        await screen.findByTitle('Zoom in');
+        fireEvent.click(screen.getByRole('button', { name: 'Compare symbol' }));
+        fireEvent.change(screen.getByRole('textbox', { name: 'Comparison symbol' }), { target: { value: 'spy' } });
+        fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Compare symbol' }));
+        expect(await screen.findByText(/Comparison: AAPL \/ SPY/)).toBeTruthy();
+        expect(request(fetch, fetch.mock.calls.length - 1).get('symbol')).toBe('SPY');
     });
 });
