@@ -27,15 +27,15 @@ describe('scheduled earnings calendar snapshots',()=>{
             ? [{date:current,symbol:'MSFT',epsActual:0,extra:'omit'},{date:'2026-11-29',symbol:'NO'},{date:current,symbol:'BAD@'}]
             : []);
         const first=await syncCalendar(collection,{now,load});
-        expect(first.published).toBe(65);
+        expect(first.published).toBe(64);
         expect(first.failures).toEqual([]);
         expect(docs.get(current)?.rows).toEqual([{date:current,symbol:'MSFT',epsActual:0}]);
-        expect(docs.get('2025-12-01')?.rows).toEqual([]);
+        expect(docs.get('2025-12-08')?.rows).toEqual([]);
         expect(docs.get('2027-02-22')?.rows).toEqual([]);
         expect(load.mock.calls.length).toBeLessThan(35);
         const second=await syncCalendar(collection,{now:()=>new Date('2026-12-04T16:00:00Z'),load});
         expect(second.published).toBe(15);
-        expect(docs.get('2025-12-01')?.refreshedAt).toEqual(now());
+        expect(docs.get('2025-12-08')?.refreshedAt).toEqual(now());
     });
 
     it('retains the last successful week when FMP fails or unexpectedly returns it empty',async()=>{

@@ -12,7 +12,7 @@ export type EarningsCalendarEvent = {
     confirmed?: boolean;
 };
 
-export const EARNINGS_CALENDAR_PAST_WEEKS = 52;
+export const EARNINGS_CALENDAR_PAST_WEEKS = 51;
 export const EARNINGS_CALENDAR_FUTURE_WEEKS = 12;
 const dayMs = 86_400_000;
 const easternCalendar = new Intl.DateTimeFormat('en-US', { timeZone:'America/New_York', year:'numeric', month:'2-digit', day:'2-digit' });

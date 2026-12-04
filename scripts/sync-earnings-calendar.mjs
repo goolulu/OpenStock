@@ -64,7 +64,7 @@ async function loadRange(from,to,load) {
 export async function syncCalendar(collection, { load=fetchCalendar, now=()=>new Date() } = {}) {
     const startedAt = now();
     const current = weekOf(eastern.format(startedAt));
-    const weeks = Array.from({length:65},(_,i)=>plus(current,(i-52)*7));
+    const weeks = Array.from({length:64},(_,i)=>plus(current,(i-51)*7));
     const existing = new Map((await collection.find({ _id:{ $in:weeks } },
         { projection:{ refreshedAt:1,rows:{ $slice:1 } } }).toArray()).map(doc=>[doc._id,doc]));
     // Start near today; old weeks need a one-time backfill, not repeated polling.

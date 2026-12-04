@@ -3,7 +3,7 @@
 The Overview earnings calendar reads a weekly event snapshot and a U.S. equity
 directory from MongoDB, with no FMP requests on the page load. Seed the event
 store with `node scripts/sync-earnings-calendar.mjs` inside the app container
-before switching traffic. It backfills the visible calendar window (52 past
+before switching traffic. It backfills the visible calendar window (51 full past
 weeks through 12 future weeks), then refreshes the previous two weeks through
 12 weeks ahead every two hours. It also retries any missing past weeks.
 Weeks are written independently and only after a successful provider response.
