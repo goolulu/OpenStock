@@ -1,0 +1,7 @@
+[Unit]
+Description=Refresh the OpenStock U.S. equity directory from FMP
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/docker exec openstock-openstock-1 node scripts/sync-us-stock-directory.mjs
+TimeoutStartSec=150
