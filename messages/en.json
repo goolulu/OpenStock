@@ -607,6 +607,7 @@
   },
   "StockChart": {
       "earnings": {
+        "openSec": "Open SEC filing",
         "title": "Earnings report",
         "epsActual": "Actual EPS",
         "epsEstimated": "Estimated EPS",

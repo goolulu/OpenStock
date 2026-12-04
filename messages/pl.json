@@ -607,6 +607,7 @@
   },
   "StockChart": {
       "earnings": {
+        "openSec": "Otwórz zgłoszenie SEC",
         "title": "Raport wyników",
         "epsActual": "Rzeczywisty EPS",
         "epsEstimated": "Prognozowany EPS",
