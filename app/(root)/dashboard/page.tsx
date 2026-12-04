@@ -4,6 +4,7 @@ import { getLocale, getTranslations } from "next-intl/server";
 import type { Messages } from "next-intl";
 import TradingViewWidget from "@/components/TradingViewWidget";
 import Panel from "@/components/Panel";
+import EarningsCalendarPanel from "@/components/EarningsCalendarPanel";
 import CnnFearGreedPanel from "@/components/CnnFearGreedPanel";
 import IndexPulse, { PulseSkeleton } from "@/components/IndexPulse";
 import { LocalizedDataFreshness } from "@/components/DataFreshness";
@@ -76,6 +77,14 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
                     <p className="p-4 text-sm text-faint" role="status">{t('fearGreed.loading')}</p>
                 </Panel>}>
                     <CnnFearGreedPanel locale={locale} />
+                </Suspense>
+            )}
+
+            {market.id === 'us' && (
+                <Suspense fallback={<Panel title={t('earningsCalendar.title')} sub={t('earningsCalendar.source')}>
+                    <p className="p-4 text-sm text-faint" role="status">{t('earningsCalendar.loading')}</p>
+                </Panel>}>
+                    <EarningsCalendarPanel />
                 </Suspense>
             )}
 
