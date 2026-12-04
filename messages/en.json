@@ -606,6 +606,27 @@
     "marketCap": "Market cap"
   },
   "StockChart": {
+      "analystEps": {
+        "source": "FMP consensus · EPS in the reporting currency",
+        "cadence": "Estimate period",
+        "annual": "Annual",
+        "quarter": "Quarterly",
+        "periodEnd": "Fiscal period ending",
+        "consensus": "Consensus EPS",
+        "low": "Low",
+        "high": "High",
+        "analysts": "Analysts",
+        "history": "Consensus revisions",
+        "observedOn": "Observed on",
+        "loading": "Loading estimates…",
+        "plan_restricted": "This period is not available on the current FMP plan. Try Annual.",
+        "not_configured": "FMP is not configured.",
+        "unavailable": "Analyst estimates are temporarily unavailable.",
+        "empty": "No analyst EPS estimates are available for this stock.",
+        "waitingHistory": "Not enough observations to show a revision chart yet.",
+        "historyUnavailable": "Snapshot history is temporarily unavailable.",
+        "method": "OpenStock saves the first observation per day when the indicator is opened. No earlier revisions are backfilled."
+      },
       "earnings": {
         "openSec": "Open SEC filing",
         "title": "Earnings report",
@@ -750,6 +771,7 @@
       "placeSecondPoint": "Select the second point."
     },
     "indicators": {
+      "analystEps": "Analyst EPS estimates",
       "obv": "OBV (On-balance volume)",
       "adx": "ADX (Average directional index)",
       "roc": "ROC (Rate of change)",
