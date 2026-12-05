@@ -1,3 +1,4 @@
+import { getMarketIndex } from '@/lib/market-indices';
 import { fetchYahooFinance } from '@/lib/services/yahoo-fetch';
 import {
     calendarChartBars, exchangeDateFormatter, fmpChartBars, fmpIntradayChartBars, isIntradayChartInterval,
@@ -60,7 +61,7 @@ const utcDate = (ms: number) => new Date(ms).toISOString().slice(0, 10);
 const fmpTimeZone = (ticker: string) => ticker.startsWith('BINANCE:') ? 'UTC' : 'America/New_York';
 
 function historySymbols(ticker: string) {
-    const fmp = toFmpSymbol(ticker);
+    const fmp = getMarketIndex(ticker) ? null : toFmpSymbol(ticker);
     const exchangeTicker = !ticker.includes(':') && formatSymbolForTradingView(ticker) !== ticker;
     const forex = /^FX:([A-Z]{6})$/.exec(ticker);
     const yahoo = normalizeYahooSymbol(ticker)
@@ -112,7 +113,9 @@ async function loadDailyHistory(ticker: string, longHistory = false): Promise<Ch
         const json = await fetchYahoo(yahoo, '1d', longHistory ? '5y' : '1y', HISTORY_TTL);
         const bars = yahooChartBars(json, limit);
         const history = longHistory ? bars.filter((bar) => bar.time >= from) : bars;
-        return history.length ? { bars: history, source: 'Yahoo Finance', currency: yahooChartCurrency(json) } : null;
+        // Do not render a single last-price observation as a historical index chart.
+        return history.length >= (getMarketIndex(ticker) ? 2 : 1)
+            ? { bars: history, source: 'Yahoo Finance', currency: yahooChartCurrency(json) } : null;
     } catch {
         return null;
     }

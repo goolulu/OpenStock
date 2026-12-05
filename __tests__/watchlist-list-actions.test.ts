@@ -71,6 +71,14 @@ describe('named list writes are scoped and atomic', () => {
         expect(findOne).not.toHaveBeenCalled();
     });
 
+    it('adds the supported index itself to the signed-in user list', async () => {
+        findOneAndUpdate.mockResolvedValueOnce({ _id: LIST_ID });
+        await expect(addSymbolToList(LIST_ID, '^ndx', 'Nasdaq 100')).resolves.toEqual({success:true});
+        const [filter, update] = findOneAndUpdate.mock.calls[0];
+        expect(filter).toMatchObject({ _id: LIST_ID, userId: USER, 'symbols.symbol': { $ne: '^NDX' } });
+        expect(update).toMatchObject({ $push: { symbols: {symbol:'^NDX',company:'Nasdaq 100'} } });
+    });
+
     it('replaces an existing symbol in place instead of duplicating it', async () => {
         findOneAndUpdate.mockResolvedValueOnce(null).mockResolvedValueOnce({ _id: LIST_ID });
 

@@ -2,6 +2,7 @@
 // Other markets retain TradingView widgets and the existing Saudi/Polish Yahoo quote fallback.
 // Chart availability is independent of the FMP subscription.
 
+import { getMarketIndex } from "@/lib/market-indices";
 import { isInternationalSymbol } from "@/lib/utils";
 
 export type MarketId = 'us' | 'in' | 'de' | 'ca' | 'au' | 'sa' | 'pl' | 'crypto' | 'fx';
@@ -174,6 +175,7 @@ export const marketForCountry = (country?: string | null): MarketId => COUNTRY_M
 // Native quote and alert scope: US listings and supported USD crypto references.
 export const hasFmpQuotes = (symbol: string) => {
     const upper = symbol.toUpperCase();
+    if (getMarketIndex(upper)) return false;
     if (upper.startsWith('BINANCE:')) return /^BINANCE:[A-Z0-9]{2,15}USDT$/.test(upper);
     return /^[A-Z0-9][A-Z0-9.&-]{0,24}$/.test(upper) && !isInternationalSymbol(upper);
 };

@@ -156,7 +156,7 @@ export default function SearchCommand({ initialStocks }: { initialStocks: StockW
                         {displayStocks?.map((stock) => (
                             <li key={stock.symbol} className={cn('search-item', listTarget && 'flex items-center gap-1 pe-2')}>
                                 <Link
-                                    href={`/stocks/${stock.symbol}`}
+                                    href={`/stocks/${encodeURIComponent(stock.symbol)}`}
                                     onClick={(e) => {
                                         // In list mode the row files the stock instead of navigating:
                                         // the prompt says "add", and the row is the biggest target.

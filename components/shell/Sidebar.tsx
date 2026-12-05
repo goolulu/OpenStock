@@ -67,9 +67,9 @@ const Sidebar = ({ user, watchlist }: SidebarProps) => {
                         {watchlist.map(({ symbol, company }) => (
                             <li key={symbol}>
                                 <Link
-                                    href={`/stocks/${symbol}`}
+                                    href={`/stocks/${encodeURIComponent(symbol)}`}
                                     title={company}
-                                    className={cn('side-item h-8 font-medium', pathname === `/stocks/${symbol}` && 'is-active')}
+                                    className={cn('side-item h-8 font-medium', pathname === `/stocks/${encodeURIComponent(symbol)}` && 'is-active')}
                                 >
                                     <span className="mono min-w-14 max-w-24 shrink-0 truncate text-[12.5px] font-semibold text-foreground">{symbol}</span>
                                     {company !== symbol && <span dir="auto" className="truncate text-[12.5px] text-faint">{company}</span>}

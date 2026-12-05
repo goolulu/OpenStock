@@ -60,7 +60,7 @@ export default async function NamedListTable({
                         return (
                         <tr key={row.symbol}>
                             <td className="max-w-[320px]">
-                                <Link href={`/stocks/${row.symbol}`} className="group flex items-center gap-3">
+                                <Link href={`/stocks/${encodeURIComponent(row.symbol)}`} className="group flex items-center gap-3">
                                     {row.logo ? (
                                         <span className="logo-well @max-[560px]:hidden"><img src={row.logo} alt="" className="size-full object-contain p-1" /></span>
                                     ) : (

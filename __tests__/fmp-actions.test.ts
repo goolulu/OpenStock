@@ -76,6 +76,24 @@ describe('FMP consumers over simulated HTTP', () => {
         expect(await searchStocks('AAPL')).toEqual([]);
         expect(requests).toHaveLength(0);
     });
+    it('finds named indices independently of a vendor key and still enforces authentication', async () => {
+        const actions = await import('@/lib/actions/fmp.actions');
+        vi.stubEnv('FMP_API_KEY','');
+        expect((await actions.searchStocks('标普500'))[0]).toMatchObject({symbol:'^GSPC',name:'S&P 500',type:'Index'});
+        expect((await actions.searchStocks('指数')).length).toBe(25);
+        mocks.session.mockResolvedValue(null);
+        expect(await actions.searchStocks('^NDX')).toEqual([]);
+        expect(requests).toHaveLength(0);
+    });
+    it('retains the index name and uses its own quote, never an ETF', async () => {
+        const actions = await import('@/lib/actions/fmp.actions');
+        mocks.yahoo.mockResolvedValue({'^NDX':{price:25000,change:100,changePercent:.4,currency:'USD',name:'vendor'}});
+        expect(await actions.getWatchlistData(['^NDX','^GSPC'])).toMatchObject([
+            {symbol:'^NDX',name:'Nasdaq 100',price:25000},{symbol:'^GSPC',name:'S&P 500',price:undefined},
+        ]);
+        expect(mocks.yahoo).toHaveBeenCalledWith(['^NDX','^GSPC']);
+        expect(requests).toHaveLength(0);
+    });
     it('merges deduplicated search results up to 15 and tolerates one endpoint failing', async () => {
         handler = (url, res) => json(res, url.pathname.endsWith('search-name')
             ? [{ symbol: 'S0', name: 'duplicate' }, ...Array.from({ length: 20 }, (_, n) => ({ symbol: `S${n + 1}`, name: `Stock ${n}` }))]
