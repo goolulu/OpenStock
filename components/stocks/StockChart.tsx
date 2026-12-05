@@ -1,7 +1,7 @@
 'use client';
 
 import { groupEarningsEvents, type ChartEarningsEvent } from '@/lib/chart-earnings';
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import dynamic from "next/dynamic";
 import { Activity, Bell, Camera, CandlestickChart, ChevronDown, LayoutGrid, Maximize2, Minimize2, Plus, Redo2, Search, Settings, Star, Undo2 } from "lucide-react";
 import { useLocale, useTranslations } from "next-intl";
@@ -24,6 +24,8 @@ import ChartCompare from "@/components/stocks/ChartCompare";
 import CreateAlertModal from "@/components/watchlist/CreateAlertModal";
 import { hasFmpCompanyData, hasFmpQuotes } from "@/lib/markets";
 import IntradaySession, { intradayTitle } from "@/components/stocks/IntradaySession";
+import OptionChainPanel from "@/components/stocks/OptionChainPanel";
+import { isOptionUnderlying } from "@/lib/option-chain";
 import IndicatorSettings, { type IndicatorSettingsName } from "@/components/stocks/IndicatorSettings";
 import { DEFAULT_INDICATOR_PARAMETERS, normalizeIndicatorParameters, type IndicatorParameters } from "@/lib/chart-indicator-parameters";
 import ExternalStudyPanels from "@/components/stocks/ExternalStudyPanels";
@@ -195,6 +197,11 @@ export default function StockChart({ symbol, tvSymbol, scriptUrl, history, signa
         }
     };
     const [intradayDate, setIntradayDate] = useState<string | null>(null);
+    const chainText = useTranslations('OptionChain');
+    const [optionChainOpen, setOptionChainOpen] = useState(false);
+    const optionChainId = useId();
+    const chainTrigger = useRef<HTMLButtonElement>(null);
+    const canShowOptions = isOptionUnderlying(symbol) && hasFmpQuotes(symbol);
     const intradayTrigger = useRef<HTMLButtonElement>(null);
     const [interval, setInterval] = useState<ChartInterval>('1d');
     const [extraHistory, setExtraHistory] = useState<Partial<Record<ExtraChartInterval, HistoryResult>>>({});
@@ -619,6 +626,12 @@ export default function StockChart({ symbol, tvSymbol, scriptUrl, history, signa
                             className="btn btn-ghost h-8 shrink-0 px-2 text-[13px]" onClick={() => setIntradayDate('')}>
                             {intradayTitle(locale)}
                         </button>
+                        {canShowOptions && !fullscreen && <button ref={chainTrigger} type="button"
+                            aria-expanded={optionChainOpen} aria-controls={optionChainOpen ? optionChainId : undefined}
+                            className="btn btn-ghost h-8 shrink-0 px-2 text-[13px] aria-expanded:bg-brand-soft"
+                            onClick={() => setOptionChainOpen(open => !open)}>
+                            {chainText('title')}
+                        </button>}
                         {bars && hasFmpQuotes(symbol) && <CreateAlertModal symbol={symbol} currentPrice={bars.at(-1)?.close}
                             currency={chartCurrency} container={fullscreen ? frame.current : undefined}>
                             <button type="button" className="icon-btn" aria-label={symbolToolbar('setAlert')} title={symbolToolbar('setAlert')}>
@@ -775,6 +788,9 @@ export default function StockChart({ symbol, tvSymbol, scriptUrl, history, signa
                     {!bars && <FundamentalEventPreview />}
                 </div>
             </Panel>
+            {canShowOptions && optionChainOpen && !fullscreen && <OptionChainPanel key={symbol} id={optionChainId}
+                symbol={symbol} anchor={daily?.at(-1)?.close}
+                close={() => { setOptionChainOpen(false); chainTrigger.current?.focus(); }} />}
             {[...new Set(activeExternal.map(study=>study.group))].map(group => (
                 <ExternalStudyPanels key={group+':'+(group === 'dow' ? 'DJI' : symbol)} symbol={symbol} group={group}
                     studies={activeExternal.filter(study=>study.group === group)} />
