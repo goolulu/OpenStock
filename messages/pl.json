@@ -377,6 +377,7 @@
     },
     "title": "Rynki",
     "pulseTitle": "Puls",
+    "pulseSubYahooNative": "Wspólne notowania z Yahoo Finance",
     "pulseSubFMP": "Wspólne notowania z FMP",
     "pulseSubYahoo": "Opóźnione notowania z serwisu Yahoo Finance",
     "moversTitle": "Największe zmiany",
@@ -399,7 +400,7 @@
     "closedNow": "Teraz zamknięty"
   },
   "MarketData": {
-    "cryptoReference": "FMP · cena referencyjna w USD"
+    "cryptoReference": "Cena referencyjna w USD"
   },
   "PulseTile": {
     "vsPrevClose": "{change} vs poprz. zamknięcie",
@@ -480,7 +481,7 @@
       "text": "Zresetuj hasło: {url}"
     },
     "stockAlert": {
-      "cryptoReference": "FMP · cena referencyjna w USD",
+      "cryptoReference": "Cena referencyjna w USD",
       "subjectAbove": "🔔 Alert cenowy: {symbol} powyżej {target}",
       "subjectBelow": "🔔 Alert cenowy: {symbol} poniżej {target}",
       "textAbove": "{symbol} kosztuje teraz {price}, powyżej twojego progu {target}.",

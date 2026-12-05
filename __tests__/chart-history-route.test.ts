@@ -18,6 +18,7 @@ const request = (interval: string, before: string | number, source = 'FMP', symb
 );
 
 beforeEach(() => {
+    vi.stubEnv('OPENSTOCK_MARKET_PRICE_SOURCE','fmp');
     vi.resetAllMocks();
     vi.spyOn(Date, 'now').mockReturnValue(Date.parse('2026-12-02T12:00:00Z'));
     mocks.session.mockResolvedValue({ user: { id: 'owner' } });
@@ -28,6 +29,7 @@ beforeEach(() => {
 afterEach(() => {
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
 });
 
 describe('earlier chart history', () => {

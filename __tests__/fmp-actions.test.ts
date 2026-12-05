@@ -13,6 +13,7 @@ const news = (symbol: string, n: number, url = `https://news.example/${symbol}/$
 
 beforeEach(async () => {
     vi.resetModules();
+    vi.stubEnv('OPENSTOCK_MARKET_PRICE_SOURCE','fmp');
     mocks.session.mockResolvedValue({ user: { id: 'owner' } });
     mocks.yahoo.mockReset().mockResolvedValue({});
     requests = [];

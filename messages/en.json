@@ -378,6 +378,7 @@
     "title": "Markets",
     "sub": "{market} · {status, select, open {open now} other {closed now}} · {feed, select, live {live data} delayed {delayed data} other {end of day data}}",
     "pulseTitle": "Pulse",
+    "pulseSubYahooNative": "Our shared quotes via Yahoo Finance",
     "pulseSubFMP": "Our shared quotes via FMP",
     "pulseSubYahoo": "Delayed quotes via Yahoo Finance",
     "pulseSubTradingView": "{feed, select, live {Live quotes via TradingView} delayed {Delayed quotes via TradingView} other {End of day quotes via TradingView}}",
@@ -399,7 +400,7 @@
     "closedNow": "Closed now"
   },
   "MarketData": {
-    "cryptoReference": "FMP · USD reference price"
+    "cryptoReference": "USD reference price"
   },
   "PulseTile": {
     "vsPrevClose": "{change} vs prev close",
@@ -480,7 +481,7 @@
       "text": "Reset your password: {url}"
     },
     "stockAlert": {
-      "cryptoReference": "FMP · USD reference price",
+      "cryptoReference": "USD reference price",
       "subjectAbove": "🔔 Price Alert: {symbol} is above {target}",
       "subjectBelow": "🔔 Price Alert: {symbol} is below {target}",
       "textAbove": "{symbol} is now {price}, above your target of {target}.",

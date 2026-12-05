@@ -3,6 +3,8 @@
 import { cache } from 'react';
 import { POPULAR_STOCKS } from '@/lib/constants';
 import { getMarketIndex, searchMarketIndices, isExactIndexQuery, isIndexCategoryQuery } from '@/lib/market-indices';
+import { getYahooMarketQuote } from '@/lib/services/yahoo-market-quote';
+import { usesYahooMarketPrices } from '@/lib/services/market-price-source';
 import { QUOTE_TTL_SECONDS } from '@/lib/market-data';
 import { hasFmpCompanyData, hasFmpQuotes } from '@/lib/markets';
 import { getYahooDailyQuotes } from '@/lib/actions/yahoo.actions';
@@ -21,6 +23,9 @@ const logFailure = (what: string, symbol: string, error: unknown) => {
 };
 
 export async function getQuote(symbol: string, revalidateSeconds = 0) {
+    if (usesYahooMarketPrices()) {
+        return hasFmpQuotes(symbol) || getMarketIndex(symbol) ? getYahooMarketQuote(symbol,revalidateSeconds) : null;
+    }
     const providerSymbol = toFmpSymbol(symbol);
     if (!providerSymbol || !hasFmpQuotes(symbol)) return null;
     try {
@@ -59,6 +64,7 @@ export async function getTradingViewExchange(symbol: string): Promise<string | n
     const popular = POPULAR_STOCKS.find((stock) => stock.symbol === symbol);
     if (popular) return tradingViewExchangeForFmp(popular.exchange);
     // ETF profiles can be unavailable on some plans; quote also includes its exchange.
+    if (usesYahooMarketPrices()) return null;
     const quote = await getQuote(symbol, QUOTE_TTL_SECONDS);
     return tradingViewExchangeForFmp(quote?.exchange);
 }

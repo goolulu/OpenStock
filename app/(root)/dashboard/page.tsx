@@ -6,6 +6,7 @@ import TradingViewWidget from "@/components/TradingViewWidget";
 import Panel from "@/components/Panel";
 import EarningsCalendarPanel from "@/components/EarningsCalendarPanel";
 import CnnFearGreedPanel from "@/components/CnnFearGreedPanel";
+import { usesYahooMarketPrices } from "@/lib/services/market-price-source";
 import IndexPulse, { PulseSkeleton } from "@/components/IndexPulse";
 import { LocalizedDataFreshness } from "@/components/DataFreshness";
 import MarketSwitcher from "@/components/MarketSwitcher";
@@ -40,7 +41,7 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
     const expandLabels = { fullScreen: tw('fullScreen'), exitFullScreen: tw('exitFullScreen'), exitFullScreenHint: tw('exitFullScreenHint') };
     const open = isMarketOpen(market);
     const native = market.pulse.some((p) => p.fmp);
-    const pulseSub = native ? t('pulseSubFMP') : market.yahoo ? t('pulseSubYahoo') : t('pulseSubTradingView', { feed });
+    const pulseSub = native ? t(usesYahooMarketPrices() ? 'pulseSubYahooNative' : 'pulseSubFMP') : market.yahoo ? t('pulseSubYahoo') : t('pulseSubTradingView', { feed });
     const heatmap = market.heatmap === 'stocks'
         ? { script: 'stock-heatmap.js', config: { ...STOCK_HEATMAP_CONFIG, locale }, title: t('stockHeatmapTitle') }
         : market.heatmap === 'crypto'

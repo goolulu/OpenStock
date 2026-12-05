@@ -155,7 +155,7 @@ export const sendStockAlertEmail = async (
         }
 
         const isUpper = condition === 'ABOVE';
-        // FMP crypto reference prices and native US quotes are denominated in USD.
+        // Crypto reference prices and native US quotes are denominated in USD.
         const money = (value: number) => formatPrice(value);
         const { lang, t } = await getEmailTranslator(locale);
         const dir = isUpper ? 'Above' : 'Below';

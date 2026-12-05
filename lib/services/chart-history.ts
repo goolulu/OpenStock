@@ -1,4 +1,5 @@
 import { getMarketIndex } from '@/lib/market-indices';
+import { usesYahooMarketPrices } from '@/lib/services/market-price-source';
 import { fetchYahooFinance } from '@/lib/services/yahoo-fetch';
 import {
     calendarChartBars, exchangeDateFormatter, fmpChartBars, fmpIntradayChartBars, isIntradayChartInterval,
@@ -61,7 +62,7 @@ const utcDate = (ms: number) => new Date(ms).toISOString().slice(0, 10);
 const fmpTimeZone = (ticker: string) => ticker.startsWith('BINANCE:') ? 'UTC' : 'America/New_York';
 
 function historySymbols(ticker: string) {
-    const fmp = getMarketIndex(ticker) ? null : toFmpSymbol(ticker);
+    const fmp = usesYahooMarketPrices() || getMarketIndex(ticker) ? null : toFmpSymbol(ticker);
     const exchangeTicker = !ticker.includes(':') && formatSymbolForTradingView(ticker) !== ticker;
     const forex = /^FX:([A-Z]{6})$/.exec(ticker);
     const yahoo = normalizeYahooSymbol(ticker)

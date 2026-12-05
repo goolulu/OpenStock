@@ -13,7 +13,7 @@ import { getQuote } from '@/lib/actions/fmp.actions';
 // A ticker (AAPL, BRK.B) or a Binance pair. Anything else, including markup, is rejected:
 // the symbol ends up in alert emails.
 const CONDITIONS = ['ABOVE', 'BELOW'];
-// The checker re-prices every active alert's symbol through FMP every 5 minutes
+// The checker re-prices every active alert's symbol using the configured source every 5 minutes
 
 // Create a new alert. Server actions take untrusted input, so only validated fields are stored.
 export async function createAlert(params: {
@@ -53,7 +53,7 @@ export async function createAlert(params: {
         const average = sma(daily.closes, params.smaPeriod!);
         if (average === null) return { error: 'notEnoughHistory' as const };
         // The side comes from the same FMP quote the checker compares, so the two can't disagree about which
-        // side the price starts on; Yahoo's price (up to an hour old) only when FMP has none
+        // side the price starts on; Yahoo's price (up to an hour old) only when the current quote is unavailable
         const price = quote?.c && quote.c > 0 ? quote.c : daily.price;
         smaFields = { target: 'SMA', smaPeriod: params.smaPeriod, targetPrice: average, lastSide: price ? sideOf(price, average) ?? undefined : undefined };
     }
