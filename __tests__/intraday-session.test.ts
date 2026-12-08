@@ -21,6 +21,7 @@ const yahoo = (times: string[]) => Response.json({ chart: { result: [{
 }] } });
 
 beforeEach(() => {
+    vi.stubEnv('OPENSTOCK_MARKET_PRICE_SOURCE','fmp');
     vi.resetAllMocks();
     vi.spyOn(Date, 'now').mockReturnValue(Date.parse('2026-12-03T02:35:00Z'));
     mocks.session.mockResolvedValue({ user: { id: 'owner' } });

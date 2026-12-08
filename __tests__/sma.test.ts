@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { closesFromChart, getDailyCloses, hasCrossed, isSmaPeriod, sideOf, sma, yahooChartSymbol } from '@/lib/sma';
+import { getDailyCloses } from '@/lib/services/sma-history';
+import { closesFromChart, hasCrossed, isSmaPeriod, sideOf, sma, yahooChartSymbol } from '@/lib/sma';
 
 describe('sma', () => {
     it('averages the last N closes', () => {

@@ -1,0 +1,7 @@
+[Unit]
+Description=Refresh the OpenStock earnings calendar from FMP
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/sg docker -c "/usr/bin/docker exec openstock-openstock-1 node scripts/sync-earnings-calendar.mjs"
+TimeoutStartSec=600

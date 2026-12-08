@@ -2,6 +2,8 @@
 // embeds and outside our native FMP quote scope; Warsaw (GPW, .WA) renders in embeds but only end of day, where Yahoo is ~15 minutes delayed.
 // Pure functions, covered by tests; the network call lives in lib/actions/yahoo.actions.ts.
 
+import { getMarketIndex } from '@/lib/market-indices';
+
 type YahooExchange = { suffix: string; currency: string; ticker: RegExp; indices: Record<string, string> };
 
 // TradingView prefix -> Yahoo suffix, trading currency, the shape of a ticker, and index tickers with their Yahoo symbols
@@ -16,7 +18,7 @@ const INDEX_SYMBOLS = new Set(Object.values(YAHOO_EXCHANGES).flatMap((ex) => Obj
 // Indices: "TADAWUL:TASI" -> "^TASI.SR", "GPW:WIG20" -> "WIG20.WA". Anything else -> null.
 export function normalizeYahooSymbol(symbol: string): string | null {
     const upper = (symbol || '').trim().toUpperCase();
-    if (INDEX_SYMBOLS.has(upper)) return upper;
+    if (getMarketIndex(upper) || INDEX_SYMBOLS.has(upper)) return upper;
     for (const [prefix, ex] of Object.entries(YAHOO_EXCHANGES)) {
         const ticker = upper.startsWith(`${prefix}:`) ? upper.slice(prefix.length + 1)
             : upper.endsWith(`.${ex.suffix}`) ? upper.slice(0, -(ex.suffix.length + 1))

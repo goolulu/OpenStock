@@ -324,6 +324,40 @@
     "submitting": "Changing"
   },
   "Dashboard": {
+      "earningsCalendar": {
+        "partial": "Some U.S. listing data is unavailable. Results and counts may be incomplete.",
+        "emptyPartial": "No matching reports in currently available data.",
+        "title": "Earnings Calendar",
+        "source": "U.S. equities · Eastern Time · FMP",
+        "filter": "Filter earnings",
+        "all": "All stocks",
+        "watchlist": "Watchlist",
+        "watchlistUnavailable": "Watchlist unavailable",
+        "previous": "Previous week",
+        "next": "Next week",
+        "today": "Today",
+        "days": "Trading dates",
+        "reports": "{count, plural, one {# report} other {# reports}}",
+        "loading": "Loading earnings…",
+        "unavailable": "Earnings data is unavailable.",
+        "not_synced": "This week’s earnings data has not synced yet.",
+        "retry": "Retry",
+        "empty": "No reports for this date.",
+        "emptyWatchlist": "No watchlist reports for this date.",
+        "symbol": "Symbol",
+        "company": "Company",
+        "session": "Session",
+        "eps": "EPS est.",
+        "status": "Status",
+        "beforeOpen": "Before open",
+        "afterClose": "After close",
+        "duringMarket": "During market",
+        "reported": "Reported",
+        "confirmed": "Confirmed",
+        "upcoming": "Upcoming",
+        "noActuals": "No actuals",
+        "showMore": "Show more ({remaining})"
+      },
     "fearGreed": {
       "title": "CNN Fear & Greed Index",
       "source": "U.S. stock market sentiment · CNN Business",
@@ -344,6 +378,7 @@
     "title": "Markets",
     "sub": "{market} · {status, select, open {open now} other {closed now}} · {feed, select, live {live data} delayed {delayed data} other {end of day data}}",
     "pulseTitle": "Pulse",
+    "pulseSubYahooNative": "Our shared quotes via Yahoo Finance",
     "pulseSubFMP": "Our shared quotes via FMP",
     "pulseSubYahoo": "Delayed quotes via Yahoo Finance",
     "pulseSubTradingView": "{feed, select, live {Live quotes via TradingView} delayed {Delayed quotes via TradingView} other {End of day quotes via TradingView}}",
@@ -365,7 +400,7 @@
     "closedNow": "Closed now"
   },
   "MarketData": {
-    "cryptoReference": "FMP · USD reference price"
+    "cryptoReference": "USD reference price"
   },
   "PulseTile": {
     "vsPrevClose": "{change} vs prev close",
@@ -446,7 +481,7 @@
       "text": "Reset your password: {url}"
     },
     "stockAlert": {
-      "cryptoReference": "FMP · USD reference price",
+      "cryptoReference": "USD reference price",
       "subjectAbove": "🔔 Price Alert: {symbol} is above {target}",
       "subjectBelow": "🔔 Price Alert: {symbol} is below {target}",
       "textAbove": "{symbol} is now {price}, above your target of {target}.",
@@ -512,13 +547,13 @@
   "SearchCommand": {
     "dialogTitle": "Command Palette",
     "dialogDescription": "Search for a command to run...",
-    "placeholder": "Search by company or symbol",
+    "placeholder": "Search companies, indices, or symbols",
     "searching": "Searching",
     "noMatch": "Nothing matches “{query}”",
     "noStocks": "No stocks available",
     "results": "Results",
     "popular": "Popular",
-    "listPlaceholder": "Add a stock to “{list}”",
+    "listPlaceholder": "Add a symbol to “{list}”",
     "addingTo": "Adding to <name>{list}</name>",
     "addedToList": "{symbol} added to “{list}”",
     "addFailed": "Couldn’t add the symbol",

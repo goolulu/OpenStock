@@ -324,6 +324,40 @@
     "submitting": "Zmienianie…"
   },
   "Dashboard": {
+      "earningsCalendar": {
+        "partial": "Część danych o spółkach z USA jest niedostępna. Wyniki i liczby mogą być niepełne.",
+        "emptyPartial": "Brak pasujących raportów w dostępnych danych.",
+        "title": "Kalendarz wyników",
+        "source": "Akcje USA · czas wschodni · FMP",
+        "filter": "Filtruj wyniki",
+        "all": "Wszystkie akcje",
+        "watchlist": "Obserwowane",
+        "watchlistUnavailable": "Lista obserwowanych niedostępna",
+        "previous": "Poprzedni tydzień",
+        "next": "Następny tydzień",
+        "today": "Dzisiaj",
+        "days": "Dni sesyjne",
+        "reports": "{count, plural, one {# raport} few {# raporty} other {# raportów}}",
+        "loading": "Wczytywanie wyników…",
+        "unavailable": "Dane o wynikach są niedostępne.",
+        "not_synced": "Dane o wynikach za ten tydzień nie zostały jeszcze zsynchronizowane.",
+        "retry": "Spróbuj ponownie",
+        "empty": "Brak raportów dla tej daty.",
+        "emptyWatchlist": "Brak raportów obserwowanych spółek dla tej daty.",
+        "symbol": "Symbol",
+        "company": "Spółka",
+        "session": "Sesja",
+        "eps": "Prognoza EPS",
+        "status": "Status",
+        "beforeOpen": "Przed otwarciem",
+        "afterClose": "Po zamknięciu",
+        "duringMarket": "Podczas sesji",
+        "reported": "Opublikowano",
+        "confirmed": "Potwierdzono",
+        "upcoming": "Nadchodzące",
+        "noActuals": "Brak wyników",
+        "showMore": "Pokaż więcej ({remaining})"
+      },
     "fearGreed": {
       "title": "Indeks strachu i chciwości CNN",
       "source": "Nastroje na rynku akcji USA · CNN Business",
@@ -343,6 +377,7 @@
     },
     "title": "Rynki",
     "pulseTitle": "Puls",
+    "pulseSubYahooNative": "Wspólne notowania z Yahoo Finance",
     "pulseSubFMP": "Wspólne notowania z FMP",
     "pulseSubYahoo": "Opóźnione notowania z serwisu Yahoo Finance",
     "moversTitle": "Największe zmiany",
@@ -365,7 +400,7 @@
     "closedNow": "Teraz zamknięty"
   },
   "MarketData": {
-    "cryptoReference": "FMP · cena referencyjna w USD"
+    "cryptoReference": "Cena referencyjna w USD"
   },
   "PulseTile": {
     "vsPrevClose": "{change} vs poprz. zamknięcie",
@@ -446,7 +481,7 @@
       "text": "Zresetuj hasło: {url}"
     },
     "stockAlert": {
-      "cryptoReference": "FMP · cena referencyjna w USD",
+      "cryptoReference": "Cena referencyjna w USD",
       "subjectAbove": "🔔 Alert cenowy: {symbol} powyżej {target}",
       "subjectBelow": "🔔 Alert cenowy: {symbol} poniżej {target}",
       "textAbove": "{symbol} kosztuje teraz {price}, powyżej twojego progu {target}.",
@@ -511,14 +546,14 @@
   },
   "SearchCommand": {
     "dialogTitle": "Szukaj akcji",
-    "dialogDescription": "Szukaj po nazwie firmy lub symbolu",
-    "placeholder": "Szukaj po nazwie firmy lub symbolu",
+    "dialogDescription": "Szukaj spółek, indeksów lub symboli",
+    "placeholder": "Szukaj spółek, indeksów lub symboli",
     "searching": "Szukanie…",
     "noMatch": "Brak wyników dla „{query}”",
     "noStocks": "Brak dostępnych akcji",
     "results": "Wyniki",
     "popular": "Popularne",
-    "listPlaceholder": "Dodaj akcję do listy „{list}”",
+    "listPlaceholder": "Dodaj symbol do listy „{list}”",
     "addingTo": "Dodawanie do listy <name>{list}</name>",
     "addedToList": "Dodano {symbol} do listy „{list}”",
     "addFailed": "Nie udało się dodać symbolu",

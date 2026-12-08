@@ -21,9 +21,9 @@ vi.mock('@/lib/actions/fmp.actions', () => ({
 }));
 
 const getDailyCloses = vi.fn();
+vi.mock('@/lib/services/sma-history', () => ({ getDailyCloses: (...args: unknown[]) => getDailyCloses(...args) }));
 vi.mock('@/lib/sma', async (importOriginal) => ({
     ...(await importOriginal<typeof import('@/lib/sma')>()),
-    getDailyCloses: (...args: unknown[]) => getDailyCloses(...args),
 }));
 
 let stored: Record<string, unknown>[] = [];

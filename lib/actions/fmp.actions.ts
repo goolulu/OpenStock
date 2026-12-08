@@ -2,6 +2,9 @@
 
 import { cache } from 'react';
 import { POPULAR_STOCKS } from '@/lib/constants';
+import { getMarketIndex, searchMarketIndices, isExactIndexQuery, isIndexCategoryQuery } from '@/lib/market-indices';
+import { getYahooMarketQuote } from '@/lib/services/yahoo-market-quote';
+import { usesYahooMarketPrices } from '@/lib/services/market-price-source';
 import { QUOTE_TTL_SECONDS } from '@/lib/market-data';
 import { hasFmpCompanyData, hasFmpQuotes } from '@/lib/markets';
 import { getYahooDailyQuotes } from '@/lib/actions/yahoo.actions';
@@ -20,6 +23,9 @@ const logFailure = (what: string, symbol: string, error: unknown) => {
 };
 
 export async function getQuote(symbol: string, revalidateSeconds = 0) {
+    if (usesYahooMarketPrices()) {
+        return hasFmpQuotes(symbol) || getMarketIndex(symbol) ? getYahooMarketQuote(symbol,revalidateSeconds) : null;
+    }
     const providerSymbol = toFmpSymbol(symbol);
     if (!providerSymbol || !hasFmpQuotes(symbol)) return null;
     try {
@@ -58,6 +64,7 @@ export async function getTradingViewExchange(symbol: string): Promise<string | n
     const popular = POPULAR_STOCKS.find((stock) => stock.symbol === symbol);
     if (popular) return tradingViewExchangeForFmp(popular.exchange);
     // ETF profiles can be unavailable on some plans; quote also includes its exchange.
+    if (usesYahooMarketPrices()) return null;
     const quote = await getQuote(symbol, QUOTE_TTL_SECONDS);
     return tradingViewExchangeForFmp(quote?.exchange);
 }
@@ -80,10 +87,12 @@ export async function getWatchlistData(symbols: string[]) {
     const yahoo = await getYahooDailyQuotes(symbols.filter(isYahooSymbol));
     return Promise.all(symbols.map(async (symbol) => {
         const daily = yahoo[symbol];
+        const index = getMarketIndex(symbol);
         if (daily) return {
             symbol, price: daily.price, change: daily.change, changePercent: daily.changePercent,
-            currency: daily.currency, name: daily.name || symbol, logo: undefined, marketCap: undefined, peRatio: 0,
+            currency: daily.currency, name: index?.name || daily.name || symbol, logo: undefined, marketCap: undefined, peRatio: 0,
         };
+        if (index) return { symbol, price: undefined, change: undefined, changePercent: undefined, currency: undefined, name: index.name, logo: undefined, marketCap: undefined, peRatio: 0 };
         const [quote, profile] = await Promise.all([
             getQuote(symbol, QUOTE_TTL_SECONDS), getCompanyProfile(symbol),
         ]);
@@ -138,27 +147,31 @@ export const searchStocks = cache(async (query?: string): Promise<StockWithWatch
     if (!trimmed) return POPULAR_STOCKS.map(({ symbol, name, exchange }) => ({
         symbol, name, exchange, type: 'Stock', isInWatchlist: false,
     })).slice(0, 15);
-    if (trimmed.length > 80 || !hasFmpKey() || !(await getSession())?.user) return [];
+    if (trimmed.length > 80 || !(await getSession())?.user) return [];
+    const indices = searchMarketIndices(trimmed);
+    const indexMatches = indices.map(({symbol,name,market})=>({symbol,name,exchange:market,type:'Index',isInWatchlist:false}));
+    if (!hasFmpKey() || isIndexCategoryQuery(trimmed) || (indices.length===1 && isExactIndexQuery(trimmed,indices[0]))) return indexMatches;
     try {
         const params = { query: toFmpSymbol(trimmed) || trimmed, limit: '15' };
         const [bySymbol, byName] = await Promise.allSettled([
             fetchFmp<FmpSearchResult>('search-symbol', params, 1800),
             fetchFmp<FmpSearchResult>('search-name', { query: trimmed, limit: '15' }, 1800),
         ]);
-        const seen = new Set<string>();
-        return [bySymbol, byName].flatMap((result) => result.status === 'fulfilled' ? result.value : [])
+        const seen = new Set(indexMatches.map(row=>row.symbol));
+        const stocks = [bySymbol, byName].flatMap((result) => result.status === 'fulfilled' ? result.value : [])
             .filter((row) => {
                 if (typeof row?.symbol !== 'string' || !row.symbol.trim()) return false;
                 const symbol = fromFmpSymbol(row.symbol, row.exchange);
-                if (seen.has(symbol)) return false;
+                if (symbol.startsWith('^') || getMarketIndex(symbol) || seen.has(symbol)) return false;
                 seen.add(symbol);
                 return true;
             }).slice(0, 15).map((row) => ({
                 symbol: fromFmpSymbol(row.symbol!, row.exchange), name: row.name || row.symbol!,
                 exchange: row.exchange || row.exchangeFullName || '', type: 'Stock', isInWatchlist: false,
             }));
+        return [...indexMatches,...stocks].slice(0,15);
     } catch (error) {
         logFailure('search', trimmed, error);
-        return [];
+        return indexMatches;
     }
 });

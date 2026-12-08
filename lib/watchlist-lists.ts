@@ -1,6 +1,8 @@
 // Rules for named watchlists, kept apart from the database so they can be tested on their own.
 // The server actions wrap these; nothing here talks to Mongo or to FMP.
 
+import { getMarketIndex } from '@/lib/market-indices';
+
 /** A symbol filed into a named list, with the company name that was current when it was added. */
 export type ListSymbol = {
     symbol: string;
@@ -33,7 +35,7 @@ export const normalizeListName = (raw: unknown): string | null => {
 export const normalizeSymbol = (raw: unknown): string | null => {
     if (typeof raw !== 'string') return null;
     const symbol = raw.trim().toUpperCase();
-    return SYMBOL_PATTERN.test(symbol) ? symbol : null;
+    return getMarketIndex(symbol)?.symbol ?? (SYMBOL_PATTERN.test(symbol) ? symbol : null);
 };
 
 /** Cleans a company name; always returns a string, capped like the watchlist's own. */

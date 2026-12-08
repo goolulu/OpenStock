@@ -1,5 +1,6 @@
 'use server';
 
+import { fetchYahooFinance } from '@/lib/services/yahoo-fetch';
 import { QUOTE_TTL_SECONDS } from '@/lib/market-data';
 import { dailyQuoteFromChart, normalizeYahooSymbol, yahooCurrency, type YahooDailyQuote } from '@/lib/yahoo';
 
@@ -12,7 +13,7 @@ export async function getYahooDailyQuotes(symbols: string[]): Promise<Record<str
             const yahooSymbol = normalizeYahooSymbol(symbol);
             if (!yahooSymbol) return [symbol, null] as const;
             try {
-                const res = await fetch(`https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(yahooSymbol)}?interval=1d&range=5d`, {
+                const res = await fetchYahooFinance(`https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(yahooSymbol)}?interval=1d&range=5d`, {
                     headers: { 'User-Agent': 'Mozilla/5.0' },
                     next: { revalidate: Math.max(QUOTE_TTL_SECONDS, 300) },
                     // A stalled request would hold up the whole dashboard (movers and quotes aren't suspended)

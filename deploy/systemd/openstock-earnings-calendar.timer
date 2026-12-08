@@ -1,0 +1,10 @@
+[Unit]
+Description=Refresh OpenStock earnings calendar every two hours
+
+[Timer]
+OnCalendar=*-*-* 00/2:12:00 UTC
+Persistent=true
+Unit=openstock-earnings-calendar.service
+
+[Install]
+WantedBy=timers.target

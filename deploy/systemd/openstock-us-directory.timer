@@ -1,0 +1,10 @@
+[Unit]
+Description=Refresh the OpenStock U.S. equity directory after market close
+
+[Timer]
+OnCalendar=Mon..Fri *-*-* 18:30:00 America/New_York
+Persistent=true
+Unit=openstock-us-directory.service
+
+[Install]
+WantedBy=timers.target

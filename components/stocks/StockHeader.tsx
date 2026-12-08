@@ -11,6 +11,7 @@ import { symbolInfoConfig } from "@/lib/constants";
 import TradingViewWidget from "@/components/TradingViewWidget";
 import ChangePill from "@/components/ChangePill";
 import { getYahooDailyQuotes } from "@/lib/actions/yahoo.actions";
+import { getMarketIndex } from '@/lib/market-indices';
 import { isYahooSymbol } from "@/lib/yahoo";
 
 // Markets outside the native quote scope use TradingView or the existing Yahoo fallback.
@@ -27,6 +28,7 @@ async function TradingViewHeader({ symbol }: { symbol: string }) {
     ]);
     const quote = yahoo?.[symbol];
     const tvSymbol = formatSymbolForTradingView(symbol);
+    const index = getMarketIndex(symbol);
     const hidePanel = quote || (yahooPriced && !isChartEmbeddable(tvSymbol));
     return (
         <section className="hatch">
@@ -34,7 +36,7 @@ async function TradingViewHeader({ symbol }: { symbol: string }) {
                 <div className="min-w-0">
                     <h1 className="mono truncate text-xl font-bold tracking-[-0.02em]">{symbol}</h1>
                     <p className="text-[12.5px] text-faint">
-                        {[tvSymbol.split(':')[0], quote?.name, yahooPriced ? t('quoteViaYahoo') : t('quoteViaTradingView')].filter(Boolean).join(' · ')}
+                        {[index?.market ?? tvSymbol.split(':')[0], index?.name ?? quote?.name, yahooPriced ? t('quoteViaYahoo') : t('quoteViaTradingView')].filter(Boolean).join(' · ')}
                     </p>
                 </div>
                 {quote && (
@@ -44,7 +46,7 @@ async function TradingViewHeader({ symbol }: { symbol: string }) {
                     </div>
                 )}
                 <div className="flex flex-wrap items-center gap-2">
-                    <WatchlistButton symbol={symbol} company={symbol} isInWatchlist={isInWatchlist} />
+                    <WatchlistButton symbol={symbol} company={index?.name ?? quote?.name ?? symbol} isInWatchlist={isInWatchlist} />
                     <span className="pill h-9 px-3" title={t('alertsHint')}>
                         <Bell /> {t('alertsScope')}
                     </span>

@@ -266,7 +266,8 @@ export const checkStockAlertsHandler = async ({ step }: { step: { run: <T>(id: s
     // Step 3b: Daily closes for SMA alerts, one request per symbol per run (and cached for an hour)
     const smaSymbols = [...new Set(alerts.filter((a) => a.target === 'SMA').map((a) => a.symbol))];
     const closesBySymbol = smaSymbols.length === 0 ? {} : await step.run('fetch-daily-closes', async () => {
-        const { getDailyCloses, SMA_PERIODS } = await import("@/lib/sma");
+        const { SMA_PERIODS } = await import("@/lib/sma");
+        const { getDailyCloses } = await import("@/lib/services/sma-history");
         const longest = Math.max(...SMA_PERIODS);
         const map: Record<string, number[]> = {};
         for (const sym of smaSymbols) {
