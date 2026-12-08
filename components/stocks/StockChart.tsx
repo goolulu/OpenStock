@@ -26,6 +26,7 @@ import { hasFmpCompanyData, hasFmpQuotes } from "@/lib/markets";
 import IntradaySession, { intradayTitle } from "@/components/stocks/IntradaySession";
 import IndicatorSettings, { type IndicatorSettingsName } from "@/components/stocks/IndicatorSettings";
 import { DEFAULT_INDICATOR_PARAMETERS, normalizeIndicatorParameters, type IndicatorParameters } from "@/lib/chart-indicator-parameters";
+import AnalystEpsPanel from "@/components/stocks/AnalystEpsPanel";
 import ExternalStudyPanels from "@/components/stocks/ExternalStudyPanels";
 import { EXTERNAL_STUDIES } from "@/lib/chart-external-studies";
 import ChartPatternPanel from "@/components/stocks/ChartPatternPanel";
@@ -62,7 +63,9 @@ const BREADTH_INDICATORS = [
     { id: 'BREADTH_NDX', labelKey: 'nasdaqBreadth', symbol: 'INDEX:NDTH', aliases: 'ndx qqq nasdaq 100 breadth sma200 ma200 participation 納指 纳指 參與度 参与度' },
     { id: 'BREADTH_SPX', labelKey: 'sp500Breadth', symbol: 'INDEX:S5TH', aliases: 'spx spy s&p 500 sp500 breadth sma200 ma200 participation 標普 标普 參與度 参与度' },
 ] as const;
-const STUDIES = [...INDICATORS, ...BREADTH_INDICATORS, ...EXTERNAL_STUDIES] as const;
+const ANALYST_EPS_STUDY = { id:'FUND_ANALYST_EPS', labelKey:'analystEps', group:'analyst',
+    aliases:'eps analyst consensus forecast estimate revision 分析师 预测 共识 上修 下修 每股收益' } as const;
+const STUDIES = [...INDICATORS, ...BREADTH_INDICATORS, ...EXTERNAL_STUDIES, ANALYST_EPS_STUDY] as const;
 type StudyId = (typeof STUDIES)[number]['id'];
 type ChartType = 'candles' | 'line' | 'bars';
 type SavedLayout = {
@@ -775,6 +778,8 @@ export default function StockChart({ symbol, tvSymbol, scriptUrl, history, signa
                     {!bars && <FundamentalEventPreview />}
                 </div>
             </Panel>
+            {!indicatorsHidden && hasFmpCompanyData(symbol) && studies?.includes(ANALYST_EPS_STUDY.id)
+                && <AnalystEpsPanel key={symbol} symbol={symbol} />}
             {[...new Set(activeExternal.map(study=>study.group))].map(group => (
                 <ExternalStudyPanels key={group+':'+(group === 'dow' ? 'DJI' : symbol)} symbol={symbol} group={group}
                     studies={activeExternal.filter(study=>study.group === group)} />

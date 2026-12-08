@@ -48,4 +48,18 @@ describe('chart earnings', () => {
         fireEvent.keyDown(marker, { key:'Escape' });
         expect(screen.queryByRole('tooltip')).toBeNull();
     });
+
+    it('opens the exact SEC filing in a new tab and preserves hover details', () => {
+        const filing = 'https://www.sec.gov/Archives/edgar/data/1018724/000101872426000038/0001018724-26-000038-index.htm';
+        const events = [{ date:'2026-10-29', secFilingUrl:filing, epsActual:1.89 }];
+        render(<NextIntlClientProvider locale="en" messages={messages} timeZone="UTC">
+            <EarningsTimeline width={600} positions={[{ group:{ time:'2026-10-29', events }, x:220 }]} />
+        </NextIntlClientProvider>);
+        const marker = screen.getByRole('link', { name:/Oct 29, 2026.*Open SEC filing/ });
+        expect(marker.getAttribute('href')).toBe(filing);
+        expect(marker.getAttribute('target')).toBe('_blank');
+        fireEvent.mouseEnter(marker);
+        expect(screen.getByRole('tooltip').textContent).toContain('Actual EPS: 1.89');
+    });
+
 });

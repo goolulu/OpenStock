@@ -3,6 +3,7 @@ import { chartWeekStart, normalizeChartDate, type ChartBar } from '@/lib/chart-b
 export type ChartEarningsEvent = {
     date: string;
     fiscalQuarter?: string;
+    secFilingUrl?: string;
     epsActual?: number;
     epsEstimated?: number;
     revenueActual?: number;

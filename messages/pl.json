@@ -609,7 +609,29 @@
     "marketCap": "Kapitalizacja rynkowa"
   },
   "StockChart": {
+      "analystEps": {
+        "source": "Konsensus FMP · EPS w walucie sprawozdawczej",
+        "cadence": "Okres prognozy",
+        "annual": "Rocznie",
+        "quarter": "Kwartalnie",
+        "periodEnd": "Koniec okresu obrotowego",
+        "consensus": "Konsensus EPS",
+        "low": "Minimum",
+        "high": "Maksimum",
+        "analysts": "Analitycy",
+        "history": "Zmiany konsensusu",
+        "observedOn": "Zaobserwowano",
+        "loading": "Wczytywanie prognoz…",
+        "plan_restricted": "Ten okres jest niedostępny w obecnym planie FMP. Spróbuj prognoz rocznych.",
+        "not_configured": "FMP nie jest skonfigurowane.",
+        "unavailable": "Prognozy analityków są chwilowo niedostępne.",
+        "empty": "Brak prognoz EPS dla tej spółki.",
+        "waitingHistory": "Za mało obserwacji, aby wyświetlić wykres zmian.",
+        "historyUnavailable": "Historia obserwacji jest chwilowo niedostępna.",
+        "method": "OpenStock zapisuje pierwszą obserwację dnia po otwarciu wskaźnika. Wcześniejsze zmiany nie są uzupełniane."
+      },
       "earnings": {
+        "openSec": "Otwórz zgłoszenie SEC",
         "title": "Raport wyników",
         "epsActual": "Rzeczywisty EPS",
         "epsEstimated": "Prognozowany EPS",
@@ -752,6 +774,7 @@
       "placeSecondPoint": "Wybierz drugi punkt."
     },
     "indicators": {
+      "analystEps": "Prognozy EPS analityków",
       "obv": "Skumulowany wolumen (OBV)",
       "adx": "Średni indeks kierunkowy (ADX)",
       "roc": "Tempo zmian (ROC)",

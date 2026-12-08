@@ -5,7 +5,17 @@ import { fetchFmp, hasFmpKey } from '@/lib/fmp-client';
 import { toFmpSymbol } from '@/lib/fmp';
 import { hasFmpCompanyData } from '@/lib/markets';
 import { isRateLimited } from '@/lib/rate-limit';
+import { earningsFilingUrl, getEdgarCompany } from '@/lib/seo/edgar';
+import { findTicker } from '@/lib/seo/tickers';
 import { normalizeSymbol } from '@/lib/watchlist-lists';
+
+async function earningsFilings(ticker: string) {
+    const known = findTicker(ticker)?.cik;
+    const profiles = known ? [] : await fetchFmp<{ symbol?: string; cik?: string | number }>('profile', { symbol:ticker }, 86400).catch(() => []);
+    const rawCik = String(known ?? profiles.find(row => row?.symbol === ticker)?.cik ?? '').trim();
+    if (!/^\d{1,10}$/.test(rawCik) || !Number(rawCik)) return [];
+    return (await getEdgarCompany(rawCik))?.earnings ?? [];
+}
 
 export async function GET(request: NextRequest) {
     const session = await getSession();
@@ -20,12 +30,16 @@ export async function GET(request: NextRequest) {
     }
     try {
         type Row = Record<string, unknown>;
-        const [earnings, quarters] = await Promise.all([
+        const [earnings, quarters, filings] = await Promise.all([
             fetchFmp<Row>('earnings', { symbol:ticker, limit:'40' }, 3600),
             fetchFmp<Row>('income-statement', { symbol:ticker, period:'quarter', limit:'40' }, 3600).catch(() => []),
+            earningsFilings(ticker).catch(() => []),
         ]);
         const today = new Intl.DateTimeFormat('en-CA', { timeZone:'America/New_York', year:'numeric', month:'2-digit', day:'2-digit' }).format(new Date());
-        return NextResponse.json({ events:normalizeEarningsReports(earnings, quarters, ticker, today) }, options);
+        const events = normalizeEarningsReports(earnings, quarters, ticker, today).map(event => ({
+            ...event, secFilingUrl:earningsFilingUrl(filings,event.date),
+        }));
+        return NextResponse.json({ events }, options);
     } catch {
         return NextResponse.json({ error:'Earnings data unavailable' }, { status:502 });
     }

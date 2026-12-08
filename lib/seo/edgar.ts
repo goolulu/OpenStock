@@ -41,11 +41,16 @@ export type EdgarCompany = {
     annual: EdgarFiling | null;
     quarterly: EdgarFiling | null;
     filingsUrl: string;
+    earnings: EdgarEarningsFiling[];
 };
+
+type EdgarEarningsFiling = { filed: string; reported?: string; url: string };
 
 type RecentFilings = {
     form?: string[];
     filingDate?: string[];
+    reportDate?: string[];
+    items?: string[];
     accessionNumber?: string[];
     primaryDocument?: string[];
     primaryDocDescription?: string[];
@@ -104,6 +109,36 @@ function pickFiling(recent: RecentFilings, forms: string[], cik: string): EdgarF
     return null;
 }
 
+function parseEarningsFilings(recent: RecentFilings, cik: string): EdgarEarningsFiling[] {
+    if (!/^\d{1,10}$/.test(cik) || !Number(cik) || !Array.isArray(recent.form)) return [];
+    return recent.form.flatMap((form, i) => {
+        // Item 2.02 reports financial results. Other 8-Ks can share an announcement date.
+        const items = recent.items?.[i];
+        if (form !== '8-K' || typeof items !== 'string' || !items.split(/[;,]/).map(item => item.trim()).includes('2.02')) return [];
+        const accession = recent.accessionNumber?.[i];
+        const filed = recent.filingDate?.[i];
+        if (!accession || !/^\d{10}-\d{2}-\d{6}$/.test(accession) || !filed || !isIsoFilingDate(filed)) return [];
+        const reported = recent.reportDate?.[i];
+        // Use the filing index so the earnings release (usually Exhibit 99.1) is one click away.
+        return [{ filed, reported:reported && isIsoFilingDate(reported) ? reported : undefined,
+            url:filingUrl(cik, accession, `${accession}-index.htm`) }];
+    });
+}
+
+const isIsoFilingDate = (value: string) => /^\d{4}-\d{2}-\d{2}$/.test(value) && Number.isFinite(Date.parse(value));
+
+export function earningsFilingUrl(filings: readonly EdgarEarningsFiling[], announcement: string): string | undefined {
+    if (!isIsoFilingDate(announcement)) return;
+    const sameDate = new Set(filings.filter(filing => filing.filed === announcement && (!filing.reported || filing.reported === announcement))
+        .map(filing => filing.url));
+    if (sameDate.size) return sameDate.size === 1 ? [...sameDate][0] : undefined;
+    const delayed = new Set(filings.filter(filing => {
+        const lag = Date.parse(filing.filed) - Date.parse(announcement);
+        return filing.reported === announcement && lag > 0 && lag <= 3 * 86_400_000;
+    }).map(filing => filing.url));
+    return delayed.size === 1 ? [...delayed][0] : undefined;
+}
+
 export function parseSubmissions(cik: string, body: {
     sic?: string;
     sicDescription?: string;
@@ -120,6 +155,7 @@ export function parseSubmissions(cik: string, body: {
         annual: pickFiling(recent, ANNUAL_FORMS, cik),
         quarterly: pickFiling(recent, QUARTERLY_FORMS, cik),
         filingsUrl: companyBrowseUrl(cik),
+        earnings: parseEarningsFilings(recent, cik),
     };
 }
 
