@@ -193,8 +193,13 @@ export default function StockChart({ symbol, tvSymbol, scriptUrl, history, signa
         setActiveIndicatorSettings(undefined);
         try {
             localStorage.setItem(PARAMETERS_STORAGE_KEY, JSON.stringify(next));
+            if (activeIndicatorSettings === 'volumeMa') {
+                console.debug('[StockChart] Saved MAVOL periods', { symbol: tvSymbol, periods: next.volumeMaPeriods });
+            }
         } catch {
-            // Keep the settings active for the current chart even if they cannot be saved.
+            console.warn('[StockChart] Could not save indicator parameters. Changes apply to the current chart.', {
+                symbol: tvSymbol, indicator: activeIndicatorSettings, storageKey: PARAMETERS_STORAGE_KEY,
+            });
         }
     };
     const [intradayDate, setIntradayDate] = useState<string | null>(null);

@@ -32,7 +32,7 @@ const UP = '#26a69a';
 const DOWN = '#ef5350';
 const BLUE = '#78a9ff';
 const GOLD = '#f0be59';
-const EMA_COLORS = [GOLD, '#56d1ba', '#ed92bb', '#a5b4fc', '#ff9d68', '#86c8ff', '#b4d66a', '#d994fb', '#fa7777', '#c0b5a0'];
+const AVERAGE_COLORS = [GOLD, '#56d1ba', '#ed92bb', '#a5b4fc', '#ff9d68', '#86c8ff', '#b4d66a', '#d994fb', '#fa7777', '#c0b5a0'];
 const HISTORY_PREFETCH_BARS = 15;
 const VOLUME_PANE_INDEX = 1;
 const VOLUME_PRICE_FORMAT = { type: 'volume' } as const;
@@ -134,7 +134,7 @@ function studySeriesFor(bars: ChartBar<ChartTime>[], studies: readonly string[],
 
     if (studies.includes('STD;SMA')) line(`SMA ${params.smaPeriod}`, BLUE, sma({ period: params.smaPeriod, values }));
     if (studies.includes('STD;EMA')) params.emaPeriods.forEach((period, index) =>
-        line(`EMA ${period}`, EMA_COLORS[index % EMA_COLORS.length], ema({ period, values })));
+        line(`EMA ${period}`, AVERAGE_COLORS[index % AVERAGE_COLORS.length], ema({ period, values })));
     if (studies.includes('STD;Bollinger_Bands')) {
         const bands = bollingerbands({ period: params.bollingerPeriod, stdDev: params.bollingerDeviation, values });
         line('BB upper', BLUE, bands.map((bar) => bar.upper));
@@ -187,7 +187,8 @@ function studySeriesFor(bars: ChartBar<ChartTime>[], studies: readonly string[],
         const periods = annualBars[interval];
         if (periods) line(`HV ${params.volatilityPeriod} (%)`, '#c99af1', historicalVolatility(values, params.volatilityPeriod, periods), 'hv');
     }
-    if (studies.includes('TECH_MAVOL')) line(`MAVOL ${params.volumeMaPeriod}`, GOLD, volumeAverage(volumes, params.volumeMaPeriod), 'volume');
+    if (studies.includes('TECH_MAVOL')) params.volumeMaPeriods.forEach((period, index) =>
+        line(`MAVOL ${period}`, AVERAGE_COLORS[index % AVERAGE_COLORS.length], volumeAverage(volumes, period), 'volume'));
 
     return series;
 }
