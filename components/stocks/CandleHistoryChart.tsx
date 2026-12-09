@@ -34,6 +34,8 @@ const BLUE = '#78a9ff';
 const GOLD = '#f0be59';
 const EMA_COLORS = [GOLD, '#56d1ba', '#ed92bb', '#a5b4fc', '#ff9d68', '#86c8ff', '#b4d66a', '#d994fb', '#fa7777', '#c0b5a0'];
 const HISTORY_PREFETCH_BARS = 15;
+const VOLUME_PANE_INDEX = 1;
+const VOLUME_PRICE_FORMAT = { type: 'volume' } as const;
 
 type Props = {
     bars: ChartBar<ChartTime>[];
@@ -113,7 +115,7 @@ type StudySeries = {
     title: string;
     color: string;
     data: (number | undefined)[];
-    pane?: 'rsi' | 'macd' | 'stochastic' | 'atr' | 'adx' | 'roc' | 'hv' | 'obv' | 'volumeMa';
+    pane?: 'rsi' | 'macd' | 'stochastic' | 'atr' | 'adx' | 'roc' | 'hv' | 'obv' | 'volume';
     label?: string;
 };
 
@@ -185,14 +187,16 @@ function studySeriesFor(bars: ChartBar<ChartTime>[], studies: readonly string[],
         const periods = annualBars[interval];
         if (periods) line(`HV ${params.volatilityPeriod} (%)`, '#c99af1', historicalVolatility(values, params.volatilityPeriod, periods), 'hv');
     }
-    if (studies.includes('TECH_MAVOL')) line(`MAVOL ${params.volumeMaPeriod}`, GOLD, volumeAverage(volumes, params.volumeMaPeriod), 'volumeMa');
+    if (studies.includes('TECH_MAVOL')) line(`MAVOL ${params.volumeMaPeriod}`, GOLD, volumeAverage(volumes, params.volumeMaPeriod), 'volume');
 
     return series;
 }
 
-function addStudies(chart: IChartApi, bars: ChartBar<ChartTime>[], studies: StudySeries[]) {
+function addStudies(chart: IChartApi, bars: ChartBar<ChartTime>[], studies: StudySeries[], hasVolume: boolean) {
     const series: (ISeriesApi<'Line'> | ISeriesApi<'Histogram'>)[] = [];
     const panes = new Map<NonNullable<StudySeries['pane']>, number>();
+    // Overlay MAVOL on the existing volume bars so both use the same pane and scale.
+    if (hasVolume) panes.set('volume', VOLUME_PANE_INDEX);
     for (const { kind, title, color, data, pane } of studies) {
         const isHistogram = kind === StudySeriesKind.Histogram;
         const offset = bars.length - data.length;
@@ -203,10 +207,11 @@ function addStudies(chart: IChartApi, bars: ChartBar<ChartTime>[], studies: Stud
         });
         if (!points.length) {
             if (isHistogram) console.debug('[CandleHistoryChart] MACD histogram has no signal values yet', { candleCount: bars.length });
+            if (pane === 'volume') console.debug('[CandleHistoryChart] MAVOL has no complete volume window', { title, candleCount: bars.length, hasVolume });
             continue;
         }
         const paneIndex = pane ? panes.get(pane) ?? chart.panes().length : 0;
-        const options = { title, color, priceLineVisible: false };
+        const options = { title, color, priceLineVisible: false, ...(pane === 'volume' ? { priceFormat: VOLUME_PRICE_FORMAT } : {}) };
         const indicator = isHistogram
             ? chart.addSeries(HistogramSeries, { ...options, base: 0 }, paneIndex)
             : chart.addSeries(LineSeries, { ...options, lineWidth: 1 }, paneIndex);
@@ -390,7 +395,7 @@ export default function CandleHistoryChart({
                 : api.addSeries(CandlestickSeries, { upColor: UP, downColor: DOWN, wickUpColor: UP, wickDownColor: DOWN,
                     borderVisible: false, priceFormat });
         if (hasVolume) {
-            volume.current = api.addSeries(HistogramSeries, { priceFormat: { type: 'volume' }, priceLineVisible: false }, 1);
+            volume.current = api.addSeries(HistogramSeries, { priceFormat: VOLUME_PRICE_FORMAT, priceLineVisible: false }, VOLUME_PANE_INDEX);
         }
         api.subscribeCrosshairMove(({ time, point, paneIndex }) => {
             const barTime = fromSeriesTime(time);
@@ -499,7 +504,7 @@ export default function CandleHistoryChart({
     useEffect(() => {
         const api = chart.current;
         if (!api) return;
-        const overlays = addStudies(api, bars, studySeries);
+        const overlays = addStudies(api, bars, studySeries, hasVolume);
         return () => {
             if (chart.current === api) overlays.forEach((series) => api.removeSeries(series));
         };
@@ -1076,7 +1081,9 @@ export default function CandleHistoryChart({
             : `${toolName(tool)}: select point ${vertices.length+1} of ${extendedTools[tool]}.`;
     } else if (!isCursor(tool) && !editingNote) instruction = t(anchor ? 'placeSecondPoint' : 'placeFirstPoint');
     const showSelected = selected && overlay.selectedId === selected.id;
-    const activePaneCount = new Set(studySeries.filter(({ pane, data }) => pane && data.some(Number.isFinite)).map(({ pane }) => pane)).size;
+    const activePaneCount = new Set(studySeries
+        .filter(({ pane, data }) => pane && pane !== 'volume' && data.some(Number.isFinite))
+        .map(({ pane }) => pane)).size;
     const chartHeight = 560 + Math.max(0,activePaneCount-3)*72 + (earningsGroups?.length ? 26 : 0);
     return (
         <div className="flex min-h-0 flex-col group-[:fullscreen]:flex-1">
