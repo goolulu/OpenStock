@@ -357,6 +357,7 @@
         "upcoming": "Upcoming",
         "noActuals": "No actuals",
         "reportPages": "Earnings report pages",
+        "rowsPerPage": "Rows per page",
         "pageNumber": "Page {page, number} of {total, number}",
         "previousPage": "Previous page",
         "nextPage": "Next page"

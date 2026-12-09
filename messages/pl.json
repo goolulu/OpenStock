@@ -357,6 +357,7 @@
         "upcoming": "Nadchodzące",
         "noActuals": "Brak wyników",
         "reportPages": "Strony raportów o wynikach",
+        "rowsPerPage": "Wiersze na stronie",
         "pageNumber": "Strona {page, number} z {total, number}",
         "previousPage": "Poprzednia strona",
         "nextPage": "Następna strona"

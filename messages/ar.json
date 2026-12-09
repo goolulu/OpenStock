@@ -357,6 +357,7 @@
         "upcoming": "مرتقب",
         "noActuals": "لا نتائج فعلية",
         "reportPages": "صفحات تقارير الأرباح",
+        "rowsPerPage": "الصفوف في كل صفحة",
         "pageNumber": "الصفحة {page, number} من {total, number}",
         "previousPage": "الصفحة السابقة",
         "nextPage": "الصفحة التالية"
