@@ -102,7 +102,14 @@ function drawingFromPoints(tool: Tool, end: DrawingPoint, anchor?: DrawingPoint)
     }
 }
 
-type StudyLine = {
+enum StudySeriesKind {
+    Line,
+    Histogram,
+}
+
+/** An indicator series. Shortened outputs align with the latest candles. */
+type StudySeries = {
+    kind: StudySeriesKind;
     title: string;
     color: string;
     data: (number | undefined)[];
@@ -110,16 +117,18 @@ type StudyLine = {
     label?: string;
 };
 
-function studyLinesFor(bars: ChartBar<ChartTime>[], studies: readonly string[], params: IndicatorParameters, interval: ChartInterval) {
+const histogramColor = (value: number) => value < 0 ? DOWN : UP;
+
+function studySeriesFor(bars: ChartBar<ChartTime>[], studies: readonly string[], params: IndicatorParameters, interval: ChartInterval) {
     const openHighLow = {
         high: bars.map((bar) => bar.high),
         low: bars.map((bar) => bar.low),
         close: bars.map((bar) => bar.close),
     };
     const values = openHighLow.close;
-    const lines: StudyLine[] = [];
-    const line = (title: string, color: string, data: StudyLine['data'], pane?: StudyLine['pane'], label?: string) =>
-        lines.push({ title, color, data, pane, label });
+    const series: StudySeries[] = [];
+    const line = (title: string, color: string, data: StudySeries['data'], pane?: StudySeries['pane'], label?: string) =>
+        series.push({ kind: StudySeriesKind.Line, title, color, data, pane, label });
 
     if (studies.includes('STD;SMA')) line(`SMA ${params.smaPeriod}`, BLUE, sma({ period: params.smaPeriod, values }));
     if (studies.includes('STD;EMA')) params.emaPeriods.forEach((period, index) =>
@@ -145,8 +154,15 @@ function studyLinesFor(bars: ChartBar<ChartTime>[], studies: readonly string[], 
             values, fastPeriod: params.macdFast, slowPeriod: params.macdSlow, signalPeriod: params.macdSignal,
             SimpleMAOscillator: params.macdOscillatorSma === 1, SimpleMASignal: params.macdSignalSma === 1,
         });
+        // Add the bars first so both lines remain in front of them in the same pane.
+        series.push({
+            kind: StudySeriesKind.Histogram, title: 'Histogram', color: UP, label: 'MACD Histogram',
+            data: data.map(({ histogram }) => histogram), pane: 'macd',
+        });
         line('MACD', BLUE, data.map((bar) => bar.MACD), 'macd');
-        line('Signal', GOLD, data.map((bar) => bar.signal), 'macd', 'MACD Signal');
+        // The library omits a zero signal from its output even when the histogram is ready.
+        const signal = data.map(({ signal, histogram }) => signal ?? (Number.isFinite(histogram) ? 0 : undefined));
+        line('Signal', GOLD, signal, 'macd', 'MACD Signal');
     }
     if (studies.includes('STD;Stochastic')) {
         const data = stochastic({ ...openHighLow, period: params.stochasticPeriod, signalPeriod: params.stochasticSignal });
@@ -171,20 +187,29 @@ function studyLinesFor(bars: ChartBar<ChartTime>[], studies: readonly string[], 
     }
     if (studies.includes('TECH_MAVOL')) line(`MAVOL ${params.volumeMaPeriod}`, GOLD, volumeAverage(volumes, params.volumeMaPeriod), 'volumeMa');
 
-    return lines;
+    return series;
 }
 
-function addStudies(chart: IChartApi, bars: ChartBar<ChartTime>[], lines: StudyLine[]) {
-    const series: ISeriesApi<'Line'>[] = [];
-    const panes = new Map<NonNullable<StudyLine['pane']>, number>();
-    for (const { title, color, data, pane } of lines) {
+function addStudies(chart: IChartApi, bars: ChartBar<ChartTime>[], studies: StudySeries[]) {
+    const series: (ISeriesApi<'Line'> | ISeriesApi<'Histogram'>)[] = [];
+    const panes = new Map<NonNullable<StudySeries['pane']>, number>();
+    for (const { kind, title, color, data, pane } of studies) {
+        const isHistogram = kind === StudySeriesKind.Histogram;
         const offset = bars.length - data.length;
-        const points = data.flatMap((value, index) => value !== undefined && Number.isFinite(value)
-            ? [{ time: toSeriesTime(bars[offset + index].time), value }]
-            : []);
-        if (!points.length) continue;
+        const points = data.flatMap((value, index) => {
+            if (value === undefined || !Number.isFinite(value)) return [];
+            const point = { time: toSeriesTime(bars[offset + index].time), value };
+            return [isHistogram ? { ...point, color: `${histogramColor(value)}b3` } : point];
+        });
+        if (!points.length) {
+            if (isHistogram) console.debug('[CandleHistoryChart] MACD histogram has no signal values yet', { candleCount: bars.length });
+            continue;
+        }
         const paneIndex = pane ? panes.get(pane) ?? chart.panes().length : 0;
-        const indicator = chart.addSeries(LineSeries, { title, color, lineWidth: 1, priceLineVisible: false }, paneIndex);
+        const options = { title, color, priceLineVisible: false };
+        const indicator = isHistogram
+            ? chart.addSeries(HistogramSeries, { ...options, base: 0 }, paneIndex)
+            : chart.addSeries(LineSeries, { ...options, lineWidth: 1 }, paneIndex);
         if (pane) panes.set(pane, paneIndex);
         indicator.setData(points);
         series.push(indicator);
@@ -240,7 +265,7 @@ export default function CandleHistoryChart({
     const percentChange = useMemo(() => new Intl.NumberFormat(locale, {
         style: 'percent', maximumFractionDigits: 2, signDisplay: 'exceptZero',
     }), [locale]);
-    const studyLines = useMemo(() => studyLinesFor(bars, studies, indicatorParameters, interval), [bars, studies, indicatorParameters, interval]);
+    const studySeries = useMemo(() => studySeriesFor(bars, studies, indicatorParameters, interval), [bars, studies, indicatorParameters, interval]);
     const indicatorNumber = useMemo(() => new Intl.NumberFormat(locale, { minimumFractionDigits: 2, maximumFractionDigits: 2 }), [locale]);
     const barPercent = useMemo(() => new Intl.NumberFormat(locale, {
         style: 'percent', minimumFractionDigits: 2, maximumFractionDigits: 2, signDisplay: 'exceptZero',
@@ -474,11 +499,11 @@ export default function CandleHistoryChart({
     useEffect(() => {
         const api = chart.current;
         if (!api) return;
-        const overlays = addStudies(api, bars, studyLines);
+        const overlays = addStudies(api, bars, studySeries);
         return () => {
             if (chart.current === api) overlays.forEach((series) => api.removeSeries(series));
         };
-    }, [chartType, bars, hasVolume, studyLines, locale, price, timeLabels]);
+    }, [chartType, bars, hasVolume, studySeries, locale, price, timeLabels]);
 
     useEffect(() => {
         const api = chart.current;
@@ -573,9 +598,9 @@ export default function CandleHistoryChart({
             if (!freehand && magnet !== 'off' && index !== undefined && center !== null && Math.abs(center-x) < spacing*.52) {
                 const {open,high,low,close} = bars[index];
                 const values = [open,high,low,close];
-                if (snapIndicators) studyLines.forEach(line => {
-                    const level = line.data[index - (bars.length-line.data.length)];
-                    if (!line.pane && level !== undefined && Number.isFinite(level)) values.push(level);
+                if (snapIndicators) studySeries.forEach(({ data, pane }) => {
+                    const level = data[index - (bars.length - data.length)];
+                    if (!pane && level !== undefined && Number.isFinite(level)) values.push(level);
                 });
                 const target=magneticPrice({mode:magnet,y,levels:values,priceToY:level=>series.priceToCoordinate(level),accept});
                 if (target !== undefined) return {time:barTime,price:target};
@@ -912,7 +937,7 @@ export default function CandleHistoryChart({
             else if (!isCursor(tool)) api.unsubscribeCrosshairMove(move);
         };
     }, [chartType, addDrawing, anchor, barIndices, bars, drawingImage, drawings, drawingsHidden, drawingsLocked, editText, finishPath, freehand, interval, logarithmicPriceScale, magnet,
-        onDrawingsChange, percentChange, price, snapIndicators, sticker, stopDrawing, studyLines, t, timeLabels, tool, vertices]);
+        onDrawingsChange, percentChange, price, snapIndicators, sticker, stopDrawing, studySeries, t, timeLabels, tool, vertices]);
 
     useEffect(() => {
         const api = chart.current;
@@ -999,9 +1024,9 @@ export default function CandleHistoryChart({
     const returnFromPrevious = active && previousClose !== undefined && previousClose > 0
         ? (active.close - previousClose) / previousClose : undefined;
     const barReturn = returnFromPrevious !== undefined && Number.isFinite(returnFromPrevious) ? returnFromPrevious : undefined;
-    const tooltipColumns = studyLines.length > 8 && (hovered?.width ?? 0) >= 340 ? 2 : 1;
+    const tooltipColumns = studySeries.length > 8 && (hovered?.width ?? 0) >= 340 ? 2 : 1;
     const tooltipWidth = tooltipColumns === 2 ? 316 : 156;
-    const tooltipHeight = 32 + Math.ceil(studyLines.length / tooltipColumns) * 20;
+    const tooltipHeight = 32 + Math.ceil(studySeries.length / tooltipColumns) * 20;
     const tooltipX = hovered && Math.max(4, Math.min(
         hovered.x + tooltipWidth + 16 <= hovered.width ? hovered.x + 12 : hovered.x - tooltipWidth - 12,
         hovered.width - tooltipWidth - 4,
@@ -1051,7 +1076,7 @@ export default function CandleHistoryChart({
             : `${toolName(tool)}: select point ${vertices.length+1} of ${extendedTools[tool]}.`;
     } else if (!isCursor(tool) && !editingNote) instruction = t(anchor ? 'placeSecondPoint' : 'placeFirstPoint');
     const showSelected = selected && overlay.selectedId === selected.id;
-    const activePaneCount = new Set(studyLines.filter(line=>line.pane && line.data.some(Number.isFinite)).map(line=>line.pane)).size;
+    const activePaneCount = new Set(studySeries.filter(({ pane, data }) => pane && data.some(Number.isFinite)).map(({ pane }) => pane)).size;
     const chartHeight = 560 + Math.max(0,activePaneCount-3)*72 + (earningsGroups?.length ? 26 : 0);
     return (
         <div className="flex min-h-0 flex-col group-[:fullscreen]:flex-1">
@@ -1096,15 +1121,16 @@ export default function CandleHistoryChart({
                                 <span aria-hidden className={`pointer-events-none absolute z-[2] -translate-1/2 ${tool === 'dot' ? 'size-2 rounded-full bg-white' : tool === 'demo' ? 'size-7 rounded-full border-2 border-sky-400 bg-sky-400/20' : 'text-sky-300'}`}
                                     style={{left:cursorMark.x,top:cursorMark.y}}>{tool === 'magic' ? '✦' : ''}</span>
                             )}
-                            {hovered && hoveredIndex !== undefined && isCursor(tool) && !!studyLines.length && (
+                            {hovered && hoveredIndex !== undefined && isCursor(tool) && !!studySeries.length && (
                                 <div role="tooltip" className="pointer-events-none absolute z-[2] max-h-[calc(100%-8px)] max-w-[calc(100%-8px)] overflow-hidden rounded-md border border-line bg-card/95 px-2 py-1.5 text-xs shadow-md"
                                     style={{ left: tooltipX, top: tooltipY, width: tooltipWidth }}>
                                     <div className="mb-1 text-faint">{dateLabel}</div>
                                     <dl className="grid gap-x-3" style={{ gridTemplateColumns: `repeat(${tooltipColumns}, minmax(0, 1fr))` }}>
-                                        {studyLines.map(({ title, label, color, data }) => {
+                                        {studySeries.map(({ kind, title, label, color, data }) => {
                                             const value = data[hoveredIndex - (bars.length - data.length)];
+                                            const labelColor = kind === StudySeriesKind.Histogram && value !== undefined ? histogramColor(value) : color;
                                             return <div key={title} className="flex min-w-0 items-center justify-between gap-1 py-0.5 leading-4">
-                                                <dt className="truncate" style={{ color }}>{label ?? title}</dt>
+                                                <dt className="truncate" style={{ color: labelColor }}>{label ?? title}</dt>
                                                 <dd className="num shrink-0 text-foreground">
                                                     {value !== undefined && Number.isFinite(value) ? indicatorNumber.format(value) : '—'}
                                                 </dd>
