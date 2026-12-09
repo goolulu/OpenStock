@@ -356,7 +356,10 @@
         "confirmed": "مؤكد",
         "upcoming": "مرتقب",
         "noActuals": "لا نتائج فعلية",
-        "showMore": "عرض المزيد ({remaining})"
+        "reportPages": "صفحات تقارير الأرباح",
+        "pageNumber": "الصفحة {page, number} من {total, number}",
+        "previousPage": "الصفحة السابقة",
+        "nextPage": "الصفحة التالية"
       },
     "fearGreed": {
       "title": "مؤشر الخوف والطمع من CNN",

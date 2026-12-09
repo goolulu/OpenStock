@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useId, useMemo, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { CalendarDays, ChevronLeft, ChevronRight } from 'lucide-react';
 import { useLocale, useTranslations } from 'next-intl';
@@ -11,18 +11,19 @@ import {
 } from '@/lib/earnings-calendar';
 
 type Result = { week: string; events?: EarningsCalendarEvent[]; partialCoverage?: boolean; error?: 'unavailable' | 'not_synced' };
-const step = 20;
+const REPORTS_PER_PAGE = 20;
 const dateForLabel = (date: string) => new Date(`${date}T12:00:00Z`);
 export default function EarningsCalendar({ initialToday, watchlist }: { initialToday: string; watchlist: string[] | null }) {
     const t = useTranslations('Dashboard.earningsCalendar');
     const locale = useLocale();
     const headingId = useId();
+    const reportsTable = useRef<HTMLDivElement>(null);
     const [today, setToday] = useState(initialToday);
     const [selection, setSelection] = useState(() => ({ week:calendarWeek(initialToday), day:selectedWeekday(initialToday) }));
     const [scope, setScope] = useState<'all' | 'watchlist'>('all');
     const [request, setRequest] = useState(0);
     const [result, setResult] = useState<Result>();
-    const [visible, setVisible] = useState(step);
+    const [page, setPage] = useState(1);
     const activeWeek = calendarWeek(today);
     const { week, day } = selection;
     const dates = useMemo(() => calendarDays(week), [week]);
@@ -36,6 +37,11 @@ export default function EarningsCalendar({ initialToday, watchlist }: { initialT
     const rows = useMemo(() => (series?.events ?? []).filter(event => scope === 'all' || shortlist.has(earningsTickerKey(event.symbol))), [series, scope, shortlist]);
     const counts = useMemo(() => rows.reduce((values, event) => values.set(event.date, (values.get(event.date) ?? 0) + 1), new Map<string,number>()), [rows]);
     const daily = useMemo(() => rows.filter(event => event.date === activeDate), [rows, activeDate]);
+    const pageCount = Math.max(1, Math.ceil(daily.length / REPORTS_PER_PAGE));
+    // A watchlist update can shrink the results while the user is on a later page.
+    const currentPage = Math.min(page, pageCount);
+    const pageStart = (currentPage - 1) * REPORTS_PER_PAGE;
+    const pageRows = daily.slice(pageStart, pageStart + REPORTS_PER_PAGE);
 
     useEffect(() => {
         const controller = new AbortController();
@@ -55,13 +61,20 @@ export default function EarningsCalendar({ initialToday, watchlist }: { initialT
 
     const move = (direction: -1 | 1) => {
         const target = addCalendarDays(week, 7 * direction);
-        if (weekInRange(target, activeWeek)) { setSelection({ week:target, day }); setVisible(step); }
+        if (weekInRange(target, activeWeek)) { setSelection({ week:target, day }); setPage(1); }
     };
     const backToToday = () => {
         const date = easternCalendarDate();
         setToday(date);
         setSelection({ week:calendarWeek(date), day:selectedWeekday(date) });
-        setVisible(step);
+        setPage(1);
+    };
+    const movePage = (direction: -1 | 1) => {
+        const target = currentPage + direction;
+        if (target < 1 || target > pageCount) return;
+        setPage(target);
+        reportsTable.current?.scrollIntoView?.({ block: 'start', inline: 'nearest' });
+        console.debug('[EarningsCalendar] Changed report page', { date: activeDate, scope, page: target, pageCount });
     };
     const previous = weekInRange(addCalendarDays(week,-7), activeWeek);
     const next = weekInRange(addCalendarDays(week,7), activeWeek);
@@ -79,7 +92,7 @@ export default function EarningsCalendar({ initialToday, watchlist }: { initialT
                 {(['all','watchlist'] as const).map(value => <button key={value} type="button" aria-pressed={scope === value}
                     disabled={value === 'watchlist' && watchlist === null}
                     title={value === 'watchlist' && watchlist === null ? t('watchlistUnavailable') : undefined}
-                    onClick={() => { setScope(value); setVisible(step); }}
+                    onClick={() => { setScope(value); setPage(1); }}
                     className="btn btn-ghost h-7 rounded-full px-3 text-xs aria-pressed:bg-brand-soft aria-pressed:text-brand-ink disabled:opacity-50">
                     {t(value)}
                 </button>)}
@@ -101,7 +114,7 @@ export default function EarningsCalendar({ initialToday, watchlist }: { initialT
             <div role="group" aria-label={t('days')} className="grid grid-cols-5 gap-1 sm:gap-2">
                 {dates.map((date, i) => <button key={date} type="button" aria-label={fullDate.format(dateForLabel(date))}
                     aria-pressed={i === day} aria-current={date === today ? 'date' : undefined}
-                    onClick={() => { setSelection({ week, day:i }); setVisible(step); }}
+                    onClick={() => { setSelection({ week, day:i }); setPage(1); }}
                     className="min-w-0 rounded-lg border border-line px-1 py-2 text-center hover:bg-brand-soft aria-pressed:border-brand-ink aria-pressed:bg-brand-soft aria-pressed:text-brand-ink">
                     <span className="block text-xs font-semibold sm:text-sm">{weekdays.format(dateForLabel(date))}</span>
                     <span className="block text-[10px] text-faint sm:text-xs">{series?.events ? t('reports', { count:counts.get(date) ?? 0 }) : '—'}</span>
@@ -117,13 +130,13 @@ export default function EarningsCalendar({ initialToday, watchlist }: { initialT
                     </div> : daily.length === 0 ? <p role="status" className="p-3 text-sm text-faint">
                         {t(series.partialCoverage ? 'emptyPartial' : scope === 'watchlist' ? 'emptyWatchlist' : 'empty')}
                     </p> : <>
-                        <div className="overflow-x-auto rounded-md border border-line">
+                        <div ref={reportsTable} className="scroll-mt-20 overflow-x-auto rounded-md border border-line">
                             <table className="w-full min-w-[500px] border-collapse text-start text-xs">
                                 <thead className="bg-[color:var(--card-2,var(--card))] text-faint">
                                     <tr>{(['symbol','company','session','eps','status'] as const).map(column =>
                                         <th key={column} scope="col" className="px-2.5 py-2 text-start font-medium sm:px-3">{t(column)}</th>)}</tr>
                                 </thead>
-                                <tbody>{daily.slice(0,visible).map(event => {
+                                <tbody>{pageRows.map(event => {
                                     const status = event.epsActual !== undefined || event.revenueActual !== undefined ? 'reported'
                                         : event.confirmed && event.date >= today ? 'confirmed' : event.date >= today ? 'upcoming' : 'noActuals';
                                     return <tr key={event.symbol} className="border-t border-line">
@@ -138,8 +151,19 @@ export default function EarningsCalendar({ initialToday, watchlist }: { initialT
                                 })}</tbody>
                             </table>
                         </div>
-                        {daily.length > visible && <button type="button" className="btn btn-ghost mt-2 h-8 px-2 text-xs"
-                            onClick={() => setVisible(value => value+step)}>{t('showMore', { remaining:daily.length-visible })}</button>}
+                        {pageCount > 1 && <nav aria-label={t('reportPages')} className="mt-2 flex flex-wrap items-center justify-between gap-2">
+                            <p className="text-xs text-faint" aria-live="polite">{t('pageNumber', { page: currentPage, total: pageCount })}</p>
+                            <div className="flex flex-wrap items-center gap-1.5">
+                                <button type="button" className="btn btn-ghost h-8 px-2.5 text-xs"
+                                    disabled={currentPage === 1} onClick={() => movePage(-1)}>
+                                    <ChevronLeft className="size-4 rtl:rotate-180" aria-hidden />{t('previousPage')}
+                                </button>
+                                <button type="button" className="btn btn-ghost h-8 px-2.5 text-xs"
+                                    disabled={currentPage === pageCount} onClick={() => movePage(1)}>
+                                    {t('nextPage')}<ChevronRight className="size-4 rtl:rotate-180" aria-hidden />
+                                </button>
+                            </div>
+                        </nav>}
                     </>}
             </div>
         </div>
