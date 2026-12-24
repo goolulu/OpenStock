@@ -35,7 +35,10 @@ const GOLD = '#f0be59';
 const AVERAGE_COLORS = [GOLD, '#56d1ba', '#ed92bb', '#a5b4fc', '#ff9d68', '#86c8ff', '#b4d66a', '#d994fb', '#fa7777', '#c0b5a0'];
 const HISTORY_PREFETCH_BARS = 15;
 const VOLUME_PANE_INDEX = 1;
-const VOLUME_PRICE_FORMAT = { type: 'volume' } as const;
+// Keep K/M/B/T units consistent across the volume pane, OHLC readout and MAVOL tooltip.
+const compactVolume = new Intl.NumberFormat('en-US', { notation: 'compact', maximumFractionDigits: 2 });
+const formatCompactVolume = (value: number) => compactVolume.format(value);
+const VOLUME_PRICE_FORMAT = { type: 'custom', formatter: formatCompactVolume, minMove: 0.01 } as const;
 
 type Props = {
     bars: ChartBar<ChartTime>[];
@@ -268,7 +271,6 @@ export default function CandleHistoryChart({
     const [drawingsHidden, setDrawingsHidden] = useState(false);
     const [rangeWithoutVolume, setRangeWithoutVolume] = useState(false);
     const price = useMemo(() => new Intl.NumberFormat(locale, { maximumSignificantDigits: 8 }), [locale]);
-    const volumeNumber = useMemo(() => new Intl.NumberFormat(locale, { notation: 'compact', maximumFractionDigits: 2 }), [locale]);
     const fullVolumeNumber = useMemo(() => new Intl.NumberFormat(locale, { maximumFractionDigits: 0 }), [locale]);
     const percentChange = useMemo(() => new Intl.NumberFormat(locale, {
         style: 'percent', maximumFractionDigits: 2, signDisplay: 'exceptZero',
@@ -1117,7 +1119,7 @@ export default function CandleHistoryChart({
                                 {barReturn === undefined ? '—' : <bdi>{barPercent.format(barReturn)}</bdi>}
                             </span>
                             <span className="num whitespace-nowrap" title={active.volume === undefined ? t('barVolume') : `${t('barVolume')}: ${fullVolumeNumber.format(active.volume)}`}>
-                                {t('barVolume')} {active.volume === undefined ? '—' : <bdi>{volumeNumber.format(active.volume)}</bdi>}
+                                {t('barVolume')} {active.volume === undefined ? '—' : <bdi>{formatCompactVolume(active.volume)}</bdi>}
                             </span>
                         </div>}
                         <div className="relative min-h-0 flex-1">
@@ -1139,13 +1141,13 @@ export default function CandleHistoryChart({
                                     style={{ left: tooltipX, top: tooltipY, width: tooltipWidth }}>
                                     <div className="mb-1 text-faint">{dateLabel}</div>
                                     <dl className="grid gap-x-3" style={{ gridTemplateColumns: `repeat(${tooltipColumns}, minmax(0, 1fr))` }}>
-                                        {studySeries.map(({ kind, title, label, color, data }) => {
+                                        {studySeries.map(({ kind, title, label, color, data, pane }) => {
                                             const value = data[hoveredIndex - (bars.length - data.length)];
                                             const labelColor = kind === StudySeriesKind.Histogram && value !== undefined ? histogramColor(value) : color;
                                             return <div key={title} className="flex min-w-0 items-center justify-between gap-1 py-0.5 leading-4">
                                                 <dt className="truncate" style={{ color: labelColor }}>{label ?? title}</dt>
                                                 <dd className="num shrink-0 text-foreground">
-                                                    {value !== undefined && Number.isFinite(value) ? indicatorNumber.format(value) : '—'}
+                                                    {value !== undefined && Number.isFinite(value) ? (pane === 'volume' ? formatCompactVolume(value) : indicatorNumber.format(value)) : '—'}
                                                 </dd>
                                             </div>;
                                         })}

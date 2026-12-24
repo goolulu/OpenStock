@@ -3,7 +3,7 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { StrictMode } from 'react';
 import { NextIntlClientProvider } from 'next-intl';
-import { PriceScaleMode } from 'lightweight-charts';
+import { HistogramSeries, LineSeries, PriceScaleMode } from 'lightweight-charts';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import StockChart from '@/components/stocks/StockChart';
 import { FundamentalResearch } from '@/components/stocks/FundamentalResearch';
@@ -19,6 +19,7 @@ const chart = vi.hoisted(() => {
         setCandles: vi.fn(),
         attachPrimitive: vi.fn(),
         setIndicator: vi.fn(),
+        addedSeries: vi.fn(),
         removeSeries: vi.fn(),
         setPriceScale: vi.fn(),
         setCandleOptions: vi.fn(),
@@ -59,7 +60,9 @@ vi.mock('lightweight-charts', async (importOriginal) => {
                 priceScale: (id: string, pane: number) => ({
                     applyOptions: (options: unknown) => chart.setPriceScale(id, pane, options),
                 }),
-                addSeries: (definition: unknown, options?: { title?: string; color?: string }) => ({
+                addSeries: (definition: unknown, options?: { title?: string; color?: string }, pane = 0) => {
+                    chart.addedSeries(definition, options, pane);
+                    return ({
                     seriesType: () => definition === lib.BarSeries ? 'Bar' : 'Line',
                     attachPrimitive: chart.attachPrimitive, detachPrimitive: vi.fn(),
                     coordinateToPrice: (y:number) => 150-y*.2,
@@ -72,7 +75,8 @@ vi.mock('lightweight-charts', async (importOriginal) => {
                         chart.range ??= { from: data.length - 200, to: data.length - 1 };
                         chart.setCandles(data);
                     },
-                }),
+                    });
+                },
                 options: () => ({ handleScroll: {} }),
                 applyOptions: vi.fn(),
                 unsubscribeCrosshairMove: vi.fn(),
@@ -112,6 +116,7 @@ beforeEach(() => {
     chart.setCandles.mockClear();
     chart.attachPrimitive.mockClear();
     chart.setIndicator.mockClear();
+    chart.addedSeries.mockClear();
     chart.removeSeries.mockClear();
     chart.setPriceScale.mockClear();
     chart.setCandleOptions.mockClear();
@@ -277,6 +282,27 @@ describe('configuring stock chart indicators', () => {
         renderChart();
         await screen.findByTitle('Zoom in');
         expect(new Set(chart.setIndicator.mock.calls.map(([options]) => options.title))).toEqual(new Set(['EMA 9', 'EMA 20', 'EMA 50']));
+    });
+
+    it('applies and restores multiple MAVOL periods from the indicator settings', async () => {
+        localStorage.setItem('openstock:chart-indicators', JSON.stringify(['TECH_MAVOL']));
+        const history: ChartHistory<string> = { ...initial, bars: initial.bars.map(candle => ({ ...candle, volume: 180_514_785 })) };
+        const first = renderChart(history);
+        await screen.findByTitle('Zoom in');
+        const name = /indicator settings:.*volume moving average/i;
+        await openSettings(name);
+        const periods = screen.getByLabelText('MAVOL periods (comma separated)');
+        expect((periods as HTMLInputElement).value).toBe('20');
+        fireEvent.change(periods, { target: { value: '5, 10, 20' } });
+        chart.setIndicator.mockClear();
+        fireEvent.click(screen.getByRole('button', { name: 'Apply' }));
+        await waitFor(() => expect(chart.setIndicator.mock.calls.map(([options]) => options.title)).toEqual(['MAVOL 5', 'MAVOL 10', 'MAVOL 20']));
+        expect(new Set(chart.setIndicator.mock.calls.map(([options]) => options.color)).size).toBe(3);
+        first.unmount();
+        chart.setIndicator.mockClear();
+        renderChart(history);
+        await screen.findByTitle('Zoom in');
+        expect(new Set(chart.setIndicator.mock.calls.map(([options]) => options.title))).toEqual(new Set(['MAVOL 5', 'MAVOL 10', 'MAVOL 20']));
     });
 
     it('does not save invalid periods and can reset the draft to defaults', async () => {
@@ -446,6 +472,34 @@ describe('candle volume readout', () => {
         expect(screen.getByTitle('Vol').textContent).toContain('—');
         act(() => chart.crosshair?.({}));
         expect(screen.getByTitle('Vol: 156,530,000').textContent).toContain('156.53M');
+    });
+});
+
+describe('MAVOL volume display', () => {
+    it('overlays multiple MAVOL lines on the volume histogram and uses K/M/B/T in the scale and tooltip', async () => {
+        localStorage.setItem('openstock:chart-indicators', JSON.stringify(['TECH_MAVOL']));
+        localStorage.setItem('openstock:chart-indicator-parameters', JSON.stringify({ volumeMaPeriods: [2, 3] }));
+        const history: ChartHistory<string> = { ...initial, bars: initial.bars.slice(0, 12).map(candle => ({
+            ...candle, volume: 180_514_785,
+        })) };
+        const view = renderChart(history);
+        await screen.findByTitle('Zoom in');
+        const volumeSeries = chart.addedSeries.mock.calls.find(([definition, , pane]) => definition === HistogramSeries && pane === 1);
+        expect(volumeSeries).toBeDefined();
+        const volumeMa = chart.addedSeries.mock.calls.filter(([definition, options]) => definition === LineSeries && /^MAVOL /.test(options.title));
+        expect(new Set(volumeMa.map(([, options]) => options.title))).toEqual(new Set(['MAVOL 2', 'MAVOL 3']));
+        for (const [, options, pane] of volumeMa) {
+            expect(pane).toBe(1);
+            expect(options.priceFormat).toEqual(volumeSeries![1].priceFormat);
+            const format = options.priceFormat.formatter as (value: number) => string;
+            expect([1_250, 180_514_785, 1_250_000_000, 1_250_000_000_000].map(format)).toEqual(['1.25K', '180.51M', '1.25B', '1.25T']);
+        }
+        const surface = view.container.querySelector('[data-stock-candles]')!;
+        Object.defineProperties(surface, { clientWidth: { value: 800 }, clientHeight: { value: 500 } });
+        act(() => chart.crosshair?.({ time: history.bars[4].time, point: { x: 80, y: 100 }, paneIndex: 1 }));
+        const tooltip = screen.getByRole('tooltip');
+        expect(tooltip.textContent).toContain('180.51M');
+        expect(tooltip.textContent).not.toContain('180,514,785');
     });
 });
 
