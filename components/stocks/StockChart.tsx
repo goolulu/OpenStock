@@ -770,6 +770,7 @@ export default function StockChart({ symbol, tvSymbol, scriptUrl, history, signa
                             chartType={chartType} comparisonPoints={comparisonPoints} comparisonSymbol={comparisonSymbol}
                             snapshotRef={chartSnapshot} symbolForSnapshot={symbol} toolbarContainer={fullscreen ? frame.current : undefined}
                             onLoadOlder={olderHistory.status === ChartHistoryStatus.Ready ? olderHistory.loadOlder : undefined}
+                            historyComplete={olderHistory.status === ChartHistoryStatus.Complete}
                             onOpenIntraday={interval === '1d' ? setIntradayDate : undefined}
                             historyNotice={historyNotice} />
                     ) : useEmbed ? (

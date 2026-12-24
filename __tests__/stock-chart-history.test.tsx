@@ -258,13 +258,52 @@ describe('scrolling into older stock chart data', () => {
         expect(fetch).toHaveBeenCalledTimes(2);
     });
 
+    it('automatically requests additional pages if a large drag still exposes missing history', async () => {
+        localStorage.setItem('openstock:chart-candle-style', 'solid');
+        const older1 = bars('2025-11-11', 20);
+        const older2 = bars('2025-10-02', 40);
+        const fetch = vi.fn()
+            .mockResolvedValueOnce(Response.json({ source:'FMP', bars:older1 }))
+            .mockResolvedValueOnce(Response.json({ source:'FMP', bars:older2 }));
+        stubChartFetch(fetch);
+        renderChart();
+        await screen.findByTitle('Zoom in');
+        await settleChart();
+        act(() => chart.move({ from:-50, to:100 }));
+        await waitFor(() => expect(fetch).toHaveBeenCalledTimes(2));
+        await waitFor(() => expect(chart.setCandles.mock.lastCall?.[0]).toEqual([...older2, ...older1, ...initial.bars]));
+        await settleChart();
+        expect(chart.range).toEqual({ from:10, to:160 });
+        expect(request(fetch, 1).get('before')).toBe(older1[0].time);
+        expect(fetch).toHaveBeenCalledTimes(2);
+    });
+
+    it('fits available candles and prevents dragging into pre-listing blank space after history is exhausted', async () => {
+        const fetch = vi.fn().mockResolvedValue(Response.json({ source:'FMP', bars:[] }));
+        stubChartFetch(fetch);
+        renderChart();
+        await screen.findByTitle('Zoom in');
+        await settleChart();
+        act(() => chart.move({ from:-200, to:120 }));
+        await screen.findByText('No earlier candles available.');
+        await settleChart();
+        expect(chart.range).toEqual({ from:-1, to:142 });
+        act(() => chart.move({ from:-40, to:50 }));
+        await settleChart();
+        expect(chart.range).toEqual({ from:-1, to:89 });
+        expect(fetch).toHaveBeenCalledTimes(1);
+        act(() => chart.move({ from:10, to:100 }));
+        await settleChart();
+        expect(chart.range).toEqual({ from:10, to:100 });
+    });
+
     it('retries a failed annual page using the same oldest candle and retains the loaded bars', async () => {
         localStorage.setItem('openstock:chart-candle-style', 'solid');
         const annual = [bar('2025-01-01'), bar('2026-01-01')];
         const fetch = vi.fn()
             .mockResolvedValueOnce(Response.json({ source: 'Yahoo Finance', bars: annual }))
             .mockResolvedValueOnce(new Response(null, { status: 502 }))
-            .mockResolvedValueOnce(Response.json({ source: 'Yahoo Finance', bars: [bar('2024-01-01')] }));
+            .mockResolvedValueOnce(Response.json({ source: 'Yahoo Finance', bars: [bar('2022-01-01'), bar('2023-01-01'), bar('2024-01-01')] }));
         stubChartFetch(fetch);
 
         renderChart();
@@ -279,10 +318,10 @@ describe('scrolling into older stock chart data', () => {
         await screen.findByText('Couldn’t load earlier candles.');
         expect(chart.setCandles.mock.lastCall?.[0]).toEqual(annual);
         fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
-        await waitFor(() => expect(chart.setCandles.mock.lastCall?.[0]).toEqual([bar('2024-01-01'), ...annual]));
+        await waitFor(() => expect(chart.setCandles.mock.lastCall?.[0]).toEqual([bar('2022-01-01'), bar('2023-01-01'), bar('2024-01-01'), ...annual]));
         expect(request(fetch, 1).toString()).toBe(request(fetch, 2).toString());
         expect(request(fetch, 2).get('before')).toBe('2025-01-01');
-        expect(chart.range).toEqual({ from: -2, to: 3 });
+        expect(chart.range).toEqual({ from: 0, to: 5 });
     });
 });
 

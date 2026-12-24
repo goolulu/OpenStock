@@ -35,7 +35,16 @@ const DOWN = '#ef5350';
 const BLUE = '#78a9ff';
 const GOLD = '#f0be59';
 const AVERAGE_COLORS = [GOLD, '#56d1ba', '#ed92bb', '#a5b4fc', '#ff9d68', '#86c8ff', '#b4d66a', '#d994fb', '#fa7777', '#c0b5a0'];
-const HISTORY_PREFETCH_BARS = 15;
+// Prefetch sooner when the user zooms out to see more candles at once.
+const historyPrefetchBars = ({ from, to }: { from: number; to: number }) =>
+    Math.max(15, Math.min(120, Math.ceil((to - from) / 5)));
+
+function exhaustedHistoryRange(range: { from: number; to: number }, count: number) {
+    const span = range.to - range.from;
+    // Keep a small margin for the first/last candle, but never display empty pre-listing history.
+    if (range.from >= -1 && !(range.from <= 0 && span > count + 3)) return;
+    return { from: -1, to: Math.min(count + 2, -1 + span) };
+}
 const VOLUME_PANE_INDEX = 1;
 // Keep K/M/B/T units consistent across the volume pane, OHLC readout and MAVOL tooltip.
 const compactVolume = new Intl.NumberFormat('en-US', { notation: 'compact', maximumFractionDigits: 2 });
@@ -62,6 +71,7 @@ type Props = {
     drawings: readonly ManualChartDrawing[];
     onDrawingsChange: (drawings: ManualChartDrawing[]) => void;
     onLoadOlder?: () => void;
+    historyComplete?: boolean;
     historyNotice?: ReactNode;
     chartType?: 'candles' | 'line' | 'bars';
     comparisonPoints?: readonly { time: ChartTime; primary: number; comparison: number }[];
@@ -234,7 +244,7 @@ function addStudies(chart: IChartApi, bars: ChartBar<ChartTime>[], studies: Stud
 
 export default function CandleHistoryChart({
     bars, interval, timeZone, studies, indicatorParameters, volumeVisible = true, logarithmicPriceScale, hollowCandles, signalGroups, selectedId, onSelectSignal, currency, eventGroups, earningsGroups, corporateActionGroups,
-    patternDrawing, drawings, onDrawingsChange, onLoadOlder, historyNotice, onOpenIntraday, snapshotRef, symbolForSnapshot, toolbarContainer, chartType = 'candles', comparisonPoints, comparisonSymbol, drawingsLocked = false, onDrawingsLockChange,
+    patternDrawing, drawings, onDrawingsChange, onLoadOlder, historyComplete = false, historyNotice, onOpenIntraday, snapshotRef, symbolForSnapshot, toolbarContainer, chartType = 'candles', comparisonPoints, comparisonSymbol, drawingsLocked = false, onDrawingsLockChange,
     syncDrawings = false, onSyncDrawings, hasIndicators = false, indicatorsHidden = false, onHideIndicators, onRemoveIndicators,
 }: Props) {
     const locale = useLocale();
@@ -251,6 +261,9 @@ export default function CandleHistoryChart({
     const renderedFirst = useRef<ChartTime>(undefined);
     const savedRange = useRef<LogicalRange | null>(null);
     const visibleStart = useRef<number>(undefined);
+    const lastRenderedBars = useRef<typeof bars>(undefined);
+    const loadOlderRef = useRef(onLoadOlder);
+    useEffect(() => { loadOlderRef.current = onLoadOlder; }, [onLoadOlder]);
     const [hovered, setHovered] = useState<{ time: ChartTime; x: number; y: number; width: number; height: number }>();
     const [overlay, setOverlay] = useState<Overlay>(noOverlay);
     const [tool, setTool] = useState<Tool>(DrawingTool.Cursor);
@@ -434,6 +447,8 @@ export default function CandleHistoryChart({
         const previous = scale.getVisibleLogicalRange() ?? savedRange.current;
         const anchor = renderedFirst.current;
         const added = anchor === undefined ? undefined : barIndices.get(anchor);
+        const historyChanged = lastRenderedBars.current !== undefined && lastRenderedBars.current !== bars;
+        lastRenderedBars.current = bars;
         visibleStart.current = undefined;
         if (chartType === 'line') {
             (priceSeries.current as ISeriesApi<'Line'> | null)?.setData(bars.map(({ time, close }) => ({ time: toSeriesTime(time), value: close })));
@@ -466,7 +481,15 @@ export default function CandleHistoryChart({
         const applyRange = (range: { from: number; to: number }) => {
             scale.setVisibleLogicalRange(range);
             // The chart publishes intermediate ranges during a redraw. Use its settled range as the scroll baseline.
-            frame = requestAnimationFrame(() => { visibleStart.current = scale.getVisibleLogicalRange()?.from ?? range.from; });
+            frame = requestAnimationFrame(() => {
+                const settled = scale.getVisibleLogicalRange() ?? range;
+                visibleStart.current = settled.from;
+                // A single page may not cover a large drag or zoom-out. Continue from the
+                // next exclusive cursor without requiring another gesture.
+                if (historyChanged && previous && added !== undefined && settled.from < -1) {
+                    loadOlderRef.current?.();
+                }
+            });
         };
         if (previous && added !== undefined) {
             applyRange({ from: previous.from + added, to: previous.to + added });
@@ -492,13 +515,42 @@ export default function CandleHistoryChart({
             if (!range || previous === undefined) return;
             visibleStart.current = range.from;
             // Wait for movement into older history, even if a short series already fits on the first screen.
-            if (range.from < previous - 0.01 && range.from <= HISTORY_PREFETCH_BARS) onLoadOlder();
+            if (range.from < previous - 0.01 && range.from <= historyPrefetchBars(range)) onLoadOlder();
         };
         scale.subscribeVisibleLogicalRangeChange(loadOnScroll);
         return () => {
             if (chart.current?.timeScale() === scale) scale.unsubscribeVisibleLogicalRangeChange(loadOnScroll);
         };
     }, [chartType, onLoadOlder, hasVolume, locale, price, timeLabels]);
+
+    useEffect(() => {
+        const scale = chart.current?.timeScale();
+        if (!scale || !historyComplete || !bars.length) return;
+        let frame: number | undefined;
+        let correcting = false;
+        const clamp = () => {
+            if (correcting || frame !== undefined) return;
+            frame = requestAnimationFrame(() => {
+                frame = undefined;
+                const current = scale.getVisibleLogicalRange();
+                if (!current) return;
+                const next = exhaustedHistoryRange(current, bars.length);
+                if (!next) return;
+                correcting = true;
+                scale.setVisibleLogicalRange(next);
+                visibleStart.current = scale.getVisibleLogicalRange()?.from ?? next.from;
+                correcting = false;
+            });
+        };
+        // The last page can be empty: clamp immediately when exhaustion is confirmed,
+        // then constrain further drags/zoom-outs even when there is no request callback.
+        scale.subscribeVisibleLogicalRangeChange(clamp);
+        clamp();
+        return () => {
+            if (frame !== undefined) cancelAnimationFrame(frame);
+            if (chart.current?.timeScale() === scale) scale.unsubscribeVisibleLogicalRangeChange(clamp);
+        };
+    }, [chartType, historyComplete, bars.length, hasVolume, locale, price, timeLabels]);
 
     useEffect(() => {
         const api = chart.current;
