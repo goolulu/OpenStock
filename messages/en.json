@@ -781,6 +781,7 @@
       "adx": "ADX (Average directional index)",
       "roc": "ROC (Rate of change)",
       "historicalVolatility": "Historical volatility (VOLAT)",
+      "volume": "Volume",
       "volumeMa": "Volume moving average (MAVOL)",
       "epsFy": "Diluted EPS (annual)",
       "epsQ": "Diluted EPS (quarterly)",

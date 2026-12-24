@@ -475,6 +475,41 @@ describe('candle volume readout', () => {
     });
 });
 
+describe('volume pane visibility', () => {
+    it('can hide volume and MAVOL together from the indicator menu while keeping the header and saving the preference', async () => {
+        localStorage.setItem('openstock:chart-indicators', JSON.stringify(['TECH_MAVOL']));
+        localStorage.setItem('openstock:chart-indicator-parameters', JSON.stringify({ volumeMaPeriods: [2, 3] }));
+        const history: ChartHistory<string> = { ...initial, bars: initial.bars.slice(0, 12).map(candle => ({ ...candle, volume: 100_000_000 })) };
+        const first = renderChart(history);
+        await screen.findByTitle('Zoom in');
+        const hasVolume = () => chart.addedSeries.mock.calls.some(([definition, , pane]) => definition === HistogramSeries && pane === 1);
+        const hasMavol = () => chart.addedSeries.mock.calls.some(([definition, options]) => definition === LineSeries && /^MAVOL /.test(options.title));
+        expect(hasVolume()).toBe(true);
+        expect(hasMavol()).toBe(true);
+        fireEvent.keyDown(screen.getByRole('button', { name: 'Saved indicators' }), { key: 'Enter' });
+        const volume = await screen.findByRole('menuitemcheckbox', { name: 'Volume', exact: true });
+        expect(volume.getAttribute('aria-checked')).toBe('true');
+        chart.addedSeries.mockClear();
+        fireEvent.click(volume);
+        await waitFor(() => expect(chart.addedSeries.mock.calls.length).toBeGreaterThan(0));
+        expect(volume.getAttribute('aria-checked')).toBe('false');
+        expect(hasVolume()).toBe(false);
+        expect(hasMavol()).toBe(false);
+        expect(screen.getByTitle('Vol: 100,000,000').textContent).toContain('100M');
+        expect(localStorage.getItem('openstock:chart-volume-visible')).toBe('false');
+        first.unmount();
+        chart.addedSeries.mockClear();
+        renderChart(history);
+        await screen.findByTitle('Zoom in');
+        expect(hasVolume()).toBe(false);
+        expect(hasMavol()).toBe(false);
+        fireEvent.keyDown(screen.getByRole('button', { name: 'Saved indicators' }), { key: 'Enter' });
+        fireEvent.click(await screen.findByRole('menuitemcheckbox', { name: 'Volume', exact: true }));
+        await waitFor(() => expect(hasVolume() && hasMavol()).toBe(true));
+        expect(localStorage.getItem('openstock:chart-volume-visible')).toBe('true');
+    });
+});
+
 describe('MAVOL volume display', () => {
     it('overlays multiple MAVOL lines on the volume histogram and uses K/M/B/T in the scale and tooltip', async () => {
         localStorage.setItem('openstock:chart-indicators', JSON.stringify(['TECH_MAVOL']));

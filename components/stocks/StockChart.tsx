@@ -51,6 +51,7 @@ const EMBED_INDICATORS = [
     { id: 'STD;Average_True_Range', labelKey: 'atr', aliases:'atr 真实波幅' },
 ] as const;
 const NATIVE_ADDITIONAL = [
+    { id:'TECH_VOLUME', labelKey:'volume', aliases:'vol volume 成交量 柱状图' },
     { id:'TECH_OBV', labelKey:'obv', aliases:'obv on balance volume 累积能量线' },
     { id:'TECH_ADX', labelKey:'adx', aliases:'adx average directional index 平均趋向指数' },
     { id:'TECH_ROC', labelKey:'roc', aliases:'roc rate of change 变动速率' },
@@ -70,7 +71,7 @@ type StudyId = (typeof STUDIES)[number]['id'];
 type ChartType = 'candles' | 'line' | 'bars';
 type SavedLayout = {
     interval: ChartInterval; chartType: ChartType; candleStyle: 'solid' | 'hollow'; priceScale: 'linear' | 'logarithmic';
-    studies: StudyId[]; parameters: IndicatorParameters;
+    studies: StudyId[]; parameters: IndicatorParameters; volumeVisible: boolean;
 };
 function readLayouts(): Partial<Record<LayoutSlot, SavedLayout>> {
     try {
@@ -84,7 +85,8 @@ function readLayouts(): Partial<Record<LayoutSlot, SavedLayout>> {
                 interval: layout.interval, chartType: layout.chartType === 'bars' || layout.chartType === 'line' ? layout.chartType : 'candles',
                 candleStyle: layout.candleStyle === 'solid' ? 'solid' : 'hollow',
                 priceScale: layout.priceScale === 'logarithmic' ? 'logarithmic' : 'linear',
-                studies: STUDIES.map(({ id }) => id).filter((id) => Array.isArray(layout.studies) && layout.studies.includes(id)),
+                studies: STUDIES.map(({ id }) => id).filter((id) => id !== 'TECH_VOLUME' && Array.isArray(layout.studies) && layout.studies.includes(id)),
+                volumeVisible: layout.volumeVisible !== false,
                 parameters: normalizeIndicatorParameters(layout.parameters),
             };
         }
@@ -94,6 +96,7 @@ function readLayouts(): Partial<Record<LayoutSlot, SavedLayout>> {
     }
 }
 const STORAGE_KEY = 'openstock:chart-indicators';
+const VOLUME_VISIBILITY_KEY = 'openstock:chart-volume-visible';
 const LAYOUT_STORAGE_KEY = 'openstock:chart-layouts';
 const LAYOUT_SLOTS = ['1', '2', '3'] as const;
 type LayoutSlot = (typeof LAYOUT_SLOTS)[number];
@@ -112,7 +115,7 @@ const emptyDrawingHistory: DrawingHistory = { past: [], current: noDrawings, fut
 const readSaved = (): StudyId[] => {
     try {
         const saved = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? '[]');
-        return Array.isArray(saved) ? STUDIES.map((i) => i.id).filter((id) => saved.includes(id)) : [];
+        return Array.isArray(saved) ? STUDIES.map((i) => i.id).filter((id) => id !== 'TECH_VOLUME' && saved.includes(id)) : [];
     } catch {
         console.warn('[StockChart] Could not read saved indicators. Starting with an empty list.', { storageKey: STORAGE_KEY });
         return [];
@@ -143,6 +146,7 @@ export default function StockChart({ symbol, tvSymbol, scriptUrl, history, signa
     // null until the browser's saved list is read, so the chart mounts once with the right indicators
     const [studies, setStudies] = useState<StudyId[] | null>(null);
     const [indicatorsHidden, setIndicatorsHidden] = useState(false);
+    const [volumeVisible, setVolumeVisible] = useState(true);
     const [indicatorParameters, setIndicatorParameters] = useState(DEFAULT_INDICATOR_PARAMETERS);
     const [priceScale, setPriceScale] = useState<'linear' | 'logarithmic'>('linear');
     const [favorites, setFavorites] = useState<ChartInterval[]>(FAVORITE_INTERVALS);
@@ -177,6 +181,7 @@ export default function StockChart({ symbol, tvSymbol, scriptUrl, history, signa
             // Fall back to the initial favorites.
         }
         try {
+            setVolumeVisible(localStorage.getItem(VOLUME_VISIBILITY_KEY) !== 'false');
             if (localStorage.getItem(PRICE_SCALE_STORAGE_KEY) === 'logarithmic') setPriceScale('logarithmic');
             if (localStorage.getItem(CANDLE_STYLE_STORAGE_KEY) === 'solid') setCandleStyle('solid');
         } catch {
@@ -413,7 +418,7 @@ export default function StockChart({ symbol, tvSymbol, scriptUrl, history, signa
     };
 
     const saveLayout = (slot: LayoutSlot) => {
-        const next = { ...layouts, [slot]: { interval, chartType, candleStyle, priceScale, studies: studies ?? [], parameters: indicatorParameters } };
+        const next = { ...layouts, [slot]: { interval, chartType, candleStyle, priceScale, studies: studies ?? [], parameters: indicatorParameters, volumeVisible } };
         setLayouts(next);
         try { localStorage.setItem(LAYOUT_STORAGE_KEY, JSON.stringify(next)); } catch { /* optional storage */ }
     };
@@ -425,6 +430,7 @@ export default function StockChart({ symbol, tvSymbol, scriptUrl, history, signa
         updateCandleStyle(layout.candleStyle);
         setPriceScale(layout.priceScale);
         setStudies(layout.studies);
+        updateVolumeVisibility(layout.volumeVisible);
         setIndicatorsHidden(false);
         saveIndicatorParameters(layout.parameters);
         try {
@@ -440,8 +446,19 @@ export default function StockChart({ symbol, tvSymbol, scriptUrl, history, signa
         selectInterval(pattern.timeframe);
     };
 
+    const updateVolumeVisibility = (visible: boolean) => {
+        setVolumeVisible(visible);
+        try { localStorage.setItem(VOLUME_VISIBILITY_KEY, String(visible)); } catch { /* optional storage */ }
+    };
+
     const toggle = (id: StudyId) => {
         setIndicatorsHidden(false);
+        if (id === 'TECH_VOLUME') {
+            updateVolumeVisibility(!volumeVisible);
+            return;
+        }
+        // Selecting MAVOL opens its shared volume pane if it was hidden.
+        if (id === 'TECH_MAVOL' && !studies?.includes(id)) updateVolumeVisibility(true);
         const current = studies ?? [];
         const next = STUDIES.map((i) => i.id).filter((i) => (i === id ? !current.includes(id) : current.includes(i)));
         setStudies(next);
@@ -520,11 +537,11 @@ export default function StockChart({ symbol, tvSymbol, scriptUrl, history, signa
                 {!filteredIndicators.length && <p role="status" className="px-2 py-1.5 text-sm text-faint">{t('noMatchingIndicators')}</p>}
                 {filteredIndicators.map((entry) => (
                     <div key={entry.id} role="presentation" className="flex items-stretch gap-0.5">
-                        <DropdownMenuCheckboxItem className="min-w-0 grow" checked={studies?.includes(entry.id) ?? false}
+                        <DropdownMenuCheckboxItem className="min-w-0 grow" checked={entry.id === 'TECH_VOLUME' ? volumeVisible : studies?.includes(entry.id) ?? false}
                             onCheckedChange={() => toggle(entry.id)} onSelect={(event) => event.preventDefault()}>
                             {t(`indicators.${entry.labelKey}`)}
                         </DropdownMenuCheckboxItem>
-                        {!('symbol' in entry) && !('group' in entry) && entry.labelKey !== 'obv' && !useEmbed && bars && (
+                        {!('symbol' in entry) && !('group' in entry) && entry.labelKey !== 'obv' && entry.labelKey !== 'volume' && !useEmbed && bars && (
                             <DropdownMenuItem className="w-8 shrink-0 justify-center px-0"
                                 aria-label={indicatorSettingsTitle(entry.labelKey)} title={indicatorSettingsTitle(entry.labelKey)}
                                 onSelect={() => setActiveIndicatorSettings(entry.labelKey)}>
@@ -731,7 +748,7 @@ export default function StockChart({ symbol, tvSymbol, scriptUrl, history, signa
                         </div>
                     ) : bars ? (
                         <CandleHistoryChart key={interval} bars={bars} interval={interval} timeZone={activeHistory?.timeZone}
-                            studies={indicatorsHidden ? [] : priceStudies} indicatorParameters={indicatorParameters}
+                            studies={indicatorsHidden ? [] : priceStudies} indicatorParameters={indicatorParameters} volumeVisible={volumeVisible}
                             hasIndicators={!!studies.length} indicatorsHidden={indicatorsHidden}
                             onHideIndicators={() => setIndicatorsHidden(!indicatorsHidden)}
                             onRemoveIndicators={() => {

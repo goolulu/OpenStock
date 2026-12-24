@@ -781,6 +781,7 @@
       "adx": "Średni indeks kierunkowy (ADX)",
       "roc": "Tempo zmian (ROC)",
       "historicalVolatility": "Zmienność historyczna (VOLAT)",
+      "volume": "Wolumen",
       "volumeMa": "Średnia wolumenu (MAVOL)",
       "epsFy": "Rozwodniony EPS (roczny)",
       "epsQ": "Rozwodniony EPS (kwartalny)",

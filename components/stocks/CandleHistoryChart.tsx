@@ -45,6 +45,7 @@ type Props = {
     interval: ChartInterval;
     timeZone?: string;
     studies: readonly string[];
+    volumeVisible?: boolean;
     indicatorParameters: IndicatorParameters;
     logarithmicPriceScale: boolean;
     hollowCandles: boolean;
@@ -228,7 +229,7 @@ function addStudies(chart: IChartApi, bars: ChartBar<ChartTime>[], studies: Stud
 }
 
 export default function CandleHistoryChart({
-    bars, interval, timeZone, studies, indicatorParameters, logarithmicPriceScale, hollowCandles, signalGroups, selectedId, onSelectSignal, currency, eventGroups, earningsGroups,
+    bars, interval, timeZone, studies, indicatorParameters, volumeVisible = true, logarithmicPriceScale, hollowCandles, signalGroups, selectedId, onSelectSignal, currency, eventGroups, earningsGroups,
     patternDrawing, drawings, onDrawingsChange, onLoadOlder, historyNotice, onOpenIntraday, snapshotRef, symbolForSnapshot, toolbarContainer, chartType = 'candles', comparisonPoints, comparisonSymbol, drawingsLocked = false, onDrawingsLockChange,
     syncDrawings = false, onSyncDrawings, hasIndicators = false, indicatorsHidden = false, onHideIndicators, onRemoveIndicators,
 }: Props) {
@@ -275,7 +276,7 @@ export default function CandleHistoryChart({
     const percentChange = useMemo(() => new Intl.NumberFormat(locale, {
         style: 'percent', maximumFractionDigits: 2, signDisplay: 'exceptZero',
     }), [locale]);
-    const studySeries = useMemo(() => studySeriesFor(bars, studies, indicatorParameters, interval), [bars, studies, indicatorParameters, interval]);
+    const studySeries = useMemo(() => studySeriesFor(bars, studies, indicatorParameters, interval).filter(({ pane }) => volumeVisible || pane !== 'volume'), [bars, studies, indicatorParameters, interval, volumeVisible]);
     const indicatorNumber = useMemo(() => new Intl.NumberFormat(locale, { minimumFractionDigits: 2, maximumFractionDigits: 2 }), [locale]);
     const barPercent = useMemo(() => new Intl.NumberFormat(locale, {
         style: 'percent', minimumFractionDigits: 2, maximumFractionDigits: 2, signDisplay: 'exceptZero',
@@ -294,7 +295,7 @@ export default function CandleHistoryChart({
             year: new Intl.DateTimeFormat(locale, { timeZone, year: 'numeric' }),
         };
     }, [locale, timeZone]);
-    const hasVolume = bars.some((bar) => bar.volume !== undefined);
+    const hasVolume = volumeVisible && bars.some((bar) => bar.volume !== undefined);
     const canProfile = bars.some((bar) => (bar.volume ?? 0) > 0);
     const selectedGroup = signalGroups.find(({ signals }) => signals.some(({ id }) => id === selectedId));
     const selected = selectedGroup?.signals.find(({ id }) => id === selectedId);
