@@ -630,6 +630,18 @@
         "historyUnavailable": "Historia obserwacji jest chwilowo niedostępna.",
         "method": "OpenStock zapisuje pierwszą obserwację dnia po otwarciu wskaźnika. Wcześniejsze zmiany nie są uzupełniane."
       },
+      "corporateActions": {
+        "title": "Zdarzenia korporacyjne",
+        "dividend": "Dywidenda gotówkowa",
+        "split": "Podział akcji",
+        "reverseSplit": "Scalenie akcji",
+        "capitalGain": "Wypłata zysków kapitałowych",
+        "exDate": "Dzień bez prawa do wypłaty",
+        "effectiveDate": "Data wejścia w życie",
+        "ratio": "Proporcja podziału",
+        "newToOld": "nowe : stare akcje",
+        "amount": "Kwota na akcję"
+      },
       "earnings": {
         "openSec": "Otwórz zgłoszenie SEC",
         "title": "Raport wyników",

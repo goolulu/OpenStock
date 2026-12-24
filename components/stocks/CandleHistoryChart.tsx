@@ -17,6 +17,8 @@ import { SIGNAL_LEVELS, SIGNAL_STYLES, type ChartSignalGroup } from '@/lib/chart
 import { TradeSignalDetails } from '@/components/stocks/TradeSignalPanel';
 import { FundamentalEventPreview, useFundamentals } from '@/components/stocks/FundamentalResearch';
 import EarningsTimeline from './EarningsTimeline';
+import CorporateActionTimeline from './CorporateActionTimeline';
+import type { ChartCorporateActionGroup } from '@/lib/chart-corporate-actions';
 import type { ChartEarningsGroup } from '@/lib/chart-earnings';
 import type { ChartEventGroup } from '@/lib/chart-fundamentals';
 import { historicalVolatility, onBalanceVolume, rateOfChange, volumeAverage } from '@/lib/chart-technical-studies';
@@ -55,6 +57,7 @@ type Props = {
     currency?: string;
     eventGroups: ChartEventGroup[];
     earningsGroups?: ChartEarningsGroup[];
+    corporateActionGroups?: ChartCorporateActionGroup[];
     patternDrawing?: Pick<ChartPattern, 'id' | 'drawings'>;
     drawings: readonly ManualChartDrawing[];
     onDrawingsChange: (drawings: ManualChartDrawing[]) => void;
@@ -85,10 +88,11 @@ type Overlay = {
     markers: { group: ChartSignalGroup; x: number; y: number; candleY: number }[];
     events: { group: ChartEventGroup; x: number }[];
     earnings: { group: ChartEarningsGroup; x: number }[];
+    corporateActions: { group: ChartCorporateActionGroup; x: number }[];
     levels: { field: (typeof SIGNAL_LEVELS)[number]['field']; color: string; value: number; x: number; y: number }[];
 };
 
-const noOverlay: Overlay = { width: 0, height: 0, markers: [], levels: [], events: [], earnings: [] };
+const noOverlay: Overlay = { width: 0, height: 0, markers: [], levels: [], events: [], earnings: [], corporateActions: [] };
 const signalDirections = Object.keys(SIGNAL_STYLES) as (keyof typeof SIGNAL_STYLES)[];
 function drawingFromPoints(tool: Tool, end: DrawingPoint, anchor?: DrawingPoint): ManualChartDrawing | undefined {
     if (tool === DrawingTool.HorizontalLine) return { type: 'horizontal_line', price: end.price };
@@ -229,7 +233,7 @@ function addStudies(chart: IChartApi, bars: ChartBar<ChartTime>[], studies: Stud
 }
 
 export default function CandleHistoryChart({
-    bars, interval, timeZone, studies, indicatorParameters, volumeVisible = true, logarithmicPriceScale, hollowCandles, signalGroups, selectedId, onSelectSignal, currency, eventGroups, earningsGroups,
+    bars, interval, timeZone, studies, indicatorParameters, volumeVisible = true, logarithmicPriceScale, hollowCandles, signalGroups, selectedId, onSelectSignal, currency, eventGroups, earningsGroups, corporateActionGroups,
     patternDrawing, drawings, onDrawingsChange, onLoadOlder, historyNotice, onOpenIntraday, snapshotRef, symbolForSnapshot, toolbarContainer, chartType = 'candles', comparisonPoints, comparisonSymbol, drawingsLocked = false, onDrawingsLockChange,
     syncDrawings = false, onSyncDrawings, hasIndicators = false, indicatorsHidden = false, onHideIndicators, onRemoveIndicators,
 }: Props) {
@@ -953,7 +957,7 @@ export default function CandleHistoryChart({
     useEffect(() => {
         const api = chart.current;
         const series = priceSeries.current;
-        if (!api || !series || (!signalGroups.length && !eventGroups.length && !earningsGroups?.length)) {
+        if (!api || !series || (!signalGroups.length && !eventGroups.length && !earningsGroups?.length && !corporateActionGroups?.length)) {
             setOverlay(noOverlay);
             return;
         }
@@ -969,6 +973,10 @@ export default function CandleHistoryChart({
                 return x !== null && x >= 0 && x <= width ? [{ group, x: Math.round(x) }] : [];
             });
             const earnings = (earningsGroups ?? []).flatMap(group => {
+                const x = scale.timeToCoordinate(group.time);
+                return x !== null && x >= 0 && x <= width ? [{ group, x: Math.round(x) }] : [];
+            });
+            const corporateActions = (corporateActionGroups ?? []).flatMap(group => {
                 const x = scale.timeToCoordinate(group.time);
                 return x !== null && x >= 0 && x <= width ? [{ group, x: Math.round(x) }] : [];
             });
@@ -1002,14 +1010,17 @@ export default function CandleHistoryChart({
                 const sameEarnings = previous.earnings.length === earnings.length && previous.earnings.every(
                     (event, i) => event.group === earnings[i].group && event.x === earnings[i].x,
                 );
+                const sameCorporateActions = previous.corporateActions.length === corporateActions.length && previous.corporateActions.every(
+                    (event, i) => event.group === corporateActions[i].group && event.x === corporateActions[i].x,
+                );
                 const sameLevels = previous.levels.length === levels.length && previous.levels.every(
                     (level, i) => level.field === levels[i].field && level.value === levels[i].value
                         && level.x === levels[i].x && level.y === levels[i].y,
                 );
                 return previous.width === width && previous.height === height && previous.selectedId === selected?.id
-                    && previous.selectedX === selectedX && sameMarkers && sameLevels && sameEvents && sameEarnings
+                    && previous.selectedX === selectedX && sameMarkers && sameLevels && sameEvents && sameEarnings && sameCorporateActions
                     ? previous
-                    : { width, height, markers, levels, events, earnings, selectedX, selectedId: selected?.id };
+                    : { width, height, markers, levels, events, earnings, corporateActions, selectedX, selectedId: selected?.id };
             });
         };
         const schedule = () => { if (!frame) frame = requestAnimationFrame(measure); };
@@ -1025,7 +1036,7 @@ export default function CandleHistoryChart({
                 scale.unsubscribeSizeChange(schedule);
             }
         };
-    }, [chartType, bars, hasVolume, locale, price, timeLabels, signalGroups, selectedGroup, selected, currency, eventGroups, earningsGroups]);
+    }, [chartType, bars, hasVolume, locale, price, timeLabels, signalGroups, selectedGroup, selected, currency, eventGroups, earningsGroups, corporateActionGroups]);
 
     const hoveredIndex = hovered ? barIndices.get(hovered.time) : undefined;
     const activeIndex = hoveredIndex ?? bars.length - 1;
@@ -1090,7 +1101,7 @@ export default function CandleHistoryChart({
     const activePaneCount = new Set(studySeries
         .filter(({ pane, data }) => pane && pane !== 'volume' && data.some(Number.isFinite))
         .map(({ pane }) => pane)).size;
-    const chartHeight = 560 + Math.max(0,activePaneCount-3)*72 + (earningsGroups?.length ? 26 : 0);
+    const chartHeight = 560 + Math.max(0,activePaneCount-3)*72 + (earningsGroups?.length ? 26 : 0) + (corporateActionGroups?.length ? 26 : 0);
     return (
         <div className="flex min-h-0 flex-col group-[:fullscreen]:flex-1">
             <div className="flex min-h-0 flex-col group-[:fullscreen]:flex-1" style={{height:chartHeight}}>
@@ -1234,6 +1245,8 @@ export default function CandleHistoryChart({
                         </div>
                         {!!earningsGroups?.length && <EarningsTimeline key={symbolForSnapshot}
                             positions={overlay.earnings.filter(({ group }) => earningsGroups.includes(group))} width={overlay.width} />}
+                        {!!corporateActionGroups?.length && <CorporateActionTimeline key={symbolForSnapshot}
+                            positions={overlay.corporateActions.filter(({ group }) => corporateActionGroups.includes(group))} width={overlay.width} />}
                     </div>
                 </div>
                 <div className="flex flex-wrap items-center justify-between gap-x-3 px-3 py-1 text-[10px] text-faint">

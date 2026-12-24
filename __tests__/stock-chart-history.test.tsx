@@ -139,6 +139,25 @@ it('loads AMZN earnings on the native timeline and keeps the release date when s
     expect(screen.getByRole('tooltip').textContent).toContain('FY2026 Q3');
 });
 
+it('marks corporate actions along the timeline and shows amounts/ratios on daily and weekly charts', async () => {
+    stubChartFetch(() => Promise.resolve(Response.json({ events: [] })));
+    const history: ChartHistory<string> = { ...initial, bars: bars('2026-12-07', 12), corporateActions: [
+        { date:'2026-12-08', kind:'dividend', amount:0.01, currency:'USD' },
+        { date:'2026-12-09', kind:'split', numerator:1, denominator:10 },
+    ] };
+    renderChart(history, 'BMNR');
+    const marker = await screen.findByRole('button', { name: /Corporate actions: Cash dividend.*Reverse split/ });
+    expect(marker.closest('[data-corporate-action-timeline]')).not.toBeNull();
+    fireEvent.click(marker);
+    const tip = screen.getByRole('tooltip');
+    expect(tip.textContent).toContain('USD 0.01');
+    expect(tip.textContent).toContain('1:10');
+    expect(tip.textContent).toContain('Dec 8, 2026');
+    fireEvent.click(screen.getByRole('button', { name:'1W' }));
+    fireEvent.click(await screen.findByRole('button', { name: /Corporate actions: Cash dividend.*Reverse split/ }));
+    expect(screen.getByRole('tooltip').textContent).toContain('USD 0.01');
+});
+
 it.each(['Long position','Short position'])('places %s from the real toolbar in one click with weak magnet on', async (label) => {
     stubChartFetch(() => Promise.resolve(Response.json([])));
     renderChart();
@@ -176,6 +195,21 @@ it.each(['Long position','Short position'])('places %s from the real toolbar in 
         // Within the <10px handle radius, distinguish a snapped level at 200 from the raw 202.
         expect(edited.positionHandleAt({x:330,y:191})).toEqual({index:0,handle:1});
     }
+});
+
+it('preserves earlier corporate actions when loading older chart pages', async () => {
+    const history: ChartHistory<string> = { ...initial, source:'Yahoo Finance', corporateActions: [{ date:'2026-01-02', kind:'dividend', amount:0.01, currency:'USD' }] };
+    const fetch = vi.fn().mockResolvedValue(Response.json({ source:'Yahoo Finance', currency:'USD', bars:[bar('2025-11-28')],
+        corporateActions:[{ date:'2025-11-28', kind:'split', numerator:2, denominator:1 }] }));
+    stubChartFetch(fetch);
+    renderChart(history);
+    await screen.findByTitle('Zoom in');
+    await settleChart();
+    act(() => chart.move({ from: 4, to: 97 }));
+    const marker = await screen.findByRole('button', { name: /Corporate actions:.*Stock split.*Cash dividend/ });
+    fireEvent.click(marker);
+    expect(screen.getByRole('tooltip').textContent).toContain('2:1');
+    expect(screen.getByRole('tooltip').textContent).toContain('USD 0.01');
 });
 
 describe('scrolling into older stock chart data', () => {

@@ -1,5 +1,6 @@
 'use client';
 
+import { groupCorporateActions } from '@/lib/chart-corporate-actions';
 import { groupEarningsEvents, type ChartEarningsEvent } from '@/lib/chart-earnings';
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import dynamic from "next/dynamic";
@@ -383,6 +384,10 @@ export default function StockChart({ symbol, tvSymbol, scriptUrl, history, signa
     const earningsGroups = useMemo(() => daily && loadEarnings && earnings?.symbol === symbol
         ? groupEarningsEvents(daily, earnings.events, interval === '1w', weekStart)
         : undefined, [daily, earnings, interval, loadEarnings, symbol, weekStart]);
+    const corporateActions = extraInterval ? extraPages.corporateActions : dailyPages.corporateActions;
+    const corporateActionGroups = useMemo(() => bars && corporateActions?.length
+        ? groupCorporateActions(bars, corporateActions, interval, weekStart)
+        : undefined, [bars, corporateActions, interval, weekStart]);
     const chartEvents = useMemo(() => daily && showEvents && !extraInterval
         ? groupChartEvents(daily, events, interval === '1w', weekStart)
         : noEventGroups, [daily, events, extraInterval, interval, showEvents, weekStart]);
@@ -758,7 +763,7 @@ export default function StockChart({ symbol, tvSymbol, scriptUrl, history, signa
                             }}
                             logarithmicPriceScale={effectivePriceScale === 'logarithmic'} hollowCandles={candleStyle === 'hollow'}
                             currency={chartCurrency} signalGroups={showSignals ? activeGroups : noSignalGroups}
-                            selectedId={selectedId} onSelectSignal={setSelected} eventGroups={chartEvents} earningsGroups={earningsGroups} patternDrawing={patternDrawing}
+                            selectedId={selectedId} onSelectSignal={setSelected} eventGroups={chartEvents} earningsGroups={earningsGroups} corporateActionGroups={corporateActionGroups} patternDrawing={patternDrawing}
                             drawings={displayedDrawings.current} onDrawingsChange={updateDrawings}
                             drawingsLocked={drawingsLocked} onDrawingsLockChange={onDrawingsLockChange}
                             syncDrawings={syncDrawings} onSyncDrawings={toggleDrawingSync}

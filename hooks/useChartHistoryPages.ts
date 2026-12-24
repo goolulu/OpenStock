@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ChartBar, ChartHistoryInterval, ChartTime } from '@/lib/chart-bars';
+import { mergeCorporateActions, type ChartCorporateAction } from '@/lib/chart-corporate-actions';
 import type { ChartHistory, ChartHistoryPage } from '@/lib/services/chart-history';
 
 export enum ChartHistoryStatus { Ready, Loading, Complete, Failed }
@@ -10,6 +11,7 @@ export enum ChartHistoryStatus { Ready, Loading, Complete, Failed }
 type HistoryProgress<T extends ChartTime> = {
     seed: ChartHistory<T>;
     bars: ChartBar<T>[];
+    corporateActions: ChartCorporateAction[];
     status: ChartHistoryStatus;
 };
 
@@ -21,6 +23,7 @@ export function useChartHistoryPages<T extends ChartTime>(
     const cached = interval === undefined ? undefined : pages[interval];
     const progress = cached?.seed === initial ? cached : undefined;
     const bars = progress?.bars ?? initial?.bars;
+    const corporateActions = progress?.corporateActions ?? initial?.corporateActions;
     const status = progress?.status ?? ChartHistoryStatus.Ready;
 
     useEffect(() => {
@@ -37,13 +40,13 @@ export function useChartHistoryPages<T extends ChartTime>(
 
         const before = bars[0].time;
         const controller = new AbortController();
-        const loading = { seed: initial, bars, status: ChartHistoryStatus.Loading };
+        const loading = { seed: initial, bars, corporateActions: corporateActions ?? [], status: ChartHistoryStatus.Loading };
         pending.current.set(interval, controller);
         setPages((previous) => ({ ...previous, [interval]: loading }));
-        const finish = (bars: ChartBar<T>[], status: ChartHistoryStatus) => {
+        const finish = (bars: ChartBar<T>[], status: ChartHistoryStatus, actions = corporateActions ?? []) => {
             if (controller.signal.aborted) return;
             setPages((previous) => previous[interval] === loading
-                ? { ...previous, [interval]: { seed: initial, bars, status } }
+                ? { ...previous, [interval]: { seed: initial, bars, corporateActions: actions, status } }
                 : previous);
         };
 
@@ -65,7 +68,8 @@ export function useChartHistoryPages<T extends ChartTime>(
             }
             const existing = boundary ? [boundary, ...bars.slice(1)] : bars;
             finish(older.length ? [...older, ...existing] : existing,
-                older.length ? ChartHistoryStatus.Ready : ChartHistoryStatus.Complete);
+                older.length ? ChartHistoryStatus.Ready : ChartHistoryStatus.Complete,
+                mergeCorporateActions(corporateActions ?? [], page.corporateActions ?? []));
         } catch (error) {
             if (!controller.signal.aborted) {
                 console.warn('[StockChart] Could not load earlier candles.', {
@@ -76,7 +80,7 @@ export function useChartHistoryPages<T extends ChartTime>(
         } finally {
             if (pending.current.get(interval) === controller) pending.current.delete(interval);
         }
-    }, [bars, initial, interval, status, symbol]);
+    }, [bars, corporateActions, initial, interval, status, symbol]);
 
-    return { bars, status, loadOlder };
+    return { bars, corporateActions, status, loadOlder };
 }

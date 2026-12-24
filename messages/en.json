@@ -630,6 +630,18 @@
         "historyUnavailable": "Snapshot history is temporarily unavailable.",
         "method": "OpenStock saves the first observation per day when the indicator is opened. No earlier revisions are backfilled."
       },
+      "corporateActions": {
+        "title": "Corporate actions",
+        "dividend": "Cash dividend",
+        "split": "Stock split",
+        "reverseSplit": "Reverse split",
+        "capitalGain": "Capital gains distribution",
+        "exDate": "Ex-date",
+        "effectiveDate": "Effective date",
+        "ratio": "Split ratio",
+        "newToOld": "new : old shares",
+        "amount": "Amount per share"
+      },
       "earnings": {
         "openSec": "Open SEC filing",
         "title": "Earnings report",

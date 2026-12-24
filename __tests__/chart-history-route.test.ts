@@ -84,13 +84,15 @@ describe('earlier chart history', () => {
         mocks.yahoo.mockResolvedValue(Response.json({ chart: { result: [{
             timestamp: [stamp('2026-11-26T23:00:00Z'), stamp('2026-11-29T23:00:00Z')],
             meta: { exchangeTimezoneName: 'Australia/Sydney', currency: 'AUD' },
+            events: { dividends: { first: { date: stamp('2026-11-26T23:00:00Z'), amount: 0.5 }, boundary: { date: stamp('2026-11-29T23:00:00Z'), amount: 0.6 } } },
             indicators: { quote: [{ open: [100, 100], high: [110, 110], low: [99, 99], close: [104, 104] }] },
         }] } }));
         const response = await GET(request('1d', before, 'Yahoo Finance', 'BHP.AX'));
-        expect(await response.json()).toMatchObject({ currency: 'AUD', bars: [{ time: '2026-11-27' }] });
+        expect(await response.json()).toMatchObject({ currency: 'AUD', bars: [{ time: '2026-11-27' }], corporateActions: [{ date:'2026-11-27', kind:'dividend', amount:0.5, currency:'AUD' }] });
         const url = new URL(mocks.yahoo.mock.calls[0][0]);
         expect(url.pathname).toBe('/v8/finance/chart/BHP.AX');
         expect(url.searchParams.get('period2')).toBe(String(stamp('2026-12-01')));
+        expect(url.searchParams.get('events')).toBe('div,splits,capitalGains');
         expect(mocks.fmp).not.toHaveBeenCalled();
     });
 

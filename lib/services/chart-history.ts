@@ -1,3 +1,4 @@
+import { normalizeYahooCorporateActions, type ChartCorporateAction } from '@/lib/chart-corporate-actions';
 import { getMarketIndex } from '@/lib/market-indices';
 import { usesYahooMarketPrices } from '@/lib/services/market-price-source';
 import { fetchYahooFinance } from '@/lib/services/yahoo-fetch';
@@ -29,6 +30,7 @@ export type ChartHistory<T extends ChartTime = ChartTime> = {
     source: 'FMP' | 'Yahoo Finance';
     currency?: string;
     timeZone?: string;
+    corporateActions?: ChartCorporateAction[];
 };
 
 /** Candles strictly before the cursor, plus a full replacement for a truncated boundary candle when available. */
@@ -78,6 +80,7 @@ async function fetchYahoo(symbol: string | null, interval: string, range: YahooR
         ? new URLSearchParams({ interval, range })
         : new URLSearchParams({ interval, period1: String(range.period1), period2: String(range.period2) });
     if (extended) params.set('includePrePost', 'true');
+    if (interval === '1d') params.set('events', 'div,splits,capitalGains');
     const res = await fetchYahooFinance(`https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(symbol)}?${params}`, {
         headers: { 'User-Agent': 'Mozilla/5.0' },
         next: { revalidate },
@@ -115,8 +118,9 @@ async function loadDailyHistory(ticker: string, longHistory = false): Promise<Ch
         const bars = yahooChartBars(json, limit);
         const history = longHistory ? bars.filter((bar) => bar.time >= from) : bars;
         // Do not render a single last-price observation as a historical index chart.
-        return history.length >= (getMarketIndex(ticker) ? 2 : 1)
-            ? { bars: history, source: 'Yahoo Finance', currency: yahooChartCurrency(json) } : null;
+        if (history.length < (getMarketIndex(ticker) ? 2 : 1)) return null;
+        const corporateActions = normalizeYahooCorporateActions(json).filter(event => event.date >= history[0].time && event.date <= history.at(-1)!.time);
+        return { bars: history, source: 'Yahoo Finance', currency: yahooChartCurrency(json), ...(corporateActions.length ? { corporateActions } : {}) };
     } catch {
         return null;
     }
@@ -188,7 +192,8 @@ async function loadOlderDailyHistory(
     const json = await fetchYahoo(yahoo, '1d', {
         period1: (fromMs - DAY_MS) / 1000, period2: (beforeMs + DAY_MS) / 1000,
     }, HISTORY_TTL);
-    return { bars: select(yahooChartBars(json, limit)), source, currency: yahooChartCurrency(json) };
+    const corporateActions = normalizeYahooCorporateActions(json).filter(event => event.date >= from && event.date < before);
+    return { bars: select(yahooChartBars(json, limit)), source, currency: yahooChartCurrency(json), ...(corporateActions.length ? { corporateActions } : {}) };
 }
 
 async function loadOlderIntradayHistory(
