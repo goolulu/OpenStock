@@ -262,6 +262,8 @@ export default function CandleHistoryChart({
     const [drawingsHidden, setDrawingsHidden] = useState(false);
     const [rangeWithoutVolume, setRangeWithoutVolume] = useState(false);
     const price = useMemo(() => new Intl.NumberFormat(locale, { maximumSignificantDigits: 8 }), [locale]);
+    const volumeNumber = useMemo(() => new Intl.NumberFormat(locale, { notation: 'compact', maximumFractionDigits: 2 }), [locale]);
+    const fullVolumeNumber = useMemo(() => new Intl.NumberFormat(locale, { maximumFractionDigits: 0 }), [locale]);
     const percentChange = useMemo(() => new Intl.NumberFormat(locale, {
         style: 'percent', maximumFractionDigits: 2, signDisplay: 'exceptZero',
     }), [locale]);
@@ -1105,6 +1107,9 @@ export default function CandleHistoryChart({
                                 style={{ color: barReturn === undefined || barReturn === 0 ? undefined : barReturn > 0 ? UP : DOWN }}>
                                 <span className="sr-only">{t('barChange')}: </span>
                                 {barReturn === undefined ? '—' : <bdi>{barPercent.format(barReturn)}</bdi>}
+                            </span>
+                            <span className="num whitespace-nowrap" title={active.volume === undefined ? t('barVolume') : `${t('barVolume')}: ${fullVolumeNumber.format(active.volume)}`}>
+                                {t('barVolume')} {active.volume === undefined ? '—' : <bdi>{volumeNumber.format(active.volume)}</bdi>}
                             </span>
                         </div>}
                         <div className="relative min-h-0 flex-1">

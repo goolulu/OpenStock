@@ -427,6 +427,28 @@ describe('candle change readout', () => {
     });
 });
 
+describe('candle volume readout', () => {
+    it('shows the latest volume, follows the crosshair, and distinguishes zero from missing data', async () => {
+        const history: ChartHistory<string> = { ...initial, bars: initial.bars.slice(0, 12).map((candle, index) => ({
+            ...candle, volume: index === 0 ? 0 : index === 1 ? undefined : index === 11 ? 156_530_000 : 1_250_000,
+        })) };
+        const view = renderChart(history);
+        await screen.findByTitle('Zoom in');
+        const surface = view.container.querySelector('[data-stock-candles]')!;
+        Object.defineProperties(surface, { clientWidth: { value: 800 }, clientHeight: { value: 500 } });
+        const move = (i: number) => act(() => chart.crosshair?.({ time: history.bars[i].time, point: { x: 80, y: 100 }, paneIndex: 0 }));
+        expect(screen.getByTitle('Vol: 156,530,000').textContent).toContain('156.53M');
+        move(2);
+        expect(screen.getByTitle('Vol: 1,250,000').textContent).toContain('1.25M');
+        move(0);
+        expect(screen.getByTitle('Vol: 0').textContent).toContain('0');
+        move(1);
+        expect(screen.getByTitle('Vol').textContent).toContain('—');
+        act(() => chart.crosshair?.({}));
+        expect(screen.getByTitle('Vol: 156,530,000').textContent).toContain('156.53M');
+    });
+});
+
 describe('historical indicator readouts', () => {
     it('follows the crosshair, displays exactly two decimals, and does not substitute a newer value', async () => {
         localStorage.setItem('openstock:chart-indicators', JSON.stringify(['STD;EMA']));

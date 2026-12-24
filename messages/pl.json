@@ -754,6 +754,7 @@
       "note": "Notatka tekstowa",
       "snap": "Przyciągaj do cen świec",
       "barChange": "Zmiana względem poprzedniego zamknięcia",
+      "barVolume": "Wol.",
       "lockDrawings": "Zablokuj edycję rysunków",
       "unlockDrawings": "Odblokuj edycję rysunków",
       "hideDrawings": "Ukryj rysunki",
