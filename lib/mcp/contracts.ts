@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { normalizeListName, normalizeSymbol } from '@/lib/watchlist-lists';
 import { chartPatternCurrencyIsValid, chartPatternFields } from '@/lib/chart-patterns';
+import { tradePlanZonesSchema } from '@/lib/trade-plan';
 
 import { MCP_SCOPES, type McpScope } from '@/lib/mcp/scopes';
 export { MCP_SCOPES, DEFAULT_MCP_SCOPES, type McpScope, type TokenMetadata } from '@/lib/mcp/scopes';
@@ -65,11 +66,12 @@ export const TOOL_SCHEMAS = {
         entryPrice: signalPrice,
         stopLoss: signalPrice,
         takeProfit: signalPrice,
+        priceZones: tradePlanZonesSchema.optional().describe('Structured trade plan zones drawn from the signal date. Use this instead of prose for ranges, multiple targets, breakout confirmation and directional stops.'),
         currency: z.string().trim().toUpperCase().regex(/^[A-Z]{3}$/).optional(),
         idempotencyKey: z.string().trim().min(1).max(128),
     }).refine(
-        ({ currency, entryPrice, stopLoss, takeProfit }) =>
-            currency !== undefined || [entryPrice, stopLoss, takeProfit].every((value) => value === undefined),
+        ({ currency, entryPrice, stopLoss, takeProfit, priceZones }) =>
+            currency !== undefined || [entryPrice, stopLoss, takeProfit, priceZones].every((value) => value === undefined),
         { path: ['currency'], message: 'Supply a currency for price levels' },
     ),
     save_fundamental_analysis: z.strictObject({

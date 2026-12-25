@@ -263,6 +263,7 @@ describe('Streamable HTTP route with official client and real MongoDB', () => {
             const args = {
                 symbol: ' aapl ', direction: 'BUY', timeframe: '1d', barTime: '2026-11-27', analyzedAt: '2026-11-30T15:00:00+08:00',
                 rationale: 'Daily close above resistance', entryPrice: 200, currency: 'USD', idempotencyKey: 'signal-1',
+                priceZones: [{kind: 'confirmation', low: 200}, {kind: 'retest', low: 198, high: 200}, {kind: 'target', low: 210, high: 214}, {kind: 'stop', low: 195, invalidates: 'below'}],
             };
             const denied = await rpc(reader.token, {
                 jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'save_trade_signal', arguments: args },
@@ -276,7 +277,7 @@ describe('Streamable HTTP route with official client and real MongoDB', () => {
             }
             const signals = await readTradeSignals(String(alice), 'AAPL');
             expect(signals).toHaveLength(1);
-            expect(signals[0]).toMatchObject({ direction: 'BUY', barTime: '2026-11-27', analyzedAt: '2026-11-30T07:00:00.000Z', entryPrice: 200 });
+            expect(signals[0]).toMatchObject({ direction: 'BUY', barTime: '2026-11-27', analyzedAt: '2026-11-30T07:00:00.000Z', entryPrice: 200, priceZones: args.priceZones });
             expect(results.map((result) => result.structuredContent)).toEqual(expect.arrayContaining([
                 expect.objectContaining({ signal: expect.objectContaining({ id: signals[0].id }), replayed: true }),
                 expect.objectContaining({ signal: expect.objectContaining({ id: signals[0].id }), replayed: false }),

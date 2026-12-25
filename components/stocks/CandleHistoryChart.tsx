@@ -13,7 +13,9 @@ import { adjustPosition, canAdjustPosition, defaultPosition, isPositionDrawing, 
 import { prepareDrawingImage, type DrawingImage } from './chart-drawing-image';
 import { anchoredVwapPath, regressionPaths } from './chart-drawing-data';
 import type { ChartBar, ChartInterval, ChartTime } from '@/lib/chart-bars';
-import { SIGNAL_LEVELS, SIGNAL_STYLES, type ChartSignalGroup } from '@/lib/chart-signals';
+import { SIGNAL_STYLES, type ChartSignalGroup } from '@/lib/chart-signals';
+import { displaySignalPlan } from './trade-plan-display';
+import { createTradePlanPrimitive } from './trade-plan-primitive';
 import { TradeSignalDetails } from '@/components/stocks/TradeSignalPanel';
 import { FundamentalEventPreview, useFundamentals } from '@/components/stocks/FundamentalResearch';
 import EarningsTimeline from './EarningsTimeline';
@@ -99,10 +101,9 @@ type Overlay = {
     events: { group: ChartEventGroup; x: number }[];
     earnings: { group: ChartEarningsGroup; x: number }[];
     corporateActions: { group: ChartCorporateActionGroup; x: number }[];
-    levels: { field: (typeof SIGNAL_LEVELS)[number]['field']; color: string; value: number; x: number; y: number }[];
 };
 
-const noOverlay: Overlay = { width: 0, height: 0, markers: [], levels: [], events: [], earnings: [], corporateActions: [] };
+const noOverlay: Overlay = { width: 0, height: 0, markers: [], events: [], earnings: [], corporateActions: [] };
 const signalDirections = Object.keys(SIGNAL_STYLES) as (keyof typeof SIGNAL_STYLES)[];
 function drawingFromPoints(tool: Tool, end: DrawingPoint, anchor?: DrawingPoint): ManualChartDrawing | undefined {
     if (tool === DrawingTool.HorizontalLine) return { type: 'horizontal_line', price: end.price };
@@ -316,6 +317,9 @@ export default function CandleHistoryChart({
     const canProfile = bars.some((bar) => (bar.volume ?? 0) > 0);
     const selectedGroup = signalGroups.find(({ signals }) => signals.some(({ id }) => id === selectedId));
     const selected = selectedGroup?.signals.find(({ id }) => id === selectedId);
+    const planZones = useMemo(() => selected ? displaySignalPlan(selected, locale, signalsText) : [], [selected, locale, signalsText]);
+    const planActive = !!currency && selected?.currency === currency && planZones.length > 0;
+
 
     const stopDrawing = useCallback(() => {
         resetImage();
@@ -586,6 +590,15 @@ export default function CandleHistoryChart({
             if (chart.current === api) { api.removeSeries(primary); api.removeSeries(benchmark); }
         };
     }, [chartType, comparisonPoints, comparisonSymbol, hasVolume, locale, price, symbolForSnapshot, timeLabels]);
+
+    useEffect(() => {
+        const api = chart.current;
+        const series = priceSeries.current;
+        if (!api || !series || !selectedGroup || !planActive) return;
+        const primitive = createTradePlanPrimitive(api, series, selectedGroup.bar.time, planZones);
+        series.attachPrimitive(primitive);
+        return () => { if (chart.current === api) series.detachPrimitive(primitive); };
+    }, [chartType, hasVolume, locale, price, timeLabels, selectedGroup, planActive, planZones]);
 
     useEffect(() => {
         const api = chart.current;
@@ -1043,14 +1056,6 @@ export default function CandleHistoryChart({
             });
             const origin = selectedGroup && scale.timeToCoordinate(selectedGroup.bar.time);
             const selectedX = origin != null && origin >= 0 && origin <= width ? Math.round(origin) : undefined;
-            const levels = selected && currency && selected.currency === currency && origin != null && origin < width
-                ? SIGNAL_LEVELS.flatMap(({ field, color }) => {
-                    const value = selected[field];
-                    const y = value === undefined ? null : series.priceToCoordinate(value);
-                    return value !== undefined && y != null && y >= 0 && y <= height
-                        ? [{ field, color, value, x: Math.max(0, Math.round(origin)), y: Math.round(y) }]
-                        : [];
-                }) : [];
             setOverlay((previous) => {
                 const sameMarkers = previous.markers.length === markers.length && previous.markers.every(
                     (marker, i) => marker.group === markers[i].group && marker.x === markers[i].x
@@ -1065,14 +1070,10 @@ export default function CandleHistoryChart({
                 const sameCorporateActions = previous.corporateActions.length === corporateActions.length && previous.corporateActions.every(
                     (event, i) => event.group === corporateActions[i].group && event.x === corporateActions[i].x,
                 );
-                const sameLevels = previous.levels.length === levels.length && previous.levels.every(
-                    (level, i) => level.field === levels[i].field && level.value === levels[i].value
-                        && level.x === levels[i].x && level.y === levels[i].y,
-                );
                 return previous.width === width && previous.height === height && previous.selectedId === selected?.id
-                    && previous.selectedX === selectedX && sameMarkers && sameLevels && sameEvents && sameEarnings && sameCorporateActions
+                    && previous.selectedX === selectedX && sameMarkers && sameEvents && sameEarnings && sameCorporateActions
                     ? previous
-                    : { width, height, markers, levels, events, earnings, corporateActions, selectedX, selectedId: selected?.id };
+                    : { width, height, markers, events, earnings, corporateActions, selectedX, selectedId: selected?.id };
             });
         };
         const schedule = () => { if (!frame) frame = requestAnimationFrame(measure); };
@@ -1088,7 +1089,7 @@ export default function CandleHistoryChart({
                 scale.unsubscribeSizeChange(schedule);
             }
         };
-    }, [chartType, bars, hasVolume, locale, price, timeLabels, signalGroups, selectedGroup, selected, currency, eventGroups, earningsGroups, corporateActionGroups]);
+    }, [chartType, bars, hasVolume, locale, price, timeLabels, signalGroups, selectedGroup, selected, eventGroups, earningsGroups, corporateActionGroups]);
 
     const hoveredIndex = hovered ? barIndices.get(hovered.time) : undefined;
     const activeIndex = hoveredIndex ?? bars.length - 1;
@@ -1173,6 +1174,11 @@ export default function CandleHistoryChart({
                     <div className="flex min-h-0 min-w-0 flex-1 flex-col">
                         <DrawingFavoritesBar favorites={favoriteDrawings.favorites} tool={tool} onTool={selectTool}
                             locked={drawingsLocked} canVolume={canProfile} />
+                        {planActive && selected && <div data-trade-plan-header className="flex flex-wrap items-center gap-2 border-b border-line/50 px-3 py-1.5 text-xs">
+                            <strong>{signalsText('planTitle')} · {selected.barTime}</strong>
+                            <span className="rounded border px-1.5 py-0.5" style={{color: SIGNAL_STYLES[selected.direction].color, borderColor: SIGNAL_STYLES[selected.direction].border}}>{signalsText(selected.direction)}</span>
+                            <span className="text-faint">{signalsText('historicalPlan')}</span>
+                        </div>}
                         {active && <div className="flex flex-wrap gap-x-3 gap-y-1 px-3 py-2 text-xs text-faint">
                             <time dateTime={typeof active.time === 'string' ? active.time : activeDate?.toISOString()}>{dateLabel}</time>
                             <span>O {price.format(active.open)}</span><span>H {price.format(active.high)}</span>
@@ -1187,7 +1193,7 @@ export default function CandleHistoryChart({
                             </span>
                         </div>}
                         <div className="relative min-h-0 flex-1">
-                            <div ref={host} data-stock-candles data-chart-pattern-active={patternDrawing?.id}
+                            <div ref={host} data-stock-candles data-chart-pattern-active={patternDrawing?.id} data-trade-plan-active={planActive ? selectedId : undefined}
                                 tabIndex={0} aria-label="Chart canvas"
                                 onKeyDown={event => {
                                     if (!event.altKey || event.ctrlKey || event.metaKey) return;
@@ -1264,15 +1270,8 @@ export default function CandleHistoryChart({
                                         </div>
                                     );
                                 })}
-                                {showSelected && overlay.selectedX !== undefined && <div className="absolute inset-y-0 border-l border-dashed border-white/35"
+                                {showSelected && !planActive && overlay.selectedX !== undefined && <div className="absolute inset-y-0 border-l border-dashed border-white/35"
                                     style={{ left: overlay.selectedX }} />}
-                                {showSelected && overlay.levels.map(({ field, color, value, x, y }) => (
-                                    <div key={field} data-signal-level={field} className="absolute end-0 border-t border-dashed"
-                                        style={{ left: x, top: y, borderColor: color }}>
-                                        <span className="absolute end-0 -translate-y-1/2 rounded bg-card px-1 text-[10px] whitespace-nowrap"
-                                            style={{ color }}>{signalsText(field)} {price.format(value)}</span>
-                                    </div>
-                                ))}
                                 {overlay.markers.filter(({ group }) => signalGroups.includes(group)).map(({ group, x, y, candleY }) => {
                                     const isSelected = group === selectedGroup;
                                     const signal = (isSelected && selected) || group.signals[0];
@@ -1330,7 +1329,7 @@ export default function CandleHistoryChart({
                     </button>}
                 </div>
                 <TradeSignalDetails signal={selected} />
-                {selected.currency && selected.currency !== currency && SIGNAL_LEVELS.some(({ field }) => selected[field] !== undefined)
+                {selected.currency && selected.currency !== currency && planZones.length > 0
                     && <p className="mt-2 text-xs text-faint">{signalsText('currencyMismatch')}</p>}
             </aside>}
             <FundamentalEventPreview />

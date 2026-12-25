@@ -25,6 +25,15 @@
     "sources": "Źródła"
   },
   "TradeSignals": {
+    "planTitle": "Plan transakcji",
+    "historicalPlan": "Plan historyczny · nie jest bieżącą rekomendacją",
+    "zone_confirmation": "Potwierdzenie wybicia",
+    "zone_entry": "Strefa wejścia",
+    "zone_retest": "Strefa retestu",
+    "zone_target": "Cel",
+    "zone_stop": "Stop loss",
+    "invalidBelow": "Unieważnienie poniżej",
+    "invalidAbove": "Unieważnienie powyżej",
     "show": "Pokaż sygnały",
     "marker": "Sygnał {direction} z {date}",
     "nextOnBar": "Następny sygnał ({current}/{total})",

@@ -169,6 +169,8 @@ Official contracts: [quote](https://site.financialmodelingprep.com/developer/doc
 
 The Streamable HTTP MCP endpoint is `/api/mcp`, authenticated with a user-owned API Token created in Profile. It supports reading and creating watchlists/groups and fixed-price alerts. See the [MCP connection guide](docs/mcp.md) for permissions, client headers, tool arguments, idempotency and the existing realtime-mode/Inngest/mail requirements for notifications.
 
+Trade signals support optional structured `priceZones` (confirmation, entry, retest, multiple target ranges, and directional stop) alongside the existing scalar fields. The OpenStock chart renders these zones as native color-filled historical plan annotations; see [MCP documentation](docs/mcp.md#trade-signals) for the schema and example.
+
 ### Chart history: corporate actions
 
 The existing authenticated `GET /api/chart-history?symbol=NVDA&interval=1d` response can include optional `corporateActions` for supported Yahoo daily/calendar histories (including earlier-page requests). This is additive: OHLCV, source and status codes are unchanged. Weekly charts reuse daily history.

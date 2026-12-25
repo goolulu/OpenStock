@@ -25,6 +25,15 @@
     "sources": "Sources"
   },
   "TradeSignals": {
+    "planTitle": "Trade plan",
+    "historicalPlan": "Historical plan · not a live recommendation",
+    "zone_confirmation": "Breakout confirmation",
+    "zone_entry": "Entry zone",
+    "zone_retest": "Retest zone",
+    "zone_target": "Target",
+    "zone_stop": "Stop",
+    "invalidBelow": "Invalid below",
+    "invalidAbove": "Invalid above",
     "show": "Show signals",
     "marker": "{direction} signal for {date}",
     "nextOnBar": "Next signal ({current}/{total})",
