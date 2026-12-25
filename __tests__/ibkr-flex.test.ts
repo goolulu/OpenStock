@@ -63,6 +63,16 @@ describe('IBKR Flex parser and calculations',()=>{
         expect(benchmarkSeries(days,[{date:iso,adjustedClose:105}])).toEqual([]);
         expect(benchmarkSeries(days,[{date:'2026-12-20',adjustedClose:90},{date:'2026-12-22',adjustedClose:100},{date:iso,adjustedClose:105}],'2026-12-21')[0].value).toBeCloseTo(16.6667);
     });
+    it('uses the configured request-local proxy without relaxing HTTPS or redirect checks',async()=>{
+        vi.stubEnv('IBKR_FLEX_PROXY_URL','http://127.0.0.1:7890');
+        const f=vi.fn<typeof fetch>().mockResolvedValueOnce(new Response('<FlexStatementResponse><Status>Success</Status><ReferenceCode>123456</ReferenceCode></FlexStatementResponse>')).mockResolvedValueOnce(new Response(xml()));
+        vi.stubGlobal('fetch',f);
+        try{
+            expect(await fetchFlexReport('1234','111',undefined,{sleep:async()=>{},pollMs:[1]})).toBe(xml());
+            expect(f.mock.calls).toHaveLength(2);
+            for(const [u,opts] of f.mock.calls){expect(new URL(String(u)).origin).toBe('https://ndcdyn.interactivebrokers.com');expect(opts).toMatchObject({redirect:'error',dispatcher:expect.any(Object)});}
+        }finally{vi.unstubAllEnvs();vi.unstubAllGlobals();}
+    });
     it('requests fixed HTTPS endpoints; ignores upstream URL; polls only safe report-not-ready error',async()=>{
         const f=vi.fn<typeof fetch>().mockResolvedValueOnce(new Response('<FlexStatementResponse><Status>Success</Status><ReferenceCode>123456</ReferenceCode><url>https://malicious.example</url></FlexStatementResponse>')).mockResolvedValueOnce(new Response('<FlexStatementResponse><Status>Warn</Status><ErrorCode>1019</ErrorCode></FlexStatementResponse>')).mockResolvedValueOnce(new Response(xml()));
         expect(await fetchFlexReport('1234','111',{from:iso,to:iso},{fetcher:f,sleep:async()=>{},pollMs:[1,1]})).toBe(xml());

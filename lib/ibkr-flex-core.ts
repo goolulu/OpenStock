@@ -1,6 +1,7 @@
 import { createCipheriv, createDecipheriv, createHash, randomBytes, randomUUID } from 'node:crypto';
 import { SaxesParser, type SaxesTagPlain } from 'saxes';
 import type { Db } from 'mongodb';
+import { ProxyAgent } from 'undici';
 
 export const FLEX_MAX_BYTES = 8 * 1024 * 1024;
 const FLEX_HOST = 'https://ndcdyn.interactivebrokers.com/AccountManagement/FlexWebService/';
@@ -328,9 +329,25 @@ export function validateRange(from:unknown,to:unknown):{from:string;to:string}|u
     return {from:f,to:t};
 }
 type FetchLike=typeof fetch;
+let flexProxy: { url: string; agent: ProxyAgent } | undefined;
+const flexFetch: FetchLike = (input, init) => {
+    const url=new URL(String(input));
+    if(url.origin!==new URL(FLEX_HOST).origin||!url.pathname.startsWith(new URL(FLEX_HOST).pathname))throw new FlexError('invalid_config');
+    const proxy=process.env.IBKR_FLEX_PROXY_URL?.trim();
+    if(!proxy)return fetch(input,init);
+    const endpoint=new URL(proxy);
+    if(!['http:','https:'].includes(endpoint.protocol)||endpoint.username||endpoint.password||endpoint.pathname!=='/'||endpoint.search||endpoint.hash)throw new FlexError('invalid_config');
+    if(flexProxy?.url!==proxy){
+        const previous=flexProxy;
+        flexProxy={url:proxy,agent:new ProxyAgent(endpoint.toString())};
+        if(previous)void previous.agent.close().catch(()=>{});
+    }
+    const options:RequestInit & {dispatcher:ProxyAgent}={...init,redirect:'error',dispatcher:flexProxy.agent};
+    return fetch(input,options);
+};
 export async function fetchFlexReport(token:string,queryId:string,range?:{from:string;to:string},options:{fetcher?:FetchLike;sleep?:(ms:number)=>Promise<void>;pollMs?:number[]}={}):Promise<string>{
     if(!digits(token,64)||!digits(queryId,15))throw new FlexError('invalid_config');
-    const f=options.fetcher??fetch;const sleep=options.sleep??(ms=>new Promise(r=>setTimeout(r,ms)));
+    const f=options.fetcher??flexFetch;const sleep=options.sleep??(ms=>new Promise(r=>setTimeout(r,ms)));
     async function request(path:'SendRequest'|'GetStatement',q:string){
         const url=new URL(path,FLEX_HOST);url.search=new URLSearchParams({t:token,q,v:'3'}).toString();
         if(path==='SendRequest'&&range){url.searchParams.set('fd',range.from.replace(/-/g,''));url.searchParams.set('td',range.to.replace(/-/g,''));}

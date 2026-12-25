@@ -24,6 +24,15 @@ if [[ -z "${YAHOO_FINANCE_PROXY_URL:-}" && -r "$deploy_path/yahoo-finance-proxy-
     fi
     export YAHOO_FINANCE_PROXY_URL
 fi
+# Flex can use a separate restricted host-local HTTPS CONNECT proxy.
+if [[ -z "${IBKR_FLEX_PROXY_URL:-}" && -r "$deploy_path/ibkr-flex-proxy-url" ]]; then
+    IBKR_FLEX_PROXY_URL="$(<"$deploy_path/ibkr-flex-proxy-url")"
+    if [[ ! "$IBKR_FLEX_PROXY_URL" =~ ^https?://[a-zA-Z0-9.-]+:[0-9]{1,5}$ ]]; then
+        echo "Invalid host-local IBKR Flex proxy URL." >&2
+        exit 1
+    fi
+    export IBKR_FLEX_PROXY_URL
+fi
 compose=(docker compose --project-name openstock --env-file "$release_path/.env"
     --project-directory "$release_path" -f "$release_path/docker-compose.yml")
 
