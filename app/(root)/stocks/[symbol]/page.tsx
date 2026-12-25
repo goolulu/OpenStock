@@ -3,6 +3,7 @@ import { getLocale, getTranslations } from "next-intl/server";
 import TradingViewWidget from "@/components/TradingViewWidget";
 import StockHeader, { StockHeaderSkeleton } from "@/components/stocks/StockHeader";
 import StockSentimentCard from "@/components/stocks/StockSentimentCard";
+import StockNewsCard from "@/components/stocks/StockNewsCard";
 import AlphaiNewsCard from "@/components/stocks/AlphaiNewsCard";
 import StockChart from "@/components/stocks/StockChart";
 import { getChartHistory } from "@/lib/services/chart-history";
@@ -112,6 +113,7 @@ export default async function StockDetails({ params }: StockDetailsPageProps) {
                                 <StockPriceChart symbol={symbol} tvSymbol={tvSymbol} />
                             </Suspense>
                         </div>
+                        {hasFmpCompanyData(symbol) && <div className="order-3 min-w-0"><StockNewsCard key={symbol} symbol={symbol}/></div>}
                         <Panel className="order-3" title={t('financialsTitle')} sub={t('financialsSub')}>
                             <TradingViewWidget
                                 scriptUrl={`${scriptUrl}financials.js`}
@@ -133,9 +135,9 @@ export default async function StockDetails({ params }: StockDetailsPageProps) {
                             <Suspense fallback={null}>
                                 <Sentiment symbol={symbol} />
                             </Suspense>
-                            <Suspense fallback={null}>
+                            {!hasFmpCompanyData(symbol) && <Suspense fallback={null}>
                                 <AlphaiNews symbol={symbol} />
-                            </Suspense>
+                            </Suspense>}
                             <Panel title={t('profileTitle')} sub={t('profileSub')}>
                                 <TradingViewWidget
                                     scriptUrl={`${scriptUrl}symbol-profile.js`}

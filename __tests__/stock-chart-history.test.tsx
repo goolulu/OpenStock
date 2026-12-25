@@ -560,7 +560,7 @@ describe('volume pane visibility', () => {
         expect(hasVolume()).toBe(true);
         expect(hasMavol()).toBe(true);
         fireEvent.keyDown(screen.getByRole('button', { name: 'Saved indicators' }), { key: 'Enter' });
-        const volume = await screen.findByRole('menuitemcheckbox', { name: 'Volume', exact: true });
+        const volume = await screen.findByRole('menuitemcheckbox', { name: 'Volume' });
         expect(volume.getAttribute('aria-checked')).toBe('true');
         chart.addedSeries.mockClear();
         fireEvent.click(volume);
@@ -577,7 +577,7 @@ describe('volume pane visibility', () => {
         expect(hasVolume()).toBe(false);
         expect(hasMavol()).toBe(false);
         fireEvent.keyDown(screen.getByRole('button', { name: 'Saved indicators' }), { key: 'Enter' });
-        fireEvent.click(await screen.findByRole('menuitemcheckbox', { name: 'Volume', exact: true }));
+        fireEvent.click(await screen.findByRole('menuitemcheckbox', { name: 'Volume' }));
         await waitFor(() => expect(hasVolume() && hasMavol()).toBe(true));
         expect(localStorage.getItem('openstock:chart-volume-visible')).toBe('true');
     });

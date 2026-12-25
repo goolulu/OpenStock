@@ -1,0 +1,10 @@
+[Unit]
+Description=Check due OpenStock company news every 15 minutes
+
+[Timer]
+OnCalendar=*-*-* *:00/15:40
+Persistent=true
+Unit=openstock-stock-news.service
+
+[Install]
+WantedBy=timers.target

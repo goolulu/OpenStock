@@ -1,0 +1,13 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { NextRequest } from 'next/server';
+const state=vi.hoisted(()=>({user:true,limited:false,snapshot:vi.fn(),refresh:vi.fn()}));
+vi.mock('@/lib/better-auth/auth',()=>({getSession:async()=>state.user?{user:{id:'fixture'}}:null}));vi.mock('@/lib/rate-limit',()=>({isRateLimited:async()=>state.limited}));vi.mock('@/lib/services/stock-news',()=>({getStockNewsService:async()=>({snapshot:state.snapshot,refresh:state.refresh})}));
+import { GET, POST } from '@/app/api/stock-news/route';
+const req=(symbol='HOOD')=>new NextRequest(`http://localhost/api/stock-news?symbol=${symbol}`);
+const post=(body:unknown,headers?:Record<string,string>)=>new NextRequest('http://localhost/api/stock-news',{method:'POST',body:JSON.stringify(body),headers:{'content-type':'application/json',...headers}});
+beforeEach(()=>{state.user=true;state.limited=false;state.snapshot.mockReset().mockResolvedValue({symbol:'HOOD',articles:[],status:'fresh'});state.refresh.mockReset().mockResolvedValue({HOOD:'refreshed'});});
+describe('stock news HTTP contract',()=>{
+ it('requires authorization and rejects invalid symbols/modes without calling providers',async()=>{state.user=false;expect((await GET(req())).status).toBe(401);expect((await POST(post({symbol:'HOOD',mode:'manual'}))).status).toBe(401);state.user=true;expect((await GET(req('BINANCE:ETHUSDT'))).status).toBe(400);expect((await POST(post({symbol:'HOOD',mode:'anything'}))).status).toBe(400);expect((await POST(post({symbol:'HOOD',mode:'auto'},{'sec-fetch-site':'cross-site'}))).status).toBe(403);expect(state.refresh).not.toHaveBeenCalled();});
+ it('serves private no-store cache and canonicalizes the ticker; POST calls explicit refresh',async()=>{const result=await GET(req('hood'));expect(result.status).toBe(200);expect(result.headers.get('cache-control')).toBe('private, no-store');expect(state.snapshot).toHaveBeenCalledWith('HOOD',true);expect(state.refresh).not.toHaveBeenCalled();const updated=await POST(post({symbol:'HOOD',mode:'manual'}));expect(await updated.json()).toMatchObject({outcome:'refreshed',symbol:'HOOD'});expect(state.refresh).toHaveBeenCalledWith(['HOOD'],'manual');});
+ it('handles rate limits and masks private database errors',async()=>{state.limited=true;expect((await GET(req())).status).toBe(429);expect((await POST(post({symbol:'HOOD',mode:'manual'}))).status).toBe(429);state.limited=false;state.snapshot.mockRejectedValueOnce(new Error('private secret'));const result=await GET(req());expect(result.status).toBe(503);expect(await result.json()).toEqual({error:'cache_unavailable'});});
+});
