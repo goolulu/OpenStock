@@ -15,6 +15,9 @@ export class FmpHttpError extends Error {
     }
 }
 
+// A news refresh on the web server is opportunistic; it must never wait in front of a quote or financial request.
+export function canStartBackgroundFmpRequest() { return active === 0 && waiting.length === 0 && Date.now() >= rateLimitedUntil; }
+
 export function hasFmpKey() {
     return Boolean(process.env.FMP_API_KEY?.trim());
 }
