@@ -356,7 +356,11 @@
         "confirmed": "Potwierdzono",
         "upcoming": "Nadchodzące",
         "noActuals": "Brak wyników",
-        "showMore": "Pokaż więcej ({remaining})"
+        "reportPages": "Strony raportów o wynikach",
+        "rowsPerPage": "Wiersze na stronie",
+        "pageNumber": "Strona {page, number} z {total, number}",
+        "previousPage": "Poprzednia strona",
+        "nextPage": "Następna strona"
       },
     "fearGreed": {
       "title": "Indeks strachu i chciwości CNN",

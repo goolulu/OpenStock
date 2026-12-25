@@ -356,7 +356,11 @@
         "confirmed": "Confirmed",
         "upcoming": "Upcoming",
         "noActuals": "No actuals",
-        "showMore": "Show more ({remaining})"
+        "reportPages": "Earnings report pages",
+        "rowsPerPage": "Rows per page",
+        "pageNumber": "Page {page, number} of {total, number}",
+        "previousPage": "Previous page",
+        "nextPage": "Next page"
       },
     "fearGreed": {
       "title": "CNN Fear & Greed Index",
