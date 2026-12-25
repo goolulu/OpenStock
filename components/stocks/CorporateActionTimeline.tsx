@@ -5,7 +5,7 @@ import type { ChartCorporateAction, ChartCorporateActionGroup } from '@/lib/char
 
 type Position = { group: ChartCorporateActionGroup; x: number };
 const icon = (event: ChartCorporateAction) => event.kind === 'dividend' ? 'D'
-    : event.kind === 'capitalGain' ? 'C' : event.numerator < event.denominator ? 'R' : 'S';
+    : event.kind === 'capitalGain' ? 'C' : event.kind === 'split' && event.numerator < event.denominator ? 'R' : 'S';
 
 export default function CorporateActionTimeline({ positions, width }: { positions: Position[]; width: number }) {
     const t = useTranslations('StockChart.corporateActions');

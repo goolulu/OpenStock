@@ -10,6 +10,8 @@ import { FundamentalResearch } from '@/components/stocks/FundamentalResearch';
 import en from '@/messages/en.json';
 import { weeklyChartBars } from '@/lib/chart-bars';
 import type { ChartHistory } from '@/lib/services/chart-history';
+import type { TradeSignal } from '@/lib/services/trade-signals';
+import type { ChartPattern } from '@/lib/chart-patterns';
 
 const chart = vi.hoisted(() => {
     type Range = { from: number; to: number };
@@ -104,10 +106,10 @@ function stubChartFetch(fetch: (url: string, options?: RequestInit) => unknown) 
         : fetch(url, options));
 }
 
-function renderChart(history = initial, symbol = 'AAPL') {
+function renderChart(history = initial, symbol = 'AAPL', signals: TradeSignal[] = [], patterns: ChartPattern[] = []) {
     return render(<StrictMode><NextIntlClientProvider locale="en" messages={en} timeZone="UTC">
         <FundamentalResearch analyses={[]}>
-            <StockChart symbol={symbol} tvSymbol={`NASDAQ:${symbol}`} scriptUrl="" history={history} signals={[]} patterns={[]} />
+            <StockChart symbol={symbol} tvSymbol={`NASDAQ:${symbol}`} scriptUrl="" history={history} signals={signals} patterns={patterns} />
         </FundamentalResearch>
     </NextIntlClientProvider></StrictMode>);
 }
@@ -123,6 +125,30 @@ beforeEach(() => {
     localStorage.clear();
 });
 afterEach(() => vi.unstubAllGlobals());
+
+it('shows the historical trade plan with semantic range labels, hides old patterns by default, and keeps independent toggles', async () => {
+    stubChartFetch(() => Promise.resolve(Response.json({ events: [] })));
+    const historic = { ...initial, bars: bars('2026-12-01', 20) };
+    const signal: TradeSignal = { id:'hood', symbol:'HOOD', direction:'HOLD', timeframe:'1d', barTime:'2026-12-04', analyzedAt:'2026-12-04T21:00:00.000Z', createdAt:'2026-12-04T21:00:00.000Z', rationale:'日线收上 70.24 后回踩 69.50–70.00，止损为 66.60，第一目标区为 72.00–73.25，第二目标区为 75.87–76.61。', entryPrice:undefined, takeProfit:undefined, stopLoss:undefined, currency:'USD' };
+    const pattern: ChartPattern = { id:'older', symbol:'HOOD', timeframe:'1d', currency:'USD', label:'Previous price levels', createdAt:signal.createdAt, drawings:[{type:'trend_line', start:{time:'2026-12-01',price:80}, end:{time:'2026-12-04',price:80}}] };
+    renderChart(historic,'HOOD',[signal],[pattern]);
+    const canvas=await screen.findByLabelText('Chart canvas');
+    expect(canvas.getAttribute('data-trade-plan-active')).toBe('hood');
+    expect(canvas.hasAttribute('data-chart-pattern-active')).toBe(false);
+    expect(screen.getByText('回踩确认区')).toBeTruthy();
+    expect(screen.getByText('75.87–76.61 USD')).toBeTruthy();
+    expect(screen.getByText('跌破失效')).toBeTruthy();
+    const nativePlan = chart.attachPrimitive.mock.calls.map(call=>call[0]).find(primitive=>primitive.paneViews?.()[0]?.zOrder?.() === 'bottom');
+    expect(nativePlan?.paneViews().map((view:{zOrder:()=>string})=>view.zOrder())).toEqual(['bottom','top']);
+    fireEvent.click(screen.getByRole('button',{name:en.ChartPatterns.toggle}));
+    expect(canvas.getAttribute('data-chart-pattern-active')).toBe('older');
+    fireEvent.click(screen.getByRole('button',{name:en.TradeSignals.show}));
+    expect(canvas.hasAttribute('data-trade-plan-active')).toBe(false);
+    expect(screen.queryByText('回踩确认区')).toBeNull();
+    expect(canvas.getAttribute('data-chart-pattern-active')).toBe('older');
+    fireEvent.click(screen.getByRole('button',{name:en.TradeSignals.show}));
+    expect(canvas.getAttribute('data-trade-plan-active')).toBe('hood');
+});
 
 it('loads AMZN earnings on the native timeline and keeps the release date when switching to weekly', async () => {
     const history = { ...initial, bars: bars('2026-10-19', 20) };
@@ -560,7 +586,7 @@ describe('volume pane visibility', () => {
         expect(hasVolume()).toBe(true);
         expect(hasMavol()).toBe(true);
         fireEvent.keyDown(screen.getByRole('button', { name: 'Saved indicators' }), { key: 'Enter' });
-        const volume = await screen.findByRole('menuitemcheckbox', { name: 'Volume', exact: true });
+        const volume = await screen.findByRole('menuitemcheckbox', { name: 'Volume' });
         expect(volume.getAttribute('aria-checked')).toBe('true');
         chart.addedSeries.mockClear();
         fireEvent.click(volume);
@@ -577,7 +603,7 @@ describe('volume pane visibility', () => {
         expect(hasVolume()).toBe(false);
         expect(hasMavol()).toBe(false);
         fireEvent.keyDown(screen.getByRole('button', { name: 'Saved indicators' }), { key: 'Enter' });
-        fireEvent.click(await screen.findByRole('menuitemcheckbox', { name: 'Volume', exact: true }));
+        fireEvent.click(await screen.findByRole('menuitemcheckbox', { name: 'Volume' }));
         await waitFor(() => expect(hasVolume() && hasMavol()).toBe(true));
         expect(localStorage.getItem('openstock:chart-volume-visible')).toBe('true');
     });

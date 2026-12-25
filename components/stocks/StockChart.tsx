@@ -20,6 +20,7 @@ import { FundamentalEventPreview, useFundamentals } from "@/components/stocks/Fu
 import { groupChartEvents, type ChartEventGroup } from "@/lib/chart-fundamentals";
 import { ChartHistoryStatus, useChartHistoryPages } from '@/hooks/useChartHistoryPages';
 import type { TradeSignal } from "@/lib/services/trade-signals";
+import { isDetailedSignalPlan } from '@/lib/trade-plan';
 import type { ChartPattern } from "@/lib/chart-patterns";
 import ChartCompare from "@/components/stocks/ChartCompare";
 import CreateAlertModal from "@/components/watchlist/CreateAlertModal";
@@ -253,7 +254,7 @@ export default function StockChart({ symbol, tvSymbol, scriptUrl, history, signa
     const frame = useRef<HTMLDivElement>(null);
     const [fullscreen, setFullscreen] = useState(false);
     const [showSignals, setShowSignals] = useState(true);
-    const [showPatterns, setShowPatterns] = useState(true);
+    const [patternVisibility, setPatternVisibility] = useState<boolean>();
     const [patternId, setPatternId] = useState<string>();
     const [selected, setSelected] = useState<string | null>();
     const extraInterval = isExtraChartInterval(interval) ? interval : undefined;
@@ -399,6 +400,9 @@ export default function StockChart({ symbol, tvSymbol, scriptUrl, history, signa
     const unplotted = signals?.filter((signal) => !plotted.includes(signal)) ?? null;
     const activeGroups = interval === '1d' || interval === '1w' ? groups[interval] : noSignalGroups;
     const selectedId = selected === undefined ? activeGroups[0]?.signals[0]?.id : selected ?? undefined;
+    const selectedSignal = activeGroups.flatMap(group => group.signals).find(signal => signal.id === selectedId);
+    // Avoid covering a detailed plan with an older saved pattern unless the user explicitly enables patterns.
+    const showPatterns = patternVisibility ?? !(showSignals && selectedSignal && selectedSignal.currency === activeHistory?.currency && isDetailedSignalPlan(selectedSignal));
     const selectedPattern = patterns?.find((pattern) => pattern.timeframe === interval && pattern.id === patternId)
         ?? patterns?.find((pattern) => pattern.timeframe === interval);
     const chartCurrency = activeHistory?.currency;
@@ -693,7 +697,7 @@ export default function StockChart({ symbol, tvSymbol, scriptUrl, history, signa
                                 onClick={() => setShowEvents((enabled) => !enabled)}>{fundamentalText('toggleEvents')}</button>}
                             {!extraInterval && bars && !!patterns?.length && <button type="button" aria-pressed={showPatterns}
                                 className={`btn btn-ghost h-8 px-2.5 text-[13px] ${showPatterns ? 'is-on' : ''}`}
-                                onClick={() => setShowPatterns((enabled) => !enabled)}>{patternText('toggle')}</button>}
+                                onClick={() => setPatternVisibility(!showPatterns)}>{patternText('toggle')}</button>}
                             {bars && (
                                 <DropdownMenu>
                                     <DropdownMenuTrigger className="icon-btn" aria-label={t('chartSettings')} title={t('chartSettings')}>

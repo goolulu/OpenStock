@@ -1,5 +1,6 @@
 import { Schema, model, models, type Model } from 'mongoose';
 import { modelOn, type DbHandle } from '@/database/request-connection';
+import { PLAN_ZONE_KINDS, PLAN_INVALIDATIONS } from '@/lib/trade-plan';
 import { SIGNAL_DIRECTIONS, SIGNAL_TIMEFRAMES, type TradeSignalInput } from '@/lib/mcp/contracts';
 
 export type TradeSignalRecord = Omit<TradeSignalInput, 'analyzedAt'> & {
@@ -8,6 +9,14 @@ export type TradeSignalRecord = Omit<TradeSignalInput, 'analyzedAt'> & {
     createdAt: Date;
     requestHash: string;
 };
+
+const zoneSchema = new Schema({
+    kind: { type: String, required: true, enum: PLAN_ZONE_KINDS },
+    low: { type: Number, required: true },
+    high: Number,
+    invalidates: { type: String, enum: PLAN_INVALIDATIONS },
+    label: String,
+}, { _id: false });
 
 const schema = new Schema<TradeSignalRecord>({
     userId: { type: String, required: true },
@@ -20,6 +29,7 @@ const schema = new Schema<TradeSignalRecord>({
     entryPrice: Number,
     stopLoss: Number,
     takeProfit: Number,
+    priceZones: { type: [zoneSchema], default: undefined },
     currency: String,
     idempotencyKey: { type: String, required: true },
     createdAt: { type: Date, required: true },

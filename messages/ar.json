@@ -25,6 +25,15 @@
     "sources": "المصادر"
   },
   "TradeSignals": {
+    "planTitle": "خطة التداول",
+    "historicalPlan": "خطة تاريخية · ليست توصية مباشرة",
+    "zone_confirmation": "تأكيد الاختراق",
+    "zone_entry": "منطقة الدخول",
+    "zone_retest": "منطقة إعادة الاختبار",
+    "zone_target": "الهدف",
+    "zone_stop": "وقف الخسارة",
+    "invalidBelow": "تلغى أسفل السعر",
+    "invalidAbove": "تلغى أعلى السعر",
     "show": "عرض الإشارات",
     "marker": "إشارة {direction} بتاريخ {date}",
     "nextOnBar": "الإشارة التالية ({current}/{total})",

@@ -103,6 +103,14 @@ Use `barTime` to select the candle. Supply the exchange session date in `YYYY-MM
 
 Use the ticker as it appears in OpenStock, an analysis timestamp with timezone, and a short rationale (up to 3,000 characters). Directions are `BUY`, `SELL` and `HOLD`. Intervals are `1m`, `5m`, `15m`, `30m`, `1h`, `4h`, `1d`, `1w` and `1mo`. Entry, stop-loss and take-profit are optional positive prices. Include a three-letter currency whenever you provide any price. The saved record can contain conditional levels or invalidation criteria in the rationale.
 
+For multi-level plans use the optional `priceZones` array (1–8 objects). Each zone has `kind` (`confirmation`, `entry`, `retest`, `target`, or `stop`), positive `low`, optional `high` for a genuine range (`high > low`, only for entry/retest/target), optional `label` (up to 48 characters), and optional `invalidates: "below" | "above"` for the stop only. Submit targets in intended order. Confirmation and stop are exact price lines; there can be at most one of each. Never estimate a missing upper boundary or invalidation side. For example:
+
+```json
+{"symbol":"HOOD","direction":"HOLD","timeframe":"1d","barTime":"2026-12-04","analyzedAt":"2026-12-04T21:00:00Z","rationale":"Illustrative historical conditional plan.","currency":"USD","priceZones":[{"kind":"confirmation","low":70.24},{"kind":"retest","low":69.5,"high":70},{"kind":"target","low":72,"high":73.25},{"kind":"target","low":75.87,"high":76.61},{"kind":"stop","low":66.6,"invalidates":"below"}],"idempotencyKey":"EXAMPLE-ONLY"}
+```
+
+`priceZones` is authoritative when supplied. Legacy numeric fields continue to display as exact price lines; old notes with explicitly named breakout, retest, target and stop prices are displayed as historical plans without changing their saved data. Colored bands begin at the matched signal candle and extend rightward, with labels linked to their true price coordinates; stop shading requires an identifiable invalidation side. The existing **Show signals** toggle hides the plan. When a detailed plan is active, saved chart patterns start hidden to reduce clutter; **Show chart patterns** restores them independently. The plan is historical: displaying it does not assert that any trade executed or remains valid.
+
 The tool returns `signal`, `replayed` and the `stockPath` within OpenStock. Reuse the same idempotency key and content for a retry. A different analysis, including a revision, needs a new key. Saving works in either market data mode and records the assistant's analysis for later viewing. It places no order and creates no price alert.
 
 For an OpenAI API integration, the [remote MCP tool](https://platform.openai.com/docs/guides/tools-remote-mcp) can pass the personal token through its `authorization` option.

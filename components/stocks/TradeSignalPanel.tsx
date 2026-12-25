@@ -1,31 +1,29 @@
 'use client';
 
-import { useFormatter, useTranslations } from 'next-intl';
+import { useFormatter, useLocale, useTranslations } from 'next-intl';
 import Panel from '@/components/Panel';
-import { SIGNAL_LEVELS } from '@/lib/chart-signals';
+import { PLAN_COLORS } from '@/lib/trade-plan';
+import { displaySignalPlan } from './trade-plan-display';
 import type { TradeSignal } from '@/lib/services/trade-signals';
 
 export function TradeSignalDetails({ signal }: { signal: TradeSignal }) {
     const t = useTranslations('TradeSignals');
-    const format = useFormatter();
-    const currency = signal.currency;
-
+    const locale = useLocale();
+    const zones = displaySignalPlan(signal, locale, t);
+    const chinese = /[\u4e00-\u9fff]/.test(signal.rationale);
     return <>
-        <p dir="auto" className="whitespace-pre-wrap [overflow-wrap:anywhere] text-sm">{signal.rationale}</p>
-        <dl className="mt-3 flex flex-wrap gap-x-5 gap-y-2 text-sm empty:hidden">
-            {currency && SIGNAL_LEVELS.map(({ field }) => {
-                const value = signal[field];
-                return value === undefined ? null : (
-                    <div key={field} className="flex items-baseline gap-1.5">
-                        <dt className="text-faint">{t(field)}</dt>
-                        <dd><bdi>{format.number(value, {
-                            style: 'currency', currency, currencyDisplay: 'code',
-                            ...(value < 0.01 ? { maximumSignificantDigits: 4 } : { maximumFractionDigits: 6 }),
-                        })}</bdi></dd>
-                    </div>
-                );
+        {zones.length > 0 && <dl data-trade-plan-legend className="mb-3 flex flex-wrap gap-2 text-xs">
+            {zones.map((zone, index) => {
+                const colors = PLAN_COLORS[zone.kind];
+                return <div key={index} data-plan-zone={zone.kind} data-low={zone.low} data-high={zone.high}
+                    className="flex flex-wrap items-baseline gap-1.5 rounded-md border px-2 py-1" style={{ color: colors.color, background: colors.background, borderColor: colors.color }}>
+                    <dt dir="auto">{zone.title}</dt>
+                    <dd className="font-semibold tabular-nums"><bdi>{zone.priceText} {signal.currency}</bdi></dd>
+                    {zone.invalidates && <span className="opacity-80">{chinese ? zone.invalidates === 'below' ? '跌破失效' : '突破失效' : t(zone.invalidates === 'below' ? 'invalidBelow' : 'invalidAbove')}</span>}
+                </div>;
             })}
-        </dl>
+        </dl>}
+        <p dir="auto" className="whitespace-pre-wrap [overflow-wrap:anywhere] text-sm">{signal.rationale}</p>
     </>;
 }
 

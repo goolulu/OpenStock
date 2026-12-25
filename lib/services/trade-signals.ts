@@ -19,6 +19,7 @@ function signalDto(record: TradeSignalRecord & { _id: unknown }) {
         entryPrice: record.entryPrice,
         stopLoss: record.stopLoss,
         takeProfit: record.takeProfit,
+        ...(record.priceZones?.length ? { priceZones: record.priceZones.map(({kind, low, high, invalidates, label}) => ({ kind, low, ...(high === undefined ? {} : {high}), ...(invalidates === undefined ? {} : {invalidates}), ...(label === undefined ? {} : {label}) })) } : {}),
         currency: record.currency,
         createdAt: record.createdAt.toISOString(),
     };
