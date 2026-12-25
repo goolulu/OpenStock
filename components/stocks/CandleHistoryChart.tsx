@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent, type ReactNode, type RefObject } from 'react';
 import {
-    BarSeries, CandlestickSeries, ColorType, createChart, CrosshairMode, HistogramSeries, LineSeries, PriceScaleMode, TickMarkType,
+    BarSeries, CandlestickSeries, ColorType, createChart, createSeriesMarkers, LineStyle, CrosshairMode, HistogramSeries, LineSeries, PriceScaleMode, TickMarkType,
     type IChartApi, type ISeriesApi, type LogicalRange, type MouseEventParams, type Time,
 } from 'lightweight-charts';
 import { adx, atr, bollingerbands, ema, macd, rsi, sma, stochastic, vwap } from 'technicalindicators';
@@ -12,6 +12,7 @@ import { isExtendedTool, extendedTools, textTools } from './chart-drawing-tools'
 import { adjustPosition, canAdjustPosition, defaultPosition, isPositionDrawing, isPositionTool, magneticPrice, type PositionHandle } from './chart-position';
 import { prepareDrawingImage, type DrawingImage } from './chart-drawing-image';
 import { anchoredVwapPath, regressionPaths } from './chart-drawing-data';
+import type { PortfolioMarker } from "@/lib/portfolio-chart";
 import type { ChartBar, ChartInterval, ChartTime } from '@/lib/chart-bars';
 import { SIGNAL_STYLES, type ChartSignalGroup } from '@/lib/chart-signals';
 import { displaySignalPlan } from './trade-plan-display';
@@ -66,6 +67,9 @@ type Props = {
     selectedId?: string;
     onSelectSignal: (id: string | null) => void;
     currency?: string;
+    portfolioMarkers?: PortfolioMarker[];
+    portfolioCost?: number;
+    portfolioFocus?: {date:string;request:number};
     eventGroups: ChartEventGroup[];
     earningsGroups?: ChartEarningsGroup[];
     corporateActionGroups?: ChartCorporateActionGroup[];
@@ -244,7 +248,7 @@ function addStudies(chart: IChartApi, bars: ChartBar<ChartTime>[], studies: Stud
 }
 
 export default function CandleHistoryChart({
-    bars, interval, timeZone, studies, indicatorParameters, volumeVisible = true, logarithmicPriceScale, hollowCandles, signalGroups, selectedId, onSelectSignal, currency, eventGroups, earningsGroups, corporateActionGroups,
+    bars, interval, timeZone, studies, indicatorParameters, volumeVisible = true, logarithmicPriceScale, hollowCandles, signalGroups, selectedId, onSelectSignal, currency, portfolioMarkers, portfolioCost, portfolioFocus, eventGroups, earningsGroups, corporateActionGroups,
     patternDrawing, drawings, onDrawingsChange, onLoadOlder, historyComplete = false, historyNotice, onOpenIntraday, snapshotRef, symbolForSnapshot, toolbarContainer, chartType = 'candles', comparisonPoints, comparisonSymbol, drawingsLocked = false, onDrawingsLockChange,
     syncDrawings = false, onSyncDrawings, hasIndicators = false, indicatorsHidden = false, onHideIndicators, onRemoveIndicators,
 }: Props) {
@@ -503,6 +507,33 @@ export default function CandleHistoryChart({
         }
         return () => cancelAnimationFrame(frame);
     }, [chartType, barIndices, bars, hasVolume, hollowCandles, locale, price, timeLabels]);
+
+    useEffect(() => {
+        const series=priceSeries.current;
+        if (!series || !portfolioMarkers?.length) return;
+        const layer=createSeriesMarkers(series,portfolioMarkers.map(m=>({
+            time:toSeriesTime(m.time),position:m.side==='BUY'?'belowBar' as const:'aboveBar' as const,
+            shape:'circle' as const,color:m.side==='BUY'?'#79dac8':'#ffbb83',
+            text:'IBKR '+(m.side==='BUY'?'B ':'S ')+Number(m.qty.toFixed(4))+(m.count===1&&m.price!==null?' @'+m.price:''),
+        })),{autoScale:false});
+        return ()=>{try{layer.detach();}catch{/* chart may already have been removed */}};
+    }, [portfolioMarkers,chartType,bars,hasVolume,locale,price,timeLabels]);
+
+    useEffect(() => {
+        const series=priceSeries.current;
+        if (!series || portfolioCost===undefined || !Number.isFinite(portfolioCost) || portfolioCost<=0) return;
+        const line=series.createPriceLine({price:portfolioCost,color:'#9eb9ff',lineWidth:1,lineStyle:LineStyle.Dashed,axisLabelVisible:true,title:'IBKR cost'});
+        return ()=>{try{series.removePriceLine(line);}catch{/* disposed chart */}};
+    },[portfolioCost,chartType,hasVolume,locale,price,timeLabels]);
+
+    const locatedRequest=useRef(0);
+    useEffect(()=>{
+        if(!portfolioFocus||locatedRequest.current===portfolioFocus.request)return;
+        const index=bars.findIndex(b=>b.time===portfolioFocus.date),scale=chart.current?.timeScale();
+        if(index<0||!scale)return;
+        const frame=requestAnimationFrame(()=>{locatedRequest.current=portfolioFocus.request;scale.setVisibleLogicalRange({from:Math.max(-1,index-32),to:Math.min(bars.length+2,index+32)});});
+        return ()=>cancelAnimationFrame(frame);
+    },[portfolioFocus,bars,chartType,hasVolume,locale,price,timeLabels]);
 
     useEffect(() => {
         // Only the primary price scale changes. Indicator panes and the time scale keep their settings.

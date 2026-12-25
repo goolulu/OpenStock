@@ -105,6 +105,22 @@ function rpc(token: string, body: unknown, headers: Record<string, string> = {})
 }
 
 describe('Streamable HTTP route with official client and real MongoDB', () => {
+    it('exposes portfolio reads only with new explicit scope and never another owner’s snapshot', async () => {
+        const mongo=mongoose.connection.db!;
+        await mongo.collection<{_id:string}>('ibkr_flex_configs').insertOne({_id:String(alice),accountId:'UPRIVATE',currency:'USD',sealedToken:'opaque-secret',lastSuccessDate:'2026-12-23',updatedAt:new Date()} as never);
+        await mongo.collection<{_id:string}>('ibkr_flex_daily').insertOne({_id:String(alice)+':2026-12-23',owner:String(alice),accountId:'UPRIVATE',date:'2026-12-23',nav:1000,startingNav:900,externalFlow:0} as never);
+        const [a,b,old]=await Promise.all([issueToken(String(alice),{name:'Portfolio',scopes:['portfolio:read']}),issueToken(String(bob),{name:'Portfolio',scopes:['portfolio:read']}),issueToken(String(alice),{name:'Old read',scopes:['market:read']})]);
+        const [ca,cb,co]=await Promise.all([clientFor(a.token),clientFor(b.token),clientFor(old.token)]);
+        try {
+            expect((await ca.listTools()).tools.map(x=>x.name).sort()).toEqual(['get_portfolio_position','get_portfolio_snapshot']);
+            expect((await co.listTools()).tools.map(x=>x.name)).toEqual(['get_candles']);
+            const result=await ca.callTool({name:'get_portfolio_snapshot',arguments:{}});
+            expect(result.structuredContent).toMatchObject({currency:'USD',days:[{nav:1000,pnl:100}]});
+            expect(JSON.stringify(result)).not.toMatch(/UPRIVATE|opaque-secret|sealedToken|activityQueryId/);
+            expect((await cb.callTool({name:'get_portfolio_snapshot',arguments:{}})).structuredContent).toMatchObject({days:[],positions:null});
+            expect((await co.callTool({name:'get_portfolio_snapshot',arguments:{}})).isError).toBe(true);
+        } finally {await Promise.all([ca.close(),cb.close(),co.close()]);}
+    });
     it('reads the stock chart candles with inclusive filters, chronological results and weekly aggregation', async () => {
         const readOnly = await issueToken(String(alice), { name: 'Candles', scopes: ['market:read'] });
         const client = await clientFor(readOnly.token);
@@ -224,12 +240,12 @@ describe('Streamable HTTP route with official client and real MongoDB', () => {
             expect(await readFundamentalAnalyses(String(alice), 'MSFT')).toEqual([]);
         } finally { await client.close(); }
     });
-    it('discovers all eleven authorized tools and creates data visible on the website', async () => {
+    it('discovers all thirteen authorized tools and creates data visible on the website', async () => {
         const issued = await createMcpToken({ name: 'AI', scopes: allScopes });
         if (!issued.success) throw new Error(issued.error);
         const client = await clientFor(issued.token);
         try {
-            expect((await client.listTools()).tools).toHaveLength(11);
+            expect((await client.listTools()).tools).toHaveLength(13);
             const added = await client.callTool({ name: 'add_to_watchlist', arguments: { symbol: 'AAPL', company: 'Apple' } });
             expect(added.isError).not.toBe(true);
             expect((await getUserWatchlist())[0].company).toBe('Apple');

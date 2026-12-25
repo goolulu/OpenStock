@@ -7,11 +7,14 @@ import StockNewsCard from "@/components/stocks/StockNewsCard";
 import AlphaiNewsCard from "@/components/stocks/AlphaiNewsCard";
 import StockChart from "@/components/stocks/StockChart";
 import { getChartHistory } from "@/lib/services/chart-history";
-import { requireUserIdForRead } from "@/lib/better-auth/auth";
+import { headers } from "next/headers";
+import { readAuthoritativeSession, requireUserIdForRead } from "@/lib/better-auth/auth";
 import { readTradeSignals } from "@/lib/services/trade-signals";
 import { readChartPatterns } from "@/lib/services/chart-patterns";
 import { readFundamentalAnalyses } from "@/lib/services/fundamental-analyses";
 import { FundamentalResearch, FundamentalSummary } from "@/components/stocks/FundamentalResearch";
+import type { StockPortfolio } from "@/lib/ibkr-flex-core";
+import { getFlexService } from "@/lib/services/ibkr-flex";
 import Panel from "@/components/Panel";
 import {
     TECHNICAL_ANALYSIS_WIDGET_CONFIG,
@@ -83,14 +86,14 @@ async function TechnicalsPanel({ tvSymbol, locale, loading }: { tvSymbol: string
     );
 }
 
-async function StockPriceChart({ symbol, tvSymbol }: { symbol: string; tvSymbol: string }) {
+async function StockPriceChart({ symbol, tvSymbol, portfolio }: { symbol: string; tvSymbol: string; portfolio: StockPortfolio | null }) {
     const userId = await requireUserIdForRead();
     const [history, signals, patterns] = await Promise.all([
         getChartHistory(symbol), readTradeSignals(userId, symbol).catch(() => null),
         readChartPatterns(userId, symbol).catch(() => null),
     ]);
     return <StockChart key={symbol} symbol={symbol} tvSymbol={tvSymbol} scriptUrl={`${scriptUrl}advanced-chart.js`}
-        history={history ?? undefined} signals={signals} patterns={patterns} />;
+        history={history ?? undefined} signals={signals} patterns={patterns} portfolio={portfolio} />;
 }
 
 export default async function StockDetails({ params }: StockDetailsPageProps) {
@@ -98,19 +101,27 @@ export default async function StockDetails({ params }: StockDetailsPageProps) {
     const symbol = decodeURIComponent(rawSymbol).toUpperCase();
     const tvSymbol = formatSymbolForTradingView(symbol);
     const [t, locale, userId] = await Promise.all([getTranslations('StockPage'), getLocale(), requireUserIdForRead()]);
-    const analyses = await readFundamentalAnalyses(userId, symbol).catch(() => null);
+    const [analyses, portfolio] = await Promise.all([
+        readFundamentalAnalyses(userId, symbol).catch(() => null),
+        // IBKR data is sensitive: authoritative session check, no stale cookie-cache access.
+        (async () => {
+            const session = await readAuthoritativeSession(await headers());
+            if (!session?.user || session.user.id !== userId) return null;
+            return (await getFlexService()).stock(userId, symbol);
+        })().catch(() => null),
+    ]);
 
     return (
         <>
             <Suspense fallback={<StockHeaderSkeleton />}>
-                <StockHeader symbol={symbol} />
+                <StockHeader symbol={symbol} portfolio={portfolio} />
             </Suspense>
             <FundamentalResearch key={symbol} analyses={analyses}>
                 <div className="grid gap-3 xl:grid-cols-[minmax(0,1fr)_minmax(320px,400px)]">
                     <div className="contents xl:flex xl:min-w-0 xl:flex-col xl:gap-3">
                         <div className="order-1 flex min-w-0 flex-col gap-3">
                             <Suspense fallback={<div className="tv-frame h-[560px] animate-pulse" />}>
-                                <StockPriceChart symbol={symbol} tvSymbol={tvSymbol} />
+                                <StockPriceChart symbol={symbol} tvSymbol={tvSymbol} portfolio={portfolio} />
                             </Suspense>
                         </div>
                         {hasFmpCompanyData(symbol) && <div className="order-3 min-w-0"><StockNewsCard key={symbol} symbol={symbol}/></div>}

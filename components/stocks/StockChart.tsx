@@ -1,5 +1,8 @@
 'use client';
 
+import type { StockPortfolio } from "@/lib/ibkr-flex-core";
+import { portfolioMarkers } from "@/lib/portfolio-chart";
+import { PORTFOLIO_FOCUS_EVENT } from "@/components/portfolio/StockPositionSummary";
 import { groupCorporateActions } from '@/lib/chart-corporate-actions';
 import { groupEarningsEvents, type ChartEarningsEvent } from '@/lib/chart-earnings';
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -131,11 +134,12 @@ type Props = {
     history?: ChartHistory<string>;
     signals: TradeSignal[] | null;
     patterns: ChartPattern[] | null;
+    portfolio?: StockPortfolio | null;
 };
 
 type HistoryResult = ChartHistory | 'unavailable' | 'failed';
 
-export default function StockChart({ symbol, tvSymbol, scriptUrl, history, signals, patterns }: Props) {
+export default function StockChart({ symbol, tvSymbol, scriptUrl, history, signals, patterns, portfolio }: Props) {
     const t = useTranslations('StockChart');
     const toolbarText = useTranslations('StockChart.toolbar');
     const pageText = useTranslations('StockPage');
@@ -254,6 +258,21 @@ export default function StockChart({ symbol, tvSymbol, scriptUrl, history, signa
     const frame = useRef<HTMLDivElement>(null);
     const [fullscreen, setFullscreen] = useState(false);
     const [showSignals, setShowSignals] = useState(true);
+    const [showIbkrTrades, setShowIbkrTrades] = useState(false);
+    const [showIbkrCost, setShowIbkrCost] = useState(false);
+    const [focusTrade, setFocusTrade] = useState<{date:string;request:number}>();
+    const [locateNotice, setLocateNotice] = useState<string>();
+    const locatePages = useRef(0);
+    useEffect(() => {
+        const locate = (event: Event) => {
+            const detail = (event as CustomEvent<{symbol:string;date:string}>).detail;
+            if (detail?.symbol !== symbol || !/^\d{4}-\d{2}-\d{2}$/.test(detail.date)) return;
+            setInterval('1d'); setShowIbkrTrades(true); setLocateNotice(undefined); locatePages.current=0;
+            setFocusTrade({date:detail.date,request:Date.now()});
+        };
+        window.addEventListener(PORTFOLIO_FOCUS_EVENT,locate);
+        return () => window.removeEventListener(PORTFOLIO_FOCUS_EVENT,locate);
+    }, [symbol]);
     const [patternVisibility, setPatternVisibility] = useState<boolean>();
     const [patternId, setPatternId] = useState<string>();
     const [selected, setSelected] = useState<string | null>();
@@ -263,6 +282,7 @@ export default function StockChart({ symbol, tvSymbol, scriptUrl, history, signa
     const dailyPages = useChartHistoryPages(symbol, '1d', history);
     const extraPages = useChartHistoryPages(symbol, extraInterval, extraSeed);
     const daily = dailyPages.bars;
+    const { status: dailyStatus, loadOlder: loadOlderDaily } = dailyPages;
     const weekStart = chartWeekStartsOn(tvSymbol);
     const weekly = useMemo(() => daily && weeklyChartBars(daily, weekStart), [daily, weekStart]);
     const activeHistory = extraInterval ? extraSeed : history;
@@ -406,6 +426,22 @@ export default function StockChart({ symbol, tvSymbol, scriptUrl, history, signa
     const selectedPattern = patterns?.find((pattern) => pattern.timeframe === interval && pattern.id === patternId)
         ?? patterns?.find((pattern) => pattern.timeframe === interval);
     const chartCurrency = activeHistory?.currency;
+    const stockMarkers = useMemo(() => showIbkrTrades && portfolio && bars
+        ? portfolioMarkers(bars, portfolio.trades, symbol, chartCurrency, interval, weekStart) : [],
+    [showIbkrTrades, portfolio, bars, symbol, chartCurrency, interval, weekStart]);
+    // A split after the broker report invalidates a current cost reference on the chart's scale.
+    const splitAfterReport = !!portfolio?.reportDate && (corporateActions ?? []).some(a => a.kind === 'split' && a.date > portfolio.reportDate!);
+    const ibkrCost = showIbkrCost && portfolio?.costLineAllowed && portfolio.currency === chartCurrency && !splitAfterReport
+        ? portfolio.costPrice ?? undefined : undefined;
+    useEffect(() => {
+        if (!focusTrade || interval !== '1d') return;
+        if (!daily?.length) { setLocateNotice('Historical candles are unavailable for this fill.'); return; }
+        if (daily.some(bar => bar.time === focusTrade.date)) { setLocateNotice(undefined); return; }
+        if (focusTrade.date < daily[0].time && dailyStatus === ChartHistoryStatus.Ready && locatePages.current < 12) {
+            locatePages.current++; setLocateNotice('Loading candles for the selected fill…'); void loadOlderDaily();
+        } else if (dailyStatus !== ChartHistoryStatus.Loading) setLocateNotice('This fill has no matching candle in available history.');
+    }, [focusTrade, daily, interval, dailyStatus, loadOlderDaily]);
+
     const currencyMatches = !!chartCurrency && selectedPattern?.currency === chartCurrency;
     const matchingDrawings = useMemo(() => {
         if (!selectedPattern || !bars) return [];
@@ -590,7 +626,12 @@ export default function StockChart({ symbol, tvSymbol, scriptUrl, history, signa
 
     return (
         <>
-            <Panel title={t('title')} sub={chartSource}>
+            <Panel title={t('title')} sub={chartSource} action={portfolio && bars ? <div className="flex flex-wrap items-center gap-1 text-xs" data-ibkr-trade-layers>
+                <span className="text-brand-ink me-1">IBKR layers</span>
+                <button className={`btn btn-ghost px-2 h-7 aria-pressed:bg-brand-soft aria-pressed:text-brand-ink`} aria-pressed={showIbkrTrades} onClick={()=>setShowIbkrTrades(v=>!v)} disabled={!['1d','1w','1M','1y'].includes(interval)}>Trades</button>
+                <button className="btn btn-ghost px-2 h-7 aria-pressed:bg-brand-soft aria-pressed:text-brand-ink" aria-pressed={showIbkrCost} onClick={()=>setShowIbkrCost(v=>!v)} disabled={!portfolio.costLineAllowed||portfolio.currency!==chartCurrency||splitAfterReport} title="Latest IBKR cost reference, not historical cost">Cost line</button>
+            </div> : undefined}>
+                {locateNotice&&<p role="status" className="text-xs text-faint px-2 py-1">{locateNotice}</p>}
                 <div ref={frame} className="tv-frame group flex flex-col [&:fullscreen]:h-dvh [&:fullscreen]:rounded-none">
                     <div role="toolbar" aria-label={t('toolbarActions')}
                         className="flex shrink-0 flex-wrap items-center gap-x-1 gap-y-1 border-b border-line px-1.5 py-1">
@@ -766,7 +807,7 @@ export default function StockChart({ symbol, tvSymbol, scriptUrl, history, signa
                                 try { localStorage.setItem(STORAGE_KEY, '[]'); } catch { /* optional storage */ }
                             }}
                             logarithmicPriceScale={effectivePriceScale === 'logarithmic'} hollowCandles={candleStyle === 'hollow'}
-                            currency={chartCurrency} signalGroups={showSignals ? activeGroups : noSignalGroups}
+                            currency={chartCurrency} portfolioMarkers={stockMarkers} portfolioCost={ibkrCost} portfolioFocus={interval==='1d'?focusTrade:undefined} signalGroups={showSignals ? activeGroups : noSignalGroups}
                             selectedId={selectedId} onSelectSignal={setSelected} eventGroups={chartEvents} earningsGroups={earningsGroups} corporateActionGroups={corporateActionGroups} patternDrawing={patternDrawing}
                             drawings={displayedDrawings.current} onDrawingsChange={updateDrawings}
                             drawingsLocked={drawingsLocked} onDrawingsLockChange={onDrawingsLockChange}

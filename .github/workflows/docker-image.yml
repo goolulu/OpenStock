@@ -55,6 +55,7 @@ jobs:
           APP_MONGODB_DATABASE: ${{ vars.MONGODB_DATABASE || 'openstock' }}
           APP_MONGODB_AUTH_SOURCE: ${{ vars.MONGODB_AUTH_SOURCE || 'admin' }}
           APP_BETTER_AUTH_SECRET: ${{ secrets.BETTER_AUTH_SECRET }}
+          APP_IBKR_FLEX_ENCRYPTION_KEY: ${{ secrets.IBKR_FLEX_ENCRYPTION_KEY }}
           APP_BETTER_AUTH_URL: ${{ vars.BETTER_AUTH_URL }}
           APP_MCP_OAUTH_ENABLED: ${{ vars.MCP_OAUTH_ENABLED }}
           APP_MCP_OAUTH_CLIENT_ID: ${{ vars.MCP_OAUTH_CLIENT_ID }}

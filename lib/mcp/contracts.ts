@@ -102,6 +102,8 @@ export const TOOL_SCHEMAS = {
     }).refine(({ from, to }) => !from || !to || from <= to, {
         path: ['to'], message: 'The end date must be on or after the start date',
     }),
+    get_portfolio_snapshot: z.strictObject({}),
+    get_portfolio_position: z.strictObject({ symbol }),
     save_chart_pattern: z.strictObject({ symbol, ...chartPatternFields }).refine(chartPatternCurrencyIsValid, {
         path: ['currency'], message: 'Supply the chart currency for price-based drawings',
     }),
@@ -117,6 +119,8 @@ export const TOOL_SCOPES: Record<McpTool, McpScope> = {
     save_fundamental_analysis: 'fundamentals:create',
     get_candles: 'market:read',
     save_chart_pattern: 'patterns:create',
+    get_portfolio_snapshot: 'portfolio:read',
+    get_portfolio_position: 'portfolio:read',
 };
 export const tokenInputSchema = z.strictObject({
     name: z.string().trim().min(1).max(60),

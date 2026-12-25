@@ -105,6 +105,7 @@
   },
   "McpTokens": {
     "readCandles": "قراءة الشموع التاريخية",
+    "readPortfolio": "قراءة محفظة IBKR الخاصة",
     "saveChartPatterns": "حفظ أنماط الرسم البياني",
     "saveFundamentals": "حفظ التحليلات الأساسية",
     "title": "رموز API لـ MCP",
@@ -560,6 +561,7 @@
     }
   },
   "Sidebar": {
+    "portfolio": "المحفظة",
     "homeAria": "لوحة OpenStock",
     "searchStocks": "ابحث عن الأسهم",
     "overview": "نظرة عامة",
@@ -581,6 +583,7 @@
   },
   "TabBar": {
     "pages": {
+      "portfolio": "المحفظة",
       "overview": "نظرة عامة",
       "watchlist": "قائمة المتابعة",
       "profile": "الملف الشخصي"

@@ -1,3 +1,5 @@
+import StockPositionSummary from "@/components/portfolio/StockPositionSummary";
+import type { StockPortfolio } from "@/lib/ibkr-flex-core";
 import { Bell, CalendarClock, Gauge, Landmark, MoveVertical } from "lucide-react";
 import { getLocale, getTranslations } from "next-intl/server";
 import WatchlistButton from "@/components/WatchlistButton";
@@ -18,7 +20,7 @@ import { isYahooSymbol } from "@/lib/yahoo";
 // TradingView blocks Tadawul quotes in embeds and has Warsaw only end of day, so those show a delayed Yahoo price
 // and skip TradingView's panel, which would show a second, older price for Warsaw. If Yahoo has no quote,
 // Warsaw falls back to that panel; Tadawul's is blocked either way.
-async function TradingViewHeader({ symbol }: { symbol: string }) {
+async function TradingViewHeader({ symbol, portfolio }: { symbol: string; portfolio?: StockPortfolio | null }) {
     const yahooPriced = isYahooSymbol(symbol);
     const [isInWatchlist, yahoo, t, locale] = await Promise.all([
         isStockInWatchlist(symbol),
@@ -39,6 +41,7 @@ async function TradingViewHeader({ symbol }: { symbol: string }) {
                         {[index?.market ?? tvSymbol.split(':')[0], index?.name ?? quote?.name, yahooPriced ? t('quoteViaYahoo') : t('quoteViaTradingView')].filter(Boolean).join(' · ')}
                     </p>
                 </div>
+                {portfolio && <StockPositionSummary symbol={symbol} data={portfolio} />}
                 {quote && (
                     <div className="flex items-center gap-3">
                         <p className="num text-2xl font-bold tracking-[-0.03em]">{formatPrice(quote.price, quote.currency)}</p>
@@ -61,8 +64,8 @@ async function TradingViewHeader({ symbol }: { symbol: string }) {
     );
 }
 
-export default async function StockHeader({ symbol }: { symbol: string }) {
-    if (!hasFmpQuotes(symbol)) return <TradingViewHeader symbol={symbol} />;
+export default async function StockHeader({ symbol, portfolio }: { symbol: string; portfolio?: StockPortfolio | null }) {
+    if (!hasFmpQuotes(symbol)) return <TradingViewHeader symbol={symbol} portfolio={portfolio} />;
 
     const [isInWatchlist, quotes, profile, t] = await Promise.all([
         isStockInWatchlist(symbol),
@@ -101,6 +104,7 @@ export default async function StockHeader({ symbol }: { symbol: string }) {
                     </div>
                 </div>
 
+                {portfolio && <StockPositionSummary symbol={symbol} data={portfolio} />}
                 <StockLivePrice symbol={symbol} initial={quote} currency={currency} />
 
                 <div className="flex flex-wrap items-center gap-2">

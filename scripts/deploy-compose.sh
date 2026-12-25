@@ -87,3 +87,12 @@ fi
 printf '%s\n' "$release_path" > "$deploy_path/last-successful-release"
 "${compose[@]}" ps
 echo "Deployment completed: $release_path"
+# Activate only after this release has passed readiness and MongoDB checks. On hosts
+# without a systemd user manager, keep the app working and print an actionable warning.
+if [[ -f "$release_path/scripts/install-ibkr-flex-timer.sh" ]] && command -v systemctl >/dev/null; then
+    if systemctl --user show-environment >/dev/null 2>&1; then
+        bash "$release_path/scripts/install-ibkr-flex-timer.sh" || echo "Warning: IBKR Flex timer installation failed; run scripts/install-ibkr-flex-timer.sh manually." >&2
+    else
+        echo "Warning: systemd user manager unavailable; configure the optional IBKR Flex timer manually." >&2
+    fi
+fi

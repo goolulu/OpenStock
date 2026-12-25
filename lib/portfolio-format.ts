@@ -1,0 +1,1 @@
+export const flexMoney=(value:number|null|undefined,currency='USD',signed=false)=>value===null||value===undefined?'—':new Intl.NumberFormat('en-US',{style:'currency',currency:/^[A-Z]{3}$/.test(currency)?currency:'USD',maximumFractionDigits:2,signDisplay:signed?'exceptZero':'auto'}).format(value);

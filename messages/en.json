@@ -105,6 +105,7 @@
   },
   "McpTokens": {
     "readCandles": "Read historical candles",
+    "readPortfolio": "Read private IBKR portfolio",
     "saveChartPatterns": "Save chart patterns",
     "saveFundamentals": "Save fundamental analyses",
     "title": "MCP API tokens",
@@ -560,6 +561,7 @@
     }
   },
   "Sidebar": {
+    "portfolio": "Portfolio",
     "homeAria": "OpenStock dashboard",
     "searchStocks": "Search stocks",
     "overview": "Overview",
@@ -581,6 +583,7 @@
   },
   "TabBar": {
     "pages": {
+      "portfolio": "Portfolio",
       "overview": "Overview",
       "watchlist": "Watchlist",
       "profile": "Profile"

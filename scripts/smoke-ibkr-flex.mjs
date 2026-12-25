@@ -1,0 +1,36 @@
+// Local end-to-end smoke using a disposable MongoDB instance and synthetic IBKR XML.
+// Run after npm run build. No production account, credentials, vendor trade requests or mail.
+import { MongoMemoryServer } from 'mongodb-memory-server-core';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
+import { createServer } from 'node:net';
+import { setTimeout as sleep } from 'node:timers/promises';
+import assert from 'node:assert/strict';
+async function freePort(){
+    const listener=createServer();listener.listen(0,'127.0.0.1');await once(listener,'listening');const port=listener.address().port;listener.close();await once(listener,'close');return port;
+}
+const mongo=await MongoMemoryServer.create();
+const port=await freePort(), origin='http://127.0.0.1:'+port;
+const env={PATH:process.env.PATH,HOME:process.env.HOME,LANG:process.env.LANG,NODE_ENV:'production',NEXT_TELEMETRY_DISABLED:'1',MONGODB_URI:mongo.getUri('openstock_ibkr_smoke'),BETTER_AUTH_SECRET:'local-smoke-only-auth-not-a-real-secret-12345678',BETTER_AUTH_URL:origin,IBKR_FLEX_ENCRYPTION_KEY:'local-smoke-only-flex-not-a-real-secret-12345678'};
+const server=spawn(process.execPath,['node_modules/next/dist/bin/next','start','--hostname','127.0.0.1','--port',String(port)],{env,stdio:['ignore','pipe','pipe']});
+let tail='';for(const stream of [server.stdout,server.stderr])stream.on('data',chunk=>{tail=(tail+String(chunk)).slice(-5000);});
+try{
+    let ready=false;for(let i=0;i<60;i++){try{if((await fetch(origin+'/sign-in',{signal:AbortSignal.timeout(2000)})).ok){ready=true;break;}}catch{}await sleep(500);}assert(ready,'Next test server not ready');
+    assert.equal((await fetch(origin+'/api/ibkr-flex')).status,401);
+    const signup=await fetch(origin+'/api/auth/sign-up/email',{method:'POST',headers:{'content-type':'application/json',origin},body:JSON.stringify({email:'portfolio-smoke@fixture.invalid',name:'Portfolio Fixture',password:'localOnlySmokePassword123!'})});
+    assert(signup.ok,'Synthetic account sign-up failed: '+signup.status);
+    const cookie=signup.headers.getSetCookie().map(s=>s.split(';')[0]).join('; ');
+    assert(cookie,'Session cookie missing');
+    const ownerHeaders={cookie,origin};
+    const empty=await fetch(origin+'/api/ibkr-flex',{headers:ownerHeaders});assert.equal(empty.status,200);assert.equal((await empty.json()).positions,null);
+    const date='20261223';
+    const xml=`<FlexQueryResponse><FlexStatements><FlexStatement accountId="UFIXTURE0001" fromDate="${date}" toDate="${date}"><AccountInformation accountId="UFIXTURE0001" currency="USD"/><EquitySummaryInBase><EquitySummaryByReportDateInBase reportDate="${date}" cash="5000" total="10725"/></EquitySummaryInBase><ChangeInNAV><ChangeInNAV startingValue="10000" endingValue="10725" depositsWithdrawals="400" assetTransfers="0" twr="3.25" commissions="-1"/></ChangeInNAV><OpenPositions><OpenPosition symbol="AMAT" assetCategory="STK" currency="USD" conid="100" position="10" costBasisPrice="280" markPrice="300" positionValue="3000" fifoPnlUnrealized="200" levelOfDetail="SUMMARY"/></OpenPositions><Trades><Trade symbol="AMAT" assetCategory="STK" currency="USD" conid="100" tradeDate="${date}" dateTime="${date};102300" buySell="BUY" quantity="10" tradePrice="280" ibCommission="-1" fifoPnlRealized="0" tradeID="fixture-execution-1" ibExecID="fixture-exec-1" levelOfDetail="EXECUTION"/></Trades><CashTransactions/><Transfers/><MTMPerformanceSummaryInBase><MTMPerformanceSummaryUnderlying symbol="AMAT" total="325"/></MTMPerformanceSummaryInBase></FlexStatement></FlexStatements></FlexQueryResponse>`;
+    for(let i=0;i<2;i++){const data=new FormData();data.append('kind','activity');data.append('report',new Blob([xml],{type:'application/xml'}),'activity.xml');const imported=await fetch(origin+'/api/ibkr-flex',{method:'POST',headers:ownerHeaders,body:data});assert.equal(imported.status,200,'Import failed: '+JSON.stringify(await imported.text().catch(()=>'')));}
+    const response=await fetch(origin+'/api/ibkr-flex',{headers:ownerHeaders});assert.equal(response.status,200);const snapshot=await response.json();
+    assert.equal(snapshot.days[0].pnl,325);assert.equal(snapshot.days[0].externalFlow,400);assert.equal(snapshot.trades.length,1);assert.equal(snapshot.positions[0].quantity,10);
+    assert(!JSON.stringify(snapshot).includes('UFIXTURE0001'));
+    const one=await fetch(origin+'/api/ibkr-flex?symbol=AMAT',{headers:ownerHeaders});assert.equal(one.status,200);assert.equal((await one.json()).costPrice,280);
+    const page=await fetch(origin+'/portfolio',{headers:ownerHeaders,redirect:'manual'});assert.equal(page.status,200);assert((await page.text()).includes('Portfolio'));
+    console.log('PASS: actual production build, signed-out rejection, isolated login, XML upload twice, cash-flow-adjusted P&L, dedup, stock cost summary, /portfolio page.');
+} catch(error){console.error(String(error));console.error(tail.replace(/mongodb:\/\/[^\s]+/g,'mongodb://[redacted]'));process.exitCode=1;}
+finally{server.kill('SIGTERM');if(server.exitCode===null)await Promise.race([once(server,'exit'),sleep(3000)]);if(server.exitCode===null)server.kill('SIGKILL');await mongo.stop();}

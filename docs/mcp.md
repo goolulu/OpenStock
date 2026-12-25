@@ -70,6 +70,8 @@ Keep the application's internal HTTP port behind the HTTPS proxy. Configure prox
 | `create_price_alert` | `alerts:create` | `{"symbol":"AAPL","targetPrice":200,"condition":"ABOVE","idempotencyKey":"UNIQUE_REQUEST_KEY"}` |
 | `save_trade_signal` | `signals:create` | `{"symbol":"AAPL","direction":"BUY","timeframe":"1d","barTime":"2026-11-27","analyzedAt":"2026-11-30T15:00:00+08:00","rationale":"Illustrative breakout setup with a close above resistance.","entryPrice":200,"stopLoss":195,"takeProfit":210,"currency":"USD","idempotencyKey":"UNIQUE_SIGNAL_KEY"}` |
 | `save_fundamental_analysis` | `fundamentals:create` | `{"symbol":"AAPL","analyzedAt":"2026-11-30T15:00:00+08:00","thesis":"Illustrative analysis of service revenue growth.","metrics":[{"label":"Services revenue YoY","value":"+12%"}],"risks":["Hardware demand slows"],"watchNext":["Next quarter operating cash flow"],"event":{"kind":"EARNINGS","date":"2026-10-29","title":"Quarterly earnings","summary":"Service growth supported the quarter."},"idempotencyKey":"UNIQUE_ANALYSIS_KEY"}` |
+| `get_portfolio_snapshot` | `portfolio:read` | `{}` |
+| `get_portfolio_position` | `portfolio:read` | `{"symbol":"AMAT"}` |
 | `get_candles` | `market:read` | `{"symbol":"AAPL","timeframe":"1d","limit":120,"from":"2026-10-01","to":"2026-11-30"}` |
 | `save_chart_pattern` | `patterns:create` | `{"symbol":"AAPL","timeframe":"1d","label":"Rising support","note":"Illustrative trend line along two session lows.","currency":"USD","drawings":[{"type":"trend_line","start":{"time":"2026-11-23","price":200},"end":{"time":"2026-11-27","price":203}}],"idempotencyKey":"UNIQUE_PATTERN_KEY"}` |
 
@@ -169,3 +171,5 @@ Tool business errors use `isError: true` and a stable error code. Credentials an
 Token creation initializes its unique digest index. MCP watchlist creation initializes the existing per-user/symbol unique index; group creation initializes the per-user/name index. Fixed-alert creation initializes a partial unique `(userId, mcpIdempotencyKey)` index that excludes old and website-created unkeyed alerts. Index failures block creation; they are not silently ignored. MongoDB users need index-creation permission during initialization. Rate-limit TTL indexes only clean counters and do not determine token validity.
 
 No existing records need backfilling. Reverting the application removes the MCP entry and token UI while old watchlists and alerts remain compatible; keep the new collections and optional fields to avoid deleting user data. Rollout/verification evidence is recorded in [mcp-validation.md](mcp-validation.md).
+
+**Private portfolio access**: Portfolio read is explicitly opt-in on a separate scoped token. Never add it to an anonymous/testing relay; existing tokens and default grants do not acquire this scope. Returned data is an IBKR Flex report snapshot, not trading permissions.

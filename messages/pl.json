@@ -105,6 +105,7 @@
   },
   "McpTokens": {
     "readCandles": "Odczyt świec historycznych",
+    "readPortfolio": "Odczyt prywatnego portfela IBKR",
     "saveChartPatterns": "Zapisywanie formacji na wykresie",
     "saveFundamentals": "Zapisywanie analiz fundamentalnych",
     "title": "Tokeny API MCP",
@@ -560,6 +561,7 @@
     }
   },
   "Sidebar": {
+    "portfolio": "Portfel",
     "homeAria": "OpenStock — strona główna",
     "searchStocks": "Szukaj akcji",
     "overview": "Przegląd",
@@ -581,6 +583,7 @@
   },
   "TabBar": {
     "pages": {
+      "portfolio": "Portfel",
       "overview": "Przegląd",
       "watchlist": "Obserwowane",
       "profile": "Profil"

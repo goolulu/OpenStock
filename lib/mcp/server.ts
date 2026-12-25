@@ -7,6 +7,7 @@ import { saveTradeSignal } from '@/lib/services/trade-signals';
 import { saveFundamentalAnalysis } from '@/lib/services/fundamental-analyses';
 import { getCandles, validateChartAnchors } from '@/lib/services/mcp-chart-history';
 import { saveChartPattern } from '@/lib/services/chart-patterns';
+import { getFlexService } from '@/lib/services/ibkr-flex';
 import { DomainError, toolFailure } from '@/lib/services/errors';
 
 export const MCP_PROTOCOL_VERSION = '2025-11-25';
@@ -20,6 +21,8 @@ const descriptions: Record<McpTool, string> = {
     create_price_alert: 'Create a fixed-price alert in USD. Requires realtime data mode and a unique idempotencyKey; reuse that key with the same parameters when retrying. Saving does not mean a notification has been sent.',
     save_trade_signal: 'Save a K-line analysis signal to your private OpenStock stock page. Call when the user asks to save or publish a signal to OpenStock. Use the OpenStock symbol, analysis time with timezone, direction, timeframe and rationale. Supply barTime for chart placement on daily or weekly candles and a currency with any price levels. For a structured plan use priceZones with exact prices/ranges, kinds, and a stop invalidation side when known; do not invent missing levels. Reuse the same idempotencyKey and arguments on retry. This tool only saves a record.',
     save_fundamental_analysis: 'Save a fundamental analysis to your private OpenStock stock page when the user asks. Include the analysis time with timezone, thesis, material metrics with units and periods in the labels or values, risks, what to verify next, and available sources. Supply event only for an analysis tied to an actual dated event; it anchors a chart marker. Reuse the same idempotencyKey and content on retry.',
+    get_portfolio_snapshot: 'Read the authorized owner’s latest IBKR Flex portfolio snapshot, report date, positions and up to 90 daily P&L observations. Read only; not live and not trading. No credentials or raw broker data.',
+    get_portfolio_position: 'Read the authorized owner’s report-date position and recent activity for a stock symbol. Read only; never places orders.',
     get_candles: 'Read the historical OHLCV shown on the OpenStock stock chart in daily or weekly resolution. Dates are inclusive candle keys in YYYY-MM-DD, with the latest matching bars returned oldest to newest. Volume can be absent. Use the exact returned candle dates and chart currency when drawing a pattern.',
     save_chart_pattern: 'Draw a K-line pattern on your private OpenStock stock chart when the user asks. Read the relevant candles first with get_candles. Use exact candle dates for all drawing anchors, and supply the chart currency for trend lines or price zones. Use candle ranges to highlight bars. Reuse the same idempotencyKey and arguments on retry.',
 };
@@ -74,6 +77,16 @@ async function execute(identity: McpIdentity, name: McpTool, input: unknown) {
             const stockPath = `/stocks/${encodeURIComponent(args.symbol)}`;
             revalidatePath(stockPath);
             return { ...result, stockPath };
+        }
+        case 'get_portfolio_snapshot': {
+            TOOL_SCHEMAS.get_portfolio_snapshot.parse(input);
+            const snapshot=await (await getFlexService()).snapshot(userId);
+            return { currency:snapshot.currency, reportDate:snapshot.lastSuccessDate, positionDate:snapshot.positionDate, coverage:snapshot.coverage, positions:snapshot.positions?.slice(0,200)??null, positionsTruncated:(snapshot.positions?.length??0)>200, days:snapshot.days.slice(-90), contributions:snapshot.contributions.slice(0,100), contributionComplete:snapshot.contributionComplete };
+        }
+        case 'get_portfolio_position': {
+            const args=TOOL_SCHEMAS.get_portfolio_position.parse(input);
+            const stock=await (await getFlexService()).stock(userId,args.symbol);
+            return { position:stock?{...stock,trades:stock.trades.slice(0,100)}:null };
         }
         case 'get_candles':
             return getCandles(TOOL_SCHEMAS.get_candles.parse(input));

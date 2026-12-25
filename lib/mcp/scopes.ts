@@ -1,7 +1,7 @@
 // Lightweight public metadata for the settings UI; no schema library or server dependencies.
 export const MCP_SCOPES = [
     'watchlist:read', 'watchlist:create', 'alerts:read', 'alerts:create',
-    'signals:create', 'fundamentals:create', 'market:read', 'patterns:create',
+    'signals:create', 'fundamentals:create', 'market:read', 'patterns:create', 'portfolio:read',
 ] as const;
 export type McpScope = typeof MCP_SCOPES[number];
 export const MCP_SCOPE_LABELS = {
@@ -11,6 +11,7 @@ export const MCP_SCOPE_LABELS = {
     'fundamentals:create': 'saveFundamentals',
     'market:read': 'readCandles',
     'patterns:create': 'saveChartPatterns',
+    'portfolio:read': 'readPortfolio',
 } as const satisfies Record<McpScope, string>;
 export const DEFAULT_MCP_SCOPES: McpScope[] = ['watchlist:read', 'alerts:read'];
 export type TokenMetadata = {
