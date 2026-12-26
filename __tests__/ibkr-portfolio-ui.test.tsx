@@ -33,6 +33,22 @@ describe('Portfolio UI and stock-detail extension',()=>{
         expect(screen.getAllByText('+$325.00').length).toBeGreaterThan(0);
         expect(screen.getByRole('button',{name:'Fetch this report date'})).toBeTruthy();
     });
+    it('lays out the five KPI tiles two per row without inheriting bento column spans',async()=>{
+        render(<PortfolioDashboard/>);
+        const assertGrid=(label:string)=>{
+            const tile=screen.getByText(label).closest('.bento-tile')!;
+            const grid=tile.parentElement!;
+            expect(grid.className.split(' ')).toContain('grid-cols-2');
+            expect(grid.className).not.toMatch(/(?:^|\s)\S+:grid-cols-/);
+            expect(grid.children).toHaveLength(5);
+            for(const child of grid.children)expect(child.className.split(' ')).toContain('col-span-1');
+        };
+        await screen.findByText('Net asset value');
+        assertGrid('Net asset value');
+        fireEvent.click(screen.getByRole('button',{name:'Daily P&L'}));
+        await screen.findByText('Monthly P&L');
+        assertGrid('Monthly P&L');
+    });
     it('loads only the compact overview initially, loads details after tab selection, and reuses the in-memory section',async()=>{
         render(<PortfolioDashboard/>);
         await screen.findByText('Net asset value');

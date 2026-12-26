@@ -67,7 +67,7 @@ async function apiPost(input:Record<string,unknown>|FormData){
     if(!res.ok)throw new Error(data.error||'storage_unavailable');return data as {ok:boolean;days?:number;trades?:number};
 }
 function KPI({label,value,hint,color}:{label:string;value:string;hint?:string;color?:string}){
-    return <div className="bento-tile gap-2"><div className="bento-head">{label}</div><div className={cn('num text-xl font-bold tracking-tight break-words',color)}>{value}</div><p className="text-xs text-faint">{hint}</p></div>;
+    return <div className="bento-tile col-span-1 gap-2"><div className="bento-head">{label}</div><div className={cn('num text-xl font-bold tracking-tight break-words',color)}>{value}</div><p className="text-xs text-faint">{hint}</p></div>;
 }
 function PerfChart({days,data,period,setPeriod,currency}:{days:FlexDailyResult[];data:PortfolioOverview;period:PortfolioPeriod;setPeriod:(p:PortfolioPeriod)=>void;currency:string}){
     const [mode,setMode]=useState<'return'|'nav'|'flows'>('return');
@@ -173,7 +173,7 @@ function Calendar({summaryDays,currency,onTrades,onSync,busy,context}:{summaryDa
     const selectedDay=monthDays.find(d=>d.date===selected);const [display,setDisplay]=useState<'amount'|'return'>('amount');
     const map=new Map(monthDays.map(d=>[d.date,d]));const totals=dailyTotals(monthDays);
     return <>
-      <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
+      <div className="grid grid-cols-2 gap-3">
         <KPI label="Monthly P&L" value={flexMoney(totals.pnl,currency,true)} color={tone(totals.pnl)} hint={totals.complete?'Confirmed report dates':'Available data only'}/>
         <KPI label="Winning days" value={String(totals.winning)} color="text-up" hint="Confirmed P&L"/>
         <KPI label="Losing days" value={String(totals.losing)} color="text-down" hint="Confirmed P&L"/>
@@ -288,7 +288,7 @@ export default function PortfolioDashboard(){
        {!data?<Panel title="Portfolio"><div className="py-12 text-center text-faint">{error?'Unable to load portfolio.':'Loading private portfolio…'}{error&&<button className="btn btn-ghost ms-2" onClick={()=>{setError(undefined);void load().catch(e=>setError(e.message));}}>Retry</button>}</div></Panel>:null}
        {data&&!data.days.length&&view!=='settings'&&<Panel title="Connect IBKR"><p className="text-sm text-faint">Import your first Flex report to see actual portfolio values. No sample or live data is invented.</p><button className="btn btn-primary mt-3" onClick={()=>setView('settings')}>Configure Flex →</button></Panel>}
        {data&&view==='overview'&&data.days.length>0&&<>
-          <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
+          <div className="grid grid-cols-2 gap-3">
               <KPI label="Net asset value" value={flexMoney(latest?.nav,currency)} hint={latest?.date}/>
               <KPI label="Net external flow" value={flexMoney(allFlows,currency,true)} hint={'Imported since '+(first?.date??'—')}/>
               <KPI label="Net P&L" value={flexMoney(allPnl,currency,true)} color={tone(allPnl)} hint={allPnl!==null?'Imported report period; incl. fees':'Incomplete history / flows'}/>
