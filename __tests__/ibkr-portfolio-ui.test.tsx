@@ -29,7 +29,7 @@ describe('Portfolio UI and stock-detail extension',()=>{
         expect(await screen.findByText('Net asset value')).toBeTruthy();
         expect(screen.getAllByText('$10,725.00').length).toBeGreaterThan(0);
         fireEvent.click(screen.getByRole('button',{name:'Daily P&L'}));
-        expect(await screen.findByText('Daily P&L · 2026-12')).toBeTruthy();
+        expect((await screen.findByRole('textbox',{name:'Calendar month'}) as HTMLInputElement).value).toBe('2026-12');
         expect(screen.getByText('Winning days')).toBeTruthy();
         expect(screen.getByText('External flow')).toBeTruthy();
         expect(screen.getAllByText('+$325.00').length).toBeGreaterThan(0);
@@ -50,6 +50,38 @@ describe('Portfolio UI and stock-detail extension',()=>{
         fireEvent.click(screen.getByRole('button',{name:'Daily P&L'}));
         await screen.findByText('Monthly P&L');
         assertGrid('Monthly P&L');
+    });
+    it('accepts direct calendar month entry without requesting incomplete, invalid or future dates',async()=>{
+        render(<PortfolioDashboard/>);
+        await screen.findByText('Net asset value');
+        fireEvent.click(screen.getByRole('button',{name:'Daily P&L'}));
+        const input=()=>screen.getByRole('textbox',{name:'Calendar month'}) as HTMLInputElement;
+        await screen.findByRole('textbox',{name:'Calendar month'});
+        expect(input().value).toBe('2026-12');
+        await waitFor(()=>expect(mockFetch.mock.calls.some(([url])=>url.includes('month=2026-12'))).toBe(true));
+        fireEvent.change(input(),{target:{value:'2026-'}});
+        expect(requestedViews().filter(v=>v==='calendar')).toHaveLength(1);
+        fireEvent.change(input(),{target:{value:'2026-13'}});
+        fireEvent.keyDown(input(),{key:'Enter'});
+        expect(input().getAttribute('aria-invalid')).toBe('true');
+        expect(requestedViews().filter(v=>v==='calendar')).toHaveLength(1);
+        fireEvent.keyDown(input(),{key:'Escape'});
+        expect(input().value).toBe('2026-12');
+        fireEvent.change(input(),{target:{value:'2026-07'}});
+        fireEvent.keyDown(input(),{key:'Enter'});
+        await waitFor(()=>expect(mockFetch.mock.calls.some(([url])=>url.includes('month=2026-07'))).toBe(true));
+        expect(input().value).toBe('2026-07');
+        fireEvent.change(input(),{target:{value:'2099-01'}});
+        fireEvent.blur(input());
+        expect(input().value).toBe('2026-07');
+        expect(mockFetch.mock.calls.some(([url])=>url.includes('2099-01'))).toBe(false);
+        fireEvent.change(input(),{target:{value:'2026-10'}});
+        fireEvent.blur(input());
+        await waitFor(()=>expect(mockFetch.mock.calls.some(([url])=>url.includes('month=2026-10'))).toBe(true));
+        fireEvent.click(screen.getByRole('button',{name:'Previous month'}));
+        expect(input().value).toBe('2026-09');
+        fireEvent.click(screen.getByRole('button',{name:'Latest'}));
+        expect(input().value).toBe('2026-12');
     });
     it('pans the performance timeline over imported history, clamps its bounds, and resets presets to the latest',async()=>{
         const originalDays=data.days;

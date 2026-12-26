@@ -223,6 +223,24 @@ function Contribution({rows,currency,partial,title='P&L contribution',limit=100}
         <p className="text-xs text-faint mt-3">Unallocated cash/FX/fees reconcile differences; no double-counting dividends already included in IBKR totals.</p>
     </Panel>;
 }
+function CalendarMonthInput({month,onSelect}:{month:string;onSelect:(month:string)=>void}){
+    const [draft,setDraft]=useState(month),[invalid,setInvalid]=useState(false);
+    const commit=(revertInvalid:boolean)=>{
+        const next=draft.trim();
+        if(!/^(?:19|20)\d{2}-(?:0[1-9]|1[0-2])$/.test(next)||next>today.slice(0,7)){
+            if(revertInvalid){setDraft(month);setInvalid(false);}else setInvalid(true);
+            return;
+        }
+        setInvalid(false);setDraft(next);if(next!==month)onSelect(next);
+    };
+    return <span className="inline-flex flex-wrap items-center gap-1">
+        <input type="text" aria-label="Calendar month" aria-invalid={invalid} title="Enter YYYY-MM and press Enter" placeholder="YYYY-MM" maxLength={7} value={draft}
+            className={cn('w-28 rounded-md border border-line bg-card px-2 py-1 text-sm font-semibold num focus:border-brand outline-none',invalid&&'border-down')}
+            onChange={event=>{setDraft(event.target.value);setInvalid(false);}} onBlur={()=>commit(true)}
+            onKeyDown={event=>{if(event.key==='Enter'){event.preventDefault();commit(false);}else if(event.key==='Escape'){event.preventDefault();setDraft(month);setInvalid(false);}}}/>
+        {invalid&&<span role="alert" className="text-xs font-normal text-down">Enter a valid past or current month (YYYY-MM).</span>}
+    </span>;
+}
 function Calendar({summaryDays,currency,onTrades,onSync,busy,context}:{summaryDays:FlexDailyResult[];currency:string;onTrades:(date:string)=>void;onSync?:(date:string)=>void;busy:boolean;context:DetailContext}){
     const last=summaryDays.at(-1)?.date??today, [requestedMonth,setMonth]=useState<string>(),month=requestedMonth??last.slice(0,7),[chosen,setChosen]=useState<string>();
     const detail=usePortfolioDetail<PortfolioCalendar>(context,new URLSearchParams({view:'calendar',month}));
@@ -240,7 +258,7 @@ function Calendar({summaryDays,currency,onTrades,onSync,busy,context}:{summaryDa
       </div>
       <div className="rounded-lg border border-line bg-brand-soft/30 p-3 text-xs text-muted-foreground">Daily P&L = ending NAV − starting NAV − external cash flow. Deposits and withdrawals are not gains. Dates follow IBKR reporting, not browser time.</div>
       <div className="grid gap-3 xl:grid-cols-[minmax(0,1fr)_minmax(290px,360px)]">
-        <Panel title={'Daily P&L · '+month} sub="Select a day to inspect P&L attribution and trades." action={<div className="flex flex-wrap gap-1 items-center"><button className="icon-btn" aria-label="Previous month" onClick={()=>setMonth(shiftMonth(month,-1))}><ChevronLeft/></button><button className="btn btn-ghost px-2 text-xs" onClick={()=>{setMonth(last.slice(0,7));setChosen(undefined);}}>Latest</button><button className="icon-btn" aria-label="Next month" disabled={month>=today.slice(0,7)} onClick={()=>setMonth(shiftMonth(month,1))}><ChevronRight/></button><button className="btn btn-ghost px-2 text-xs" onClick={()=>setDisplay(v=>v==='amount'?'return':'amount')}>{display==='amount'?'Amount':'Return'}</button></div>}>
+        <Panel title={<span className="flex flex-wrap items-center gap-1.5">Daily P&L · <CalendarMonthInput key={month} month={month} onSelect={next=>{setMonth(next);setChosen(undefined);}}/></span>} sub="Select a day to inspect P&L attribution and trades." action={<div className="flex flex-wrap gap-1 items-center"><button className="icon-btn" aria-label="Previous month" onClick={()=>setMonth(shiftMonth(month,-1))}><ChevronLeft/></button><button className="btn btn-ghost px-2 text-xs" onClick={()=>{setMonth(last.slice(0,7));setChosen(undefined);}}>Latest</button><button className="icon-btn" aria-label="Next month" disabled={month>=today.slice(0,7)} onClick={()=>setMonth(shiftMonth(month,1))}><ChevronRight/></button><button className="btn btn-ghost px-2 text-xs" onClick={()=>setDisplay(v=>v==='amount'?'return':'amount')}>{display==='amount'?'Amount':'Return'}</button></div>}>
           <div className="overflow-x-auto"><div className="min-w-[620px] grid grid-cols-[repeat(7,minmax(0,1fr))_minmax(72px,0.75fr)] gap-1.5">
             {['Mon','Tue','Wed','Thu','Fri','Sat','Sun','Week'].map(d=><span key={d} className="text-xs text-center text-faint py-1">{d}</span>)}
             {calendarWeeks(month).map(week=>{

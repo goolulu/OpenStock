@@ -2,7 +2,7 @@ import React from "react";
 import { cn } from "@/lib/utils";
 
 type PanelProps = {
-    title?: string;
+    title?: React.ReactNode;
     sub?: React.ReactNode;
     action?: React.ReactNode;
     className?: string;
