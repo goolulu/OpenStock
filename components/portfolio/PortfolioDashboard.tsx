@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
-import { ArrowLeftRight, CalendarDays, ChevronLeft, ChevronRight, RefreshCw, Settings2, Wallet } from 'lucide-react';
+import { ArrowDown, ArrowLeftRight, ArrowUp, ArrowUpDown, CalendarDays, ChevronLeft, ChevronRight, RefreshCw, Settings2, Wallet } from 'lucide-react';
 import Panel from '@/components/Panel';
 import type { FlexAttribution, FlexDailyResult, FlexKind, FlexPosition } from '@/lib/ibkr-flex-core';
 import { unpackPortfolioOverview, PORTFOLIO_TRADE_PAGE_SIZE, type PortfolioOverview, type PortfolioOverviewWire, type PortfolioCalendar, type PortfolioTrades, type PortfolioAttribution, type PortfolioSettingsLog } from '@/lib/portfolio-views';
@@ -109,12 +109,49 @@ function Allocation({positions,latest,currency}:{positions:FlexPosition[]|null;l
         {!entries.length&&<p className="text-faint text-sm">No position snapshot yet.</p>}
     </Panel>;
 }
+const POSITION_SORT_COLUMNS = [
+    {key:'quantity',label:'Qty'},
+    {key:'costPrice',label:'Avg cost',hint:'Quoted in the instrument currency'},
+    {key:'markPrice',label:'Report price',hint:'Quoted in the instrument currency'},
+    {key:'valueBase',label:'Market value'},
+    {key:'unrealizedBase',label:'Unrealized P&L'},
+    {key:'weight',label:'Weight'},
+] as const;
+type PositionSortKey = typeof POSITION_SORT_COLUMNS[number]['key'];
+type PositionSort = {key:PositionSortKey;direction:'ascending'|'descending'};
+const positionWeight=(p:FlexPosition,nav:number|null)=>nav!==null&&nav!==0&&Number.isFinite(nav)&&p.valueBase!==null
+    ?100*p.valueBase/nav:null;
+const positionSortValue=(p:FlexPosition,key:PositionSortKey,nav:number|null)=>{
+    const value=key==='weight'?positionWeight(p,nav):p[key];
+    return typeof value==='number'&&Number.isFinite(value)?value:null;
+};
 function Positions({positions,currency,nav,date}:{positions:FlexPosition[]|null;currency:string;nav:number|null;date:string|null}){
     const [asset,setAsset]=useState('ALL');
-    const rows=(positions??[]).filter(p=>asset==='ALL'||p.asset===asset);
+    const [sort,setSort]=useState<PositionSort>();
+    const rows=useMemo(()=>{
+        const filtered=(positions??[]).map((p,i)=>({p,i})).filter(({p})=>asset==='ALL'||p.asset===asset);
+        if(!sort)return filtered;
+        return filtered.sort((a,b)=>{
+            const x=positionSortValue(a.p,sort.key,nav),y=positionSortValue(b.p,sort.key,nav);
+            // Missing values stay at the bottom for either direction, and equal values keep report order.
+            if(x===null||y===null)return x===y?a.i-b.i:x===null?1:-1;
+            return (sort.direction==='ascending'?x-y:y-x)||a.i-b.i;
+        });
+    },[positions,asset,nav,sort]);
+    const toggleSort=(key:PositionSortKey)=>setSort(previous=>previous?.key!==key?{key,direction:'descending'}
+        :previous.direction==='descending'?{key,direction:'ascending'}:undefined);
     return <Panel title="Open positions" sub={'IBKR report-date snapshot · '+fmtDate(date)} action={<select aria-label="Asset class" value={asset} onChange={e=>setAsset(e.target.value)} className="rounded-lg border border-line bg-card p-2 text-xs"><option value="ALL">All assets</option>{[...new Set((positions??[]).map(p=>p.asset))].map(a=><option key={a}>{a}</option>)}</select>}>
-        <div className="overflow-x-auto"><table className="w-full text-xs"><thead className="text-faint border-b border-line"><tr>{['Symbol','Qty','Avg cost','Report price','Market value','Unrealized P&L','Weight'].map(s=><th key={s} className="font-medium text-end p-2 first:text-start whitespace-nowrap">{s}</th>)}</tr></thead><tbody>
-            {rows.map((p,i)=><tr key={p.conid+'-'+i} className="border-b border-line last:border-0"><td className="p-2 min-w-24">{p.appSymbol?<Link className="text-brand-ink font-semibold hover:underline" href={'/stocks/'+encodeURIComponent(p.appSymbol)}>{p.symbol}</Link>:<span className="font-semibold">{p.symbol}</span>}<span className="text-faint block">{p.asset} · {p.currency}</span></td><td className="num p-2 text-end">{qty(p.quantity)}</td><td className="num p-2 text-end">{flexMoney(p.costPrice,p.currency)}</td><td className="num p-2 text-end">{flexMoney(p.markPrice,p.currency)}</td><td className="num p-2 text-end">{flexMoney(p.valueBase,currency)}</td><td className={cn('num p-2 text-end',tone(p.unrealizedBase))}>{flexMoney(p.unrealizedBase,currency,true)}</td><td className="num p-2 text-end">{nav&&p.valueBase!==null?(100*p.valueBase/nav).toFixed(2)+'%':'—'}</td></tr>)}
+        <div className="overflow-x-auto"><table className="w-full text-xs"><thead className="text-faint border-b border-line"><tr><th scope="col" className="font-medium text-start p-2 whitespace-nowrap">Symbol</th>{POSITION_SORT_COLUMNS.map(column=>{
+            const active=sort?.key===column.key,direction=active?sort.direction:'none';
+            const Icon=direction==='ascending'?ArrowUp:direction==='descending'?ArrowDown:ArrowUpDown;
+            return <th key={column.key} scope="col" aria-sort={direction} className="font-medium text-end p-2 whitespace-nowrap">
+                <button type="button" className={cn('inline-flex items-center justify-end gap-1 rounded px-0.5 hover:text-foreground focus-visible:outline-2 focus-visible:outline-brand',active&&'text-brand-ink')}
+                    title={('hint' in column?column.hint+' · ':'')+'Click to sort descending, ascending, then reset'} onClick={()=>toggleSort(column.key)}>
+                    {column.label}<Icon aria-hidden className={cn('size-3 shrink-0',!active&&'opacity-60')}/>
+                </button>
+            </th>;
+        })}</tr></thead><tbody>
+            {rows.map(({p,i})=><tr key={p.conid+'-'+i} className="border-b border-line last:border-0"><td className="p-2 min-w-24">{p.appSymbol?<Link className="text-brand-ink font-semibold hover:underline" href={'/stocks/'+encodeURIComponent(p.appSymbol)}>{p.symbol}</Link>:<span className="font-semibold">{p.symbol}</span>}<span className="text-faint block">{p.asset} · {p.currency}</span></td><td className="num p-2 text-end">{qty(p.quantity)}</td><td className="num p-2 text-end">{flexMoney(p.costPrice,p.currency)}</td><td className="num p-2 text-end">{flexMoney(p.markPrice,p.currency)}</td><td className="num p-2 text-end">{flexMoney(p.valueBase,currency)}</td><td className={cn('num p-2 text-end',tone(p.unrealizedBase))}>{flexMoney(p.unrealizedBase,currency,true)}</td><td className="num p-2 text-end">{positionWeight(p,nav)===null?'—':positionWeight(p,nav)!.toFixed(2)+'%'}</td></tr>)}
         </tbody></table></div>{!rows.length&&<p className="text-sm text-faint py-5 text-center">{positions===null?'No complete open-position report.':'No matching positions.'}</p>}
         <p className="text-xs text-faint mt-2">Report prices and FX are not live. Options remain separate contracts; selecting an underlying opens its stock page.</p>
     </Panel>;

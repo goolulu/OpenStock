@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import React from 'react';
 import type { PortfolioSnapshot, StockPortfolio } from '@/lib/ibkr-flex-core';
 import { packPortfolioOverview, parsePortfolioDetailQuery, portfolioDetail } from '@/lib/portfolio-views';
@@ -59,6 +59,36 @@ describe('Portfolio UI and stock-detail extension',()=>{
         fireEvent.click(screen.getAllByRole('button',{name:'Sync settings'})[0]);
         await screen.findByText('No synchronization history yet.');
         expect(requestedViews()).toContain('settings');
+    });
+    it('sorts every numeric positions column, keeps missing data last, and preserves order under asset filtering',async()=>{
+        const original=data.positions;
+        const make=(symbol:string,qty:number,cost:number|null,price:number|null,value:number|null,pnl:number|null,asset='STK')=>({
+            ...positions[0],symbol,underlying:symbol,appSymbol:symbol,conid:symbol,quantity:qty,costPrice:cost,markPrice:price,valueBase:value,unrealizedBase:pnl,asset,
+        });
+        data.positions=[make('AAA',5,20,10,50,-5),make('BBB',20,10,30,600,40),make('CCC',2,null,null,null,null,'OPT')];
+        try{
+            render(<PortfolioDashboard/>);
+            const table=await screen.findByRole('table');
+            const order=()=>within(table).getAllByRole('row').slice(1).map(r=>within(r).getByRole('link').textContent);
+            expect(order()).toEqual(['AAA','BBB','CCC']);
+            for(const [label,descending,ascending] of [
+                ['Qty',['BBB','AAA','CCC'],['CCC','AAA','BBB']],
+                ['Avg cost',['AAA','BBB','CCC'],['BBB','AAA','CCC']],
+                ['Report price',['BBB','AAA','CCC'],['AAA','BBB','CCC']],
+                ['Market value',['BBB','AAA','CCC'],['AAA','BBB','CCC']],
+                ['Unrealized P&L',['BBB','AAA','CCC'],['AAA','BBB','CCC']],
+                ['Weight',['BBB','AAA','CCC'],['AAA','BBB','CCC']],
+            ] as const){
+                const button=within(table).getByRole('button',{name:label});
+                const header=button.closest('th')!;
+                fireEvent.click(button);expect(header.getAttribute('aria-sort')).toBe('descending');expect(order()).toEqual(descending);
+                fireEvent.click(button);expect(header.getAttribute('aria-sort')).toBe('ascending');expect(order()).toEqual(ascending);
+                fireEvent.click(button);expect(header.getAttribute('aria-sort')).toBe('none');expect(order()).toEqual(['AAA','BBB','CCC']);
+            }
+            fireEvent.click(within(table).getByRole('button',{name:'Market value'}));
+            fireEvent.change(screen.getByRole('combobox',{name:'Asset class'}),{target:{value:'STK'}});
+            expect(order()).toEqual(['BBB','AAA']);
+        }finally{data.positions=original;}
     });
     it('invalidates loaded details after synchronization so new executions are visible',async()=>{
         render(<PortfolioDashboard/>);
