@@ -184,6 +184,32 @@ it('marks corporate actions along the timeline and shows amounts/ratios on daily
     expect(screen.getByRole('tooltip').textContent).toContain('USD 0.01');
 });
 
+it('keeps exactly one earnings and corporate action timeline when both are present and the chart refreshes', async () => {
+    const history: ChartHistory<string> = { ...initial, bars: bars('2026-12-01', 24), corporateActions: [
+        { date:'2026-12-09', kind:'dividend', amount:0.4, currency:'USD' },
+    ] };
+    vi.stubGlobal('fetch', vi.fn().mockImplementation(() => Promise.resolve(Response.json({
+        events: [{ date:'2026-12-10', epsActual:2.5 }],
+    }))));
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+        const view = renderChart(history, 'AMAT');
+        await screen.findByRole('button', { name: /Earnings report: Dec 10, 2026/ });
+        await screen.findByRole('button', { name: /Corporate actions: Cash dividend/ });
+        const assertTimelines = () => {
+            expect(view.container.querySelectorAll('[data-earnings-timeline]')).toHaveLength(1);
+            expect(view.container.querySelectorAll('[data-corporate-action-timeline]')).toHaveLength(1);
+            expect(errors.mock.calls.some(call => String(call[0]).includes('same key'))).toBe(false);
+        };
+        assertTimelines();
+        for (const interval of ['1W', '1D', '1W', '1D']) {
+            fireEvent.click(screen.getByRole('button', { name:interval }));
+            await settleChart();
+            assertTimelines();
+        }
+    } finally { errors.mockRestore(); }
+});
+
 it.each(['Long position','Short position'])('places %s from the real toolbar in one click with weak magnet on', async (label) => {
     stubChartFetch(() => Promise.resolve(Response.json([])));
     renderChart();

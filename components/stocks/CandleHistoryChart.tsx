@@ -1325,9 +1325,9 @@ export default function CandleHistoryChart({
                                 })}
                             </div>}
                         </div>
-                        {!!earningsGroups?.length && <EarningsTimeline key={symbolForSnapshot}
+                        {!!earningsGroups?.length && <EarningsTimeline key={`earnings:${symbolForSnapshot ?? ""}`}
                             positions={overlay.earnings.filter(({ group }) => earningsGroups.includes(group))} width={overlay.width} />}
-                        {!!corporateActionGroups?.length && <CorporateActionTimeline key={symbolForSnapshot}
+                        {!!corporateActionGroups?.length && <CorporateActionTimeline key={`corporate-actions:${symbolForSnapshot ?? ""}`}
                             positions={overlay.corporateActions.filter(({ group }) => corporateActionGroups.includes(group))} width={overlay.width} />}
                     </div>
                 </div>
