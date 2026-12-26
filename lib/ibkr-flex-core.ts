@@ -16,7 +16,7 @@ type XmlNode = { name: string; attrs: Attr; children: XmlNode[]; text: string };
 type Money = number | null;
 export type FlexInstrument = { conid: string; symbol: string; underlying: string; appSymbol: string | null; asset: string; currency: string; exchange: string; fx: Money; multiplier: Money; description: string };
 export type FlexPosition = FlexInstrument & { quantity: number; costPrice: Money; markPrice: Money; value: Money; valueBase: Money; unrealized: Money; unrealizedBase: Money };
-export type FlexTrade = FlexInstrument & { key: string; date: string; reportDate?:string; time: string; side: 'BUY' | 'SELL'; quantity: number; price: number; commission: Money; commissionCurrency: string; realizedBase: Money; netCashBase: Money; tradeID: string; execID: string; origTradeID: string; source: FlexKind };
+export type FlexTrade = FlexInstrument & { key: string; date: string; reportDate?:string; time: string; side: 'BUY' | 'SELL'; quantity: number; price: number; commission: Money; commissionCurrency: string; realizedBase: Money; netCashBase: Money; tradeID: string; execID: string; origTradeID: string; source: FlexKind; orderId?: string; openClose?: 'open' | 'close' | 'mixed'; tradeStatus?: 'cancelled' | 'corrected' };
 export type FlexCash = { date: string; type: string; symbol: string; currency: string; amount: number; baseAmount: Money; transactionId: string };
 export type FlexAttribution = { symbol: string; amount: number; kind: 'market' | 'income' | 'fees' | 'other'; realized?: Money; unrealized?: Money };
 export type FlexDay = { date: string; nav?: Money; startingNav?: Money; cash?: Money; externalFlow?: Money; dailyReturn?: Money; positions?: FlexPosition[]; trades?: FlexTrade[]; cashTransactions?: FlexCash[]; actions?: { type: string; symbol: string; quantity: Money; amount: Money; date: string }[]; attribution?: FlexAttribution[]; performance?: FlexAttribution[]; cashBreakdown?:{label:string;amount:number}[]; warnings?: string[]; periodDaily?: boolean };
@@ -24,7 +24,7 @@ export type FlexPeriod = { from:string; to:string; startingNav:Money; nav:Money;
 export type FlexImport = { periods:FlexPeriod[]; accountId: string; currency: string; from: string; to: string; days: FlexDay[]; kind: FlexKind };
 export type FlexDailyResult = { date: string; nav: Money; startingNav: Money; cash: Money; externalFlow: Money; pnl: Money; dailyReturn: Money; returnSource: 'broker' | 'no-flow' | null; attribution: FlexAttribution[]; cashBreakdown?:{label:string;amount:number}[]; hasReport: boolean };
 export type FlexSettingsInput = { token?: string; activityQueryId: string; confirmationQueryId?: string; expiresOn?: string; dailyEnabled: boolean; confirmationEnabled: boolean };
-type FlexConfig = { _id: string; accountId?: string; currency?: string; sealedToken?: string; activityQueryId?: string; confirmationQueryId?: string; expiresOn?: string; dailyEnabled?: boolean; confirmationEnabled?: boolean; lastActivityAttempt?: Date; lastConfirmationAttempt?: Date; lastSuccess?: Date; lastSuccessDate?: string; lastError?: FlexIssue; lastActivityError?:FlexIssue; lastConfirmationError?:FlexIssue; lockId?: string; lockUntil?: Date; firstActivityDate?: string; updatedAt: Date };
+type FlexConfig = { _id: string; accountId?: string; currency?: string; sealedToken?: string; activityQueryId?: string; confirmationQueryId?: string; expiresOn?: string; dailyEnabled?: boolean; confirmationEnabled?: boolean; lastActivityAttempt?: Date; lastConfirmationAttempt?: Date; lastTradeMetadataAttempt?: Date; lastSuccess?: Date; lastSuccessDate?: string; lastError?: FlexIssue; lastActivityError?:FlexIssue; lastConfirmationError?:FlexIssue; lockId?: string; lockUntil?: Date; firstActivityDate?: string; updatedAt: Date };
 type DayDoc = FlexDay & { _id: string; owner: string; accountId: string; updatedAt: Date };
 type PeriodDoc = FlexPeriod & { _id:string; owner:string; accountId:string; updatedAt:Date };
 type ConfirmationDoc = { _id: string; owner: string; accountId: string; date: string; trades: FlexTrade[]; updatedAt: Date };
@@ -141,7 +141,17 @@ function parseTradeRows(root:XmlNode,base:string,fallback:string,kind:FlexKind):
         const key=execID||tradeID||str(a,'transactionID','transactionId')||'row:'+reportDate+':'+date+':'+idx;
         const commCurrency=currencyCode(str(a,'ibCommissionCurrency','commissionCurrency'))||i.currency;
         const commission=num(a,'ibCommission','commission');
-        result.push({...i,key,date,reportDate,time:str(a,'dateTime','tradeDateTime','tradeTime'),side,quantity:Math.abs(quantity),price,commission,commissionCurrency:commCurrency,realizedBase:baseValue(num(a,'fifoPnlRealized','realizedPnl'),i.fx),netCashBase:baseValue(num(a,'netCash'),i.fx),tradeID,execID,origTradeID,source:kind});
+        const codeTokens=str(a,'notes','codes','code','notesCodes').toUpperCase().split(/[;,\s]+/).filter(Boolean);
+        const indicator=str(a,'openCloseIndicator','openClose','openCloseCode').toUpperCase().split(/[;,/\s]+/).filter(Boolean);
+        const flags=indicator.length?indicator:codeTokens;
+        const open=flags.includes('O')||flags.includes('OPEN'),close=flags.includes('C')||flags.includes('CLOSE');
+        const openClose=open&&close?'mixed':close?'close':open?'open':undefined;
+        const rawOrder=str(a,'ibOrderID','ibOrderId','orderID','orderId');
+        const orderId=rawOrder&&rawOrder!=='0'?rawOrder:undefined;
+        const transactionType=str(a,'transactionType').toLowerCase();
+        const tradeStatus=codeTokens.includes('CA')||/cancel/.test(transactionType)?'cancelled':codeTokens.includes('CO')||/correct/.test(transactionType)?'corrected':undefined;
+
+        result.push({...i,key,date,reportDate,time:str(a,'dateTime','tradeDateTime','tradeTime'),side,quantity:Math.abs(quantity),price,commission,commissionCurrency:commCurrency,realizedBase:baseValue(num(a,'fifoPnlRealized','realizedPnl'),i.fx),netCashBase:baseValue(num(a,'netCash'),i.fx),tradeID,execID,origTradeID,source:kind,...(orderId?{orderId}:{}),...(openClose?{openClose}:{}),...(tradeStatus?{tradeStatus}:{})});
     }
     if(rows.length&&!result.length&&kind==='activity')throw new FlexError('missing_fields');
     // A repeated authoritative execution ID is an exact duplicate, not a distinct fill.
@@ -438,6 +448,52 @@ export function createFlexService(db:Db, options:{fetchReport?:typeof fetchFlexR
             throw new FlexError(code);
         }finally{await l.release();}
     }
+    async function refreshTradeMetadata(owner:string,range:{from:string;to:string}){
+        // Enrich existing activity fills only. Never replace history, NAV, realized P&L or positions.
+        if(!validateRange(range.from,range.to))throw new FlexError('invalid_range');
+        const l=await lease(owner);
+        try{
+            const c=l.config;if(!c.accountId||!c.activityQueryId||!c.sealedToken)throw new FlexError('not_connected');
+            if(c.expiresOn&&c.expiresOn<isoToday())throw new FlexError('auth_failed');
+            const last=Math.max(c.lastTradeMetadataAttempt?.valueOf()??0,c.lastActivityAttempt?.valueOf()??0,c.lastConfirmationAttempt?.valueOf()??0);
+            if(now().valueOf()-last<6000)throw new FlexError('busy');
+            await configs.updateOne({_id:owner,lockId:l.id},{$set:{lastTradeMetadataAttempt:now()}});
+            const fresh=parseFlexReport(await retrieve(unsealToken(owner,c.sealedToken),c.activityQueryId,range),'activity',c.currency);
+            if(fresh.accountId!==c.accountId||fresh.currency!==c.currency)throw new FlexError('account_mismatch');
+            if(fresh.from<range.from||fresh.to>range.to)throw new FlexError('invalid_range');
+            const index=new Map<string,FlexTrade|null>();
+            for(const t of fresh.days.flatMap(d=>d.trades??[])){
+                for(const id of [t.execID&&'e:'+t.execID,t.tradeID&&'t:'+t.tradeID].filter(Boolean)){
+                    const previous=index.get(id);index.set(id,previous===undefined||previous===t?t:null);
+                }
+            }
+            const rows=await daily.find({owner,accountId:c.accountId,date:{$gte:range.from,$lte:range.to},trades:{$exists:true}},{projection:{date:1,trades:1,updatedAt:1}}).toArray();
+            let matched=0,updated=0,unmatched=0,conflicts=0;
+            for(const day of rows){
+                let changed=0;
+                const enriched=(day.trades??[]).map(old=>{
+                    const ids=[old.execID&&'e:'+old.execID,old.tradeID&&'t:'+old.tradeID].filter(Boolean);
+                    const values=[...new Set(ids.map(id=>index.get(id)).filter(v=>v!==undefined))];
+                    if(values.length!==1||!values[0]){if(values.length)conflicts++;else unmatched++;return old;}
+                    const next=values[0];
+                    if((old.execID&&next.execID&&old.execID!==next.execID)||(old.tradeID&&next.tradeID&&old.tradeID!==next.tradeID)||
+                        old.conid!==next.conid||old.date!==next.date||old.side!==next.side||old.quantity!==next.quantity||old.price!==next.price||old.currency!==next.currency||
+                        (old.realizedBase===null||next.realizedBase===null?old.realizedBase!==next.realizedBase:Math.abs(old.realizedBase-next.realizedBase)>0.005)){conflicts++;return old;}
+                    const metadata={orderId:next.orderId,openClose:next.openClose,tradeStatus:next.tradeStatus,origTradeID:next.origTradeID&&next.origTradeID!=='0'?next.origTradeID:undefined};
+                    if(Object.entries(metadata).some(([k,v])=>v&&old[k as keyof FlexTrade]&&old[k as keyof FlexTrade]!=='0'&&old[k as keyof FlexTrade]!==v)){conflicts++;return old;}
+                    matched++;
+                    const additions=Object.fromEntries(Object.entries(metadata).filter(([k,v])=>v&&(!old[k as keyof FlexTrade]||old[k as keyof FlexTrade]==='0')));
+                    if(!Object.keys(additions).length)return old;
+                    changed++;return {...old,...additions};
+                });
+                if(changed){
+                    const result=await daily.updateOne({_id:day._id,owner,accountId:c.accountId,updatedAt:day.updatedAt},{$set:{trades:enriched}});
+                    if(result.matchedCount===1)updated+=changed;else conflicts+=changed;
+                }
+            }
+            return {matched,updated,unmatched,conflicts,reportFrom:fresh.from,reportTo:fresh.to};
+        }catch(error){throw new FlexError(error instanceof FlexError?error.code:'storage_unavailable');}finally{await l.release();}
+    }
     function dedupTrades(activity:DayDoc[],confirm:ConfirmationDoc[]){
         const officialDates=new Set(activity.filter(d=>d.trades!==undefined).map(d=>d.date));
         // EOD activity data wins, including an explicitly empty trades section.
@@ -500,5 +556,5 @@ export function createFlexService(db:Db, options:{fetchReport?:typeof fetchFlexR
         }
         return results;
     }
-    return {ensureIndexes,save,disconnect,run,snapshot,stock,tick};
+    return {ensureIndexes,save,disconnect,run,refreshTradeMetadata,snapshot,stock,tick};
 }

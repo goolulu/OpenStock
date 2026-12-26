@@ -74,6 +74,10 @@ export async function POST(request:NextRequest){
         if(!input||typeof input!=='object'||Array.isArray(input))return json({error:'invalid_body'},400);
         if(input.action==='save'){await svc.save(user.id,validateFlexSettings(input));return json({ok:true});}
         if(input.action==='disconnect'){await svc.disconnect(user.id);return json({ok:true});}
+        if(input.action==='refresh-trade-metadata'){
+            const range=validateRange(input.from,input.to);if(!range)return json({error:'invalid_range'},400);
+            return json({ok:true,...await svc.refreshTradeMetadata(user.id,range)});
+        }
         if(input.action==='sync'&&isKind(input.kind)){
             const range=validateRange(input.from,input.to);const summary=await svc.run(user.id,input.kind,range);return json({ok:true,...summary});
         }

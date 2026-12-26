@@ -28,6 +28,13 @@ describe('IBKR Flex parser and calculations',()=>{
         expect(days[0].attribution.reduce((s,a)=>s+a.amount,0)).toBe(325);expect(dailyTotals(days)).toMatchObject({pnl:325,flows:400,twr:expect.closeTo(3.25,4)});
         expect(r.days[0].attribution?.length).toBe(1);
     });
+    it('retains IB order IDs, close/mixed indicators and exact cancellation codes for trade statistics',()=>{
+        const enriched=xml().replace('tradeID="trade-1"','tradeID="trade-1" ibOrderID="12345" openCloseIndicator="O;C" notes="C;P"').replace('tradeID="trade-2"','tradeID="trade-2" ibOrderID="12346" notes="C;Ca" origTradeID="trade-1"');
+        const rows=parseFlexReport(enriched,'activity').days[0].trades!;
+        expect(rows[0]).toMatchObject({orderId:'12345',openClose:'mixed'});
+        expect(rows[1]).toMatchObject({orderId:'12346',openClose:'close',tradeStatus:'cancelled',origTradeID:'trade-1'});
+        expect(parseFlexReport(xml(),'activity').days[0].trades![0]).not.toHaveProperty('openClose');
+    });
     it('does not mistake asset transfers and period totals for daily investment profit',()=>{
         const r=parseFlexReport(xml().replace('assetTransfers="0"','assetTransfers="200"').replace('internalCashTransfers="0"','internalCashTransfers="100"'),'activity');
         expect(deriveDailyResults(r.days)[0]).toMatchObject({externalFlow:700,pnl:25});
@@ -101,6 +108,27 @@ describe('Flex storage with isolated MongoDB',()=>{
         await expect(s.run('a','activity',undefined,xml('20261224',{start:10000,nav:10500,flow:0,account:'U000002',position:0,trade:false}))).rejects.toThrow('account_mismatch');
         await s.run('a','activity',undefined,xml('20261224',{start:10725,nav:10800,flow:0,account,position:0,trade:false}));
         expect((await s.snapshot('a')).positions).toEqual([]);expect((await s.snapshot('a')).positionDate).toBe('2026-12-24');
+    });
+    it('enriches historical trade metadata only for the same owner and matching unchanged financial fill',async()=>{
+        const legacy=xml();
+        const verified=legacy.replace('tradeID="trade-1"','tradeID="trade-1" ibOrderID="order-1" openCloseIndicator="C"').replace('tradeID="trade-2"','tradeID="trade-2" ibOrderID="order-2" openCloseIndicator="O"').replace('tradeID="trade-2" ibOrderID="order-2" openCloseIndicator="O"','tradeID="trade-2" ibOrderID="order-2" openCloseIndicator="O"').replace('tradePrice="280" ibCommission="-1" ibCommissionCurrency="USD" fifoPnlRealized="0" tradeID="trade-2"','tradePrice="281" ibCommission="-1" ibCommissionCurrency="USD" fifoPnlRealized="0" tradeID="trade-2"');
+        const retrieve=vi.fn().mockResolvedValue(verified);
+        let now=new Date('2026-12-24T01:00:00Z');
+        const s=createFlexService(db,{fetchReport:retrieve,now:()=>now});
+        await s.save('a',{token:'123456789',activityQueryId:'1',dailyEnabled:true,confirmationEnabled:false});
+        await s.run('a','activity',undefined,legacy);
+        await s.run('b','activity',undefined,legacy);
+        const before=await s.snapshot('a'),otherBefore=await s.snapshot('b');
+        const result=await s.refreshTradeMetadata('a',{from:iso,to:iso});
+        expect(result).toMatchObject({matched:1,updated:1,conflicts:1,unmatched:0});
+        const after=await s.snapshot('a');
+        expect(after.days).toEqual(before.days);expect(after.positions).toEqual(before.positions);expect(after.securityPnl).toEqual(before.securityPnl);
+        expect(after.trades.find(t=>t.tradeID==='trade-1')).toMatchObject({orderId:'order-1',openClose:'close',realizedBase:0});
+        expect(after.trades.find(t=>t.tradeID==='trade-2')).not.toHaveProperty('orderId');
+        expect((await s.snapshot('b')).trades).toEqual(otherBefore.trades);
+        await expect(s.refreshTradeMetadata('a',{from:iso,to:iso})).rejects.toThrow('busy');
+        now=new Date(now.valueOf()+7000);
+        expect(await s.refreshTradeMetadata('a',{from:iso,to:iso})).toMatchObject({matched:1,updated:0,conflicts:1});
     });
     it('retains the last valid data when fetch fails and disconnecting clears token but keeps history',async()=>{
         const s=createFlexService(db,{fetchReport:async()=>{throw Error('sensitive endpoint?token=123456789');}});

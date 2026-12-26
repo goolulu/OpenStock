@@ -1,3 +1,4 @@
+import { buildTradeStats, parseTradeStatsQuery, type TradeStatsQuery, type TradeStatsResult } from './portfolio-trade-stats';
 import type { FlexDailyResult, FlexPeriod, PortfolioSnapshot } from './ibkr-flex-core';
 
 type DayRow = [FlexDailyResult['date'], FlexDailyResult['nav'], FlexDailyResult['startingNav'], FlexDailyResult['cash'],
@@ -39,10 +40,11 @@ export function unpackPortfolioOverview(w: PortfolioOverviewWire): PortfolioOver
     };
 }
 export const PORTFOLIO_TRADE_PAGE_SIZE = 50;
-export type PortfolioDetailQuery = {view:'calendar';month:string} | {view:'trades';page:number;date:string;q:string} | {view:'attribution'} | {view:'settings'};
+export type PortfolioDetailQuery = TradeStatsQuery | {view:'calendar';month:string} | {view:'trades';page:number;date:string;q:string} | {view:'attribution'} | {view:'settings'};
 
 export function parsePortfolioDetailQuery(params:URLSearchParams):PortfolioDetailQuery|null {
     const view=params.get('view');
+    if(view==='trade-stats')return parseTradeStatsQuery(params);
     if(view==='calendar'){
         const month=params.get('month')??'';
         return /^\d{4}-(0[1-9]|1[0-2])$/.test(month)?{view,month}:null;
@@ -55,7 +57,8 @@ export function parsePortfolioDetailQuery(params:URLSearchParams):PortfolioDetai
     }
     return view==='attribution'||view==='settings'?{view}:null;
 }
-export function portfolioDetail(s:PortfolioSnapshot,query:PortfolioDetailQuery):PortfolioCalendar|PortfolioTrades|PortfolioAttribution|PortfolioSettingsLog {
+export function portfolioDetail(s:PortfolioSnapshot,query:PortfolioDetailQuery):PortfolioCalendar|PortfolioTrades|PortfolioAttribution|PortfolioSettingsLog|TradeStatsResult {
+    if(query.view==='trade-stats')return buildTradeStats(s,query);
     if(query.view==='calendar')return {days:s.days.filter(d=>d.date.startsWith(query.month))};
     if(query.view==='attribution')return {contributions:s.contributions,contributionComplete:s.contributionComplete,securityPnl:s.securityPnl};
     if(query.view==='settings')return {logs:s.logs};

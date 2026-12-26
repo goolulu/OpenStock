@@ -8,6 +8,7 @@ import type { FlexAttribution, FlexDailyResult, FlexKind, FlexPosition } from '@
 import { unpackPortfolioOverview, PORTFOLIO_TRADE_PAGE_SIZE, type PortfolioOverview, type PortfolioOverviewWire, type PortfolioCalendar, type PortfolioTrades, type PortfolioAttribution, type PortfolioSettingsLog, type PortfolioBenchmark, type PortfolioBenchmarkTicker } from '@/lib/portfolio-views';
 import { addDays, benchmarkSeries, brokerPeriodSummary, calendarWeeks, dailyTotals, portfolioTimeWindow, periods, positionUnrealizedReturn, shiftMonth, type PortfolioPeriod } from '@/lib/portfolio-math';
 import { cn } from '@/lib/utils';
+import type { TradeStatsMode, TradeStatsAsset, TradeStatsGroup, TradeStatsResult, TradeStatsMetrics } from '@/lib/portfolio-trade-stats';
 
 const errText:Record<string,string>={
     unauthorized:'Sign in again to access the portfolio.', invalid_xml:'Choose an XML Flex report (the XML must not contain a DTD).', missing_fields:'The report is missing required fields. Check your Flex Query template.',
@@ -24,8 +25,8 @@ const tone=(n:number|null|undefined)=>n===null||n===undefined||n===0?'text-faint
 const qty=(n:number)=>new Intl.NumberFormat('en-US',{maximumFractionDigits:6}).format(n);
 const fmtDate=(d?:string|null)=>d??'—';
 const today=new Date().toISOString().slice(0,10);
-type View='overview'|'calendar'|'trades'|'attribution'|'settings';
-const views: {key:View;label:string}[]=[{key:'overview',label:'Overview'},{key:'calendar',label:'Daily P&L'},{key:'trades',label:'Trades'},{key:'attribution',label:'Attribution'},{key:'settings',label:'Sync settings'}];
+type View='overview'|'calendar'|'trades'|'trade-stats'|'attribution'|'settings';
+const views: {key:View;label:string}[]=[{key:'overview',label:'Overview'},{key:'calendar',label:'Daily P&L'},{key:'trades',label:'Trades'},{key:'trade-stats',label:'Trade Stats'},{key:'attribution',label:'Attribution'},{key:'settings',label:'Sync settings'}];
 
 async function apiGet<T>(params:URLSearchParams,signal?:AbortSignal):Promise<T>{
     const res=await fetch('/api/ibkr-flex?'+params,{cache:'no-store',signal});
@@ -64,7 +65,7 @@ async function apiPost(input:Record<string,unknown>|FormData){
     const body=input instanceof FormData?input:JSON.stringify(input);
     const res=await fetch('/api/ibkr-flex',{method:'POST',body,headers:input instanceof FormData?undefined:{'Content-Type':'application/json'},cache:'no-store'});
     const data=await res.json().catch(()=>({error:'storage_unavailable'}));
-    if(!res.ok)throw new Error(data.error||'storage_unavailable');return data as {ok:boolean;days?:number;trades?:number};
+    if(!res.ok)throw new Error(data.error||'storage_unavailable');return data as {ok:boolean;days?:number;trades?:number;matched?:number;updated?:number;unmatched?:number;conflicts?:number};
 }
 function KPI({label,value,hint,color}:{label:string;value:string;hint?:string;color?:string}){
     return <div className="bento-tile col-span-1 gap-2"><div className="bento-head">{label}</div><div className={cn('num text-xl font-bold tracking-tight break-words',color)}>{value}</div><p className="text-xs text-faint">{hint}</p></div>;
@@ -333,6 +334,95 @@ function SyncSettings({data,busy,run,reload,context}:{data:PortfolioOverview;bus
        </Panel>
     </>;
 }
+const tradeRatio=(value:number|null)=>value==null?'—':value.toFixed(2)+'×';
+const tradeWinRate=(value:number|null)=>value==null?'—':value.toFixed(1)+'%';
+const statsColumns=[{key:'count',label:'Closed'},{key:'winRate',label:'Win rate'},{key:'payoff',label:'Payoff'},{key:'profitFactor',label:'Profit factor'},{key:'netPnl',label:'Net realized P&L'}] as const;
+type StatsSortKey=typeof statsColumns[number]['key'];
+const statCell=(key:StatsSortKey,m:TradeStatsMetrics,currency:string)=>key==='count'?String(m.count):key==='winRate'?tradeWinRate(m.winRate):key==='netPnl'?flexMoney(m.netPnl,currency,true):tradeRatio(m[key]);
+function TradeStats({context,currency,onSettings,connected,busy,coverage,run}:{context:DetailContext;currency:string;onSettings:()=>void;connected:boolean;busy:boolean;coverage:PortfolioOverview['coverage'];run:(operation:()=>Promise<void>)=>void}){
+    const [period,setPeriod]=useState<PortfolioPeriod>('ALL'),[asset,setAsset]=useState<TradeStatsAsset>('all'),[symbol,setSymbol]=useState(''),[group,setGroup]=useState<TradeStatsGroup>('asset'),[mode,setMode]=useState<TradeStatsMode>('auto'),[detailKey,setDetailKey]=useState(''),[page,setPage]=useState(0);
+    const [sort,setSort]=useState<{key:StatsSortKey;desc:boolean}>({key:'count',desc:true});
+    const [refreshProgress,setRefreshProgress]=useState('');
+    const refreshHistory=()=>run(async()=>{
+        const from=coverage.from,to=coverage.to;
+        if(!from||!to||from>to||to>today||(Date.parse(to)-Date.parse(from))/86400000>4000)throw new Error('invalid_range');
+        let cursor=from,updated=0,unmatched=0,conflicts=0;
+        while(cursor<=to){
+            const end=addDays(cursor,364)<to?addDays(cursor,364):to;
+            setRefreshProgress('Refreshing trade fields '+cursor+' → '+end+'…');
+            const response=await apiPost({action:'refresh-trade-metadata',from:cursor,to:end});
+            updated+=response.updated??0;unmatched+=response.unmatched??0;conflicts+=response.conflicts??0;
+            cursor=addDays(end,1);if(cursor<=to)await new Promise(r=>setTimeout(r,6500));
+        }
+        setRefreshProgress('Metadata refreshed: '+updated+' executions updated, '+unmatched+' unmatched, '+conflicts+' conflicts. Financial balances and P&L preserved.');
+    });
+    const params=new URLSearchParams({view:'trade-stats',period,asset,symbol,group,mode,detail:detailKey,page:String(page)});
+    const detail=usePortfolioDetail<TradeStatsResult>(context,params);
+    const data=detail.data;
+    const resetDetail=()=>{setDetailKey('');setPage(0);};
+    const options=[...new Set([...(data?.symbols??[]),...(symbol?[symbol]:[])])];
+    const metrics=data?.summary;
+    const rows=useMemo(()=>[...(data?.breakdown??[])].sort((a,b)=>{
+        const x=a.metrics[sort.key],y=b.metrics[sort.key];
+        if(x===null||y===null)return x===y?a.label.localeCompare(b.label):x===null?1:-1;
+        return (sort.desc?y-x:x-y)||a.label.localeCompare(b.label);
+    }),[data,sort]);
+    const unit=data?.mode==='orders'?'order':'execution';
+    const approx=data?.mode==='executions';
+    const selectClass='rounded-lg border border-line bg-frame px-2.5 py-2 text-xs text-foreground';
+    return <>
+        <div className="page-head flex flex-wrap gap-3 items-center justify-between">
+            <div><h2 className="text-lg font-bold">Trade Stats</h2><p className="text-xs text-faint">Evaluate trade quality using IBKR realized P&L.</p></div>
+            <div className="flex flex-wrap gap-1.5 items-center">
+                {periods.map(p=><button key={p} className={cn('btn btn-ghost px-2 text-xs',period===p&&'bg-brand-soft text-brand-ink')} aria-pressed={period===p} onClick={()=>{setPeriod(p);resetDetail();}}>{p}</button>)}
+                <select className={selectClass} aria-label="Trade stats asset class" value={asset} onChange={e=>{setAsset(e.target.value as TradeStatsAsset);resetDetail();}}><option value="all">All assets</option><option value="stocks">Stocks / ETFs</option><option value="options">Options</option><option value="other">Other</option></select>
+                <select className={selectClass} aria-label="Trade stats symbol" value={symbol} onChange={e=>{setSymbol(e.target.value);resetDetail();}}><option value="">All symbols</option>{options.map(s=><option key={s} value={s}>{s}</option>)}</select>
+                <select className={selectClass} aria-label="Trade stats calculation mode" value={mode} onChange={e=>{setMode(e.target.value as TradeStatsMode);resetDetail();}}><option value="auto">Auto mode</option><option value="orders">Closing orders</option><option value="executions">Executions (legacy)</option></select>
+            </div>
+        </div>
+        {!data?<Panel title="Trade Stats"><DetailNotice error={detail.error} retry={detail.retry} label="Loading closed-trade statistics…"/></Panel>:<>
+            <div className={cn('rounded-lg border border-line p-3 text-xs flex flex-wrap gap-x-4 gap-y-1 items-center',approx||data.quality.partial?'text-warn bg-frame':'text-muted-foreground bg-brand-soft/30')}>
+                <strong>{approx?'Execution-level estimate (not an order win rate)':'Confirmed closing orders · per contract and side'}</strong>
+                <span>{data.from??'—'} → {data.to??'—'}</span>
+                <span>{data.quality.orderRecords} orders · {data.quality.executionRecords} realized executions</span>
+                {data.quality.truncated&&<span>History limited to the newest 10,000 execution rows.</span>}
+                {data.quality.partial&&<span>Incomplete coverage: {data.quality.missingOrder} missing order IDs · {data.quality.unknownClose} unknown open/close · {data.quality.missingPnl} missing or inconsistent P&L · {data.quality.unresolvedCorrections} unresolved corrections · {data.quality.skippedOrders} incomplete orders.</span>}
+                {(approx||data.quality.partial)&&<span>Legacy zero or missing P&L without closing evidence is excluded. For exact order results, enable IB Order ID, Open/Close Indicator, Notes/Codes and Realized PNL in Activity Flex, then refresh historical trade fields. <button className="underline" onClick={onSettings}>Sync settings</button>.</span>}
+                {(approx||data.quality.partial)&&connected&&coverage.from&&coverage.to&&<button className="btn btn-ghost text-xs text-brand-ink" disabled={busy} onClick={refreshHistory}>Refresh historical trade fields</button>}
+                {refreshProgress&&<span role="status">{refreshProgress}</span>}
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+                <KPI label={approx?'Observed win rate':'Win rate'} value={tradeWinRate(metrics!.winRate)} color="text-brand-ink" hint={metrics!.wins+' wins / '+metrics!.count+' closed '+unit+'s'}/>
+                <KPI label="Payoff ratio" value={tradeRatio(metrics!.payoff)} color="text-brand-ink" hint={flexMoney(metrics!.avgWin,currency,true)+' / '+flexMoney(metrics!.avgLoss==null?null:-metrics!.avgLoss,currency,true)+' avg. win / loss'}/>
+                <KPI label="Profit factor" value={tradeRatio(metrics!.profitFactor)} hint={metrics!.count?flexMoney(metrics!.grossProfit,currency,true)+' / '+flexMoney(-metrics!.grossLoss,currency,true):'No confirmed realized results'}/>
+                <KPI label="Expectancy" value={flexMoney(metrics!.expectancy,currency,true)} color={tone(metrics!.expectancy)} hint={'Per '+unit+' · Net realized P&L '+flexMoney(metrics!.netPnl,currency,true)}/>
+            </div>
+            <div className="grid gap-3 lg:grid-cols-2">
+                <Panel title="Outcome distribution" sub={metrics!.count+' counted '+unit+'s; break-even requires confirmed closing evidence.'}>
+                    {metrics!.count>0?<div className="flex h-3 rounded-full overflow-hidden bg-frame gap-px mb-4" role="img" aria-label="Winning, losing and break-even distribution">
+                        {([['Wins',metrics!.wins,'bg-up'],['Losses',metrics!.losses,'bg-down'],['Break-even',metrics!.breakEven,'bg-[var(--faint)]']] as const).map(([k,n,c])=>n>0&&<span key={k} className={c} style={{width:(100*n/metrics!.count)+'%'}} title={k+' '+n}/>)}
+                    </div>:<div className="h-3 rounded-full bg-frame mb-4"/>}
+                    <div className="grid grid-cols-3 gap-2">{([['Wins',metrics!.wins,'text-up'],['Losses',metrics!.losses,'text-down'],['Break-even',metrics!.breakEven,'text-faint']] as const).map(([k,n,c])=><div key={k} className="border-e border-line last:border-0"><div className="text-xs text-faint">{k}</div><div className={cn('num text-xl font-semibold',c)}>{n}</div><div className="text-xs text-faint">{tradeWinRate(metrics!.count?100*n/metrics!.count:null)}</div></div>)}</div>
+                </Panel>
+                <Panel title="Average win vs. loss" sub={'Base-currency realized P&L per winning or losing '+unit+'.'}>
+                    <div className="space-y-3">{([['Avg. winner',metrics!.avgWin,'bg-up','text-up'],['Avg. loser',metrics!.avgLoss,'bg-down','text-down']] as const).map(([k,n,bar,color],i)=><div key={k} className="flex flex-wrap items-center gap-2 text-xs"><span className="w-24 text-faint">{k}</span><div className="flex-1 min-w-12 h-2.5 rounded-full bg-frame overflow-hidden"><div className={cn('h-full rounded-full',bar)} style={{width:100*(n??0)/Math.max(metrics!.avgWin??0,metrics!.avgLoss??0,0.00001)+'%'}}/></div><b className={cn('num text-end min-w-16',color)}>{flexMoney(n==null?null:i===1?-n:n,currency,true)}</b></div>)}</div>
+                    <div className="border-t border-line mt-4 pt-2 text-xs text-faint flex flex-wrap justify-between gap-2"><span>Average win ÷ absolute average loss</span><b className="text-brand-ink">{tradeRatio(metrics!.payoff)}</b></div>
+                </Panel>
+            </div>
+            <Panel title="Performance breakdown" sub="Select a row to inspect the corresponding closed records." action={<select className={selectClass} aria-label="Trade stats group by" value={group} onChange={e=>{setGroup(e.target.value as TradeStatsGroup);resetDetail();}}><option value="asset">By asset class</option><option value="symbol">By symbol</option><option value="month">By month</option></select>}>
+                <div className="overflow-x-auto"><table className="w-full text-xs whitespace-nowrap min-w-[620px]"><thead className="border-b border-line text-faint"><tr><th className="py-2 px-2 text-start font-medium">{group==='asset'?'Asset class':group==='symbol'?'Underlying':'Month'}</th><th aria-sort={sort.key==='count'?(sort.desc?'descending':'ascending'):'none'} className="p-2 text-end font-medium"><button className="inline-flex items-center gap-1" onClick={()=>setSort({key:'count',desc:sort.key==='count'?!sort.desc:true})}>Closed {sort.key==='count'?(sort.desc?<ArrowDown className="size-3"/>:<ArrowUp className="size-3"/>):<ArrowUpDown className="size-3"/>}</button></th><th className="p-2 text-end font-medium">W / L / BE</th>{statsColumns.slice(1).map(({key,label})=><th key={key} aria-sort={sort.key===key?(sort.desc?'descending':'ascending'):'none'} className="p-2 text-end font-medium"><button className="inline-flex items-center gap-1" onClick={()=>setSort({key,desc:sort.key===key?!sort.desc:true})}>{label} {sort.key===key?(sort.desc?<ArrowDown className="size-3"/>:<ArrowUp className="size-3"/>):<ArrowUpDown className="size-3"/>}</button></th>)}</tr></thead>
+                    <tbody>{rows.map(row=><tr key={row.key} className={cn('border-b border-line',detailKey===row.key&&'bg-brand-soft/30')}><td className="p-2"><button className="text-brand-ink font-semibold text-start hover:underline" aria-expanded={detailKey===row.key} onClick={()=>{setDetailKey(detailKey===row.key?'':row.key);setPage(0);}}>{row.label}</button></td><td className="num p-2 text-end">{row.metrics.count}</td><td className="num p-2 text-end">{row.metrics.wins} / {row.metrics.losses} / {row.metrics.breakEven}</td>{statsColumns.slice(1).map(({key})=><td key={key} className={cn('num p-2 text-end',key==='netPnl'&&tone(row.metrics.netPnl))}>{statCell(key,row.metrics,currency)}</td>)}</tr>)}
+                    <tr className="font-semibold"><td className="p-2">ALL</td><td className="num p-2 text-end">{metrics!.count}</td><td className="num p-2 text-end">{metrics!.wins} / {metrics!.losses} / {metrics!.breakEven}</td>{statsColumns.slice(1).map(({key})=><td key={key} className={cn('num p-2 text-end',key==='netPnl'&&tone(metrics!.netPnl))}>{statCell(key,metrics!,currency)}</td>)}</tr></tbody></table></div>
+                {!rows.length&&<p className="py-3 text-center text-xs text-faint">No verified closed records for these filters.</p>}
+            </Panel>
+            {data.detail&&<Panel title={'Closed '+unit+'s · '+data.detail.label} sub={data.detail.total+' records'} action={<button className="btn btn-ghost text-xs" onClick={resetDetail}>Close details</button>}>
+                <div className="overflow-x-auto"><table className="w-full text-xs whitespace-nowrap"><thead className="border-b border-line text-faint"><tr>{['Close date','Instrument','Underlying','Side','Fills','Realized P&L'].map((h,i)=><th key={h} className={cn('p-2 font-medium',i>=4?'text-end':'text-start')}>{h}</th>)}</tr></thead><tbody>{data.detail.rows.map((r,i)=><tr key={r.date+':'+r.symbol+':'+i} className="border-b border-line"><td className="p-2">{r.date}</td><td className="p-2 font-semibold">{r.symbol}</td><td className="p-2">{r.underlying}</td><td className="p-2">{r.side}</td><td className="p-2 text-end num">{r.fills}</td><td className={cn('p-2 text-end num',tone(r.pnl))}>{flexMoney(r.pnl,currency,true)}</td></tr>)}</tbody></table></div>
+                <div className="flex items-center justify-between gap-2 mt-2"><button className="btn btn-ghost text-xs" disabled={data.detail.page===0} onClick={()=>setPage(data.detail!.page-1)}>Previous</button><span className="text-xs text-faint">{data.detail.page+1} / {Math.max(1,Math.ceil(data.detail.total/50))}</span><button className="btn btn-ghost text-xs" disabled={(data.detail.page+1)*50>=data.detail.total} onClick={()=>setPage(data.detail!.page+1)}>Next</button></div>
+            </Panel>}
+            <div className="rounded-lg border border-line bg-brand-soft/30 p-3 text-xs text-muted-foreground"><strong className="text-brand-ink">Calculation scope</strong> · Realized P&L from Activity Flex, net of broker-reported commissions (not deducted twice). Open positions, mark-to-market, dividends, deposits and withdrawals are excluded. Confirmed order stats group split fills by IB order ID, contract and side; they do not estimate multi-leg strategy P&L or full holding-period round trips.</div>
+        </>}
+    </>;
+}
 function Attribution({context,currency}:{context:DetailContext;currency:string}){
     const detail=usePortfolioDetail<PortfolioAttribution>(context,new URLSearchParams({view:'attribution'}));
     const data=detail.data;
@@ -383,6 +473,7 @@ export default function PortfolioDashboard(){
        </>}
        {data&&view==='calendar'&&<Calendar summaryDays={data.days} context={context} currency={currency} busy={busy} onSync={data.connected?date=>run(async()=>{await apiPost({action:'sync',kind:'activity',from:date,to:date});}):undefined} onTrades={date=>{setTradeDate(date);setView('trades');}}/>}
        {data&&view==='trades'&&<TradeTable context={context} currency={currency} date={tradeDate} setDate={setTradeDate}/>}
+       {data&&view==='trade-stats'&&<TradeStats context={context} currency={currency} onSettings={()=>setView('settings')} connected={data.connected} busy={busy} coverage={data.coverage} run={run}/>}
        {data&&view==='attribution'&&<Attribution context={context} currency={currency}/>}
        {data&&view==='settings'&&<SyncSettings data={data} busy={busy} run={run} reload={load} context={context}/>}
     </>;

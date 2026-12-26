@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { NextRequest } from 'next/server';
-const mocks=vi.hoisted(()=>({session:vi.fn(),limit:vi.fn(),snapshot:vi.fn(),stock:vi.fn(),save:vi.fn(),run:vi.fn(),disconnect:vi.fn(),ensureIndexes:vi.fn(),benchmark:vi.fn()}));
+const mocks=vi.hoisted(()=>({session:vi.fn(),limit:vi.fn(),snapshot:vi.fn(),stock:vi.fn(),save:vi.fn(),run:vi.fn(),disconnect:vi.fn(),refreshTradeMetadata:vi.fn(),ensureIndexes:vi.fn(),benchmark:vi.fn()}));
 vi.mock('@/lib/better-auth/auth',()=>({readAuthoritativeSession:mocks.session}));
 vi.mock('@/lib/rate-limit',()=>({isRateLimited:mocks.limit}));
 vi.mock('@/lib/services/ibkr-flex',()=>({getFlexService:async()=>mocks,getPortfolioBenchmark:mocks.benchmark}));
@@ -27,6 +27,16 @@ describe('private IBKR Flex endpoint contract',()=>{
         mocks.session.mockResolvedValue(null);
         expect((await GET(new NextRequest('https://openstock.test/api/ibkr-flex?view=trades'))).status).toBe(401);
     });
+    it('returns owner-scoped on-demand trade statistics and skips benchmark calls',async()=>{
+        mocks.snapshot.mockResolvedValue({currency:'USD',coverage:{from:'2026-12-23',to:'2026-12-23'},trades:[],tradesTruncated:false});
+        const r=await GET(new NextRequest('https://openstock.test/api/ibkr-flex?view=trade-stats&period=ALL'));
+        expect(r.status).toBe(200);
+        expect(await r.json()).toMatchObject({mode:'executions',summary:{count:0,netPnl:null},breakdown:[]});
+        expect(mocks.snapshot).toHaveBeenCalledWith('owner1');expect(mocks.benchmark).not.toHaveBeenCalled();
+        expect((await GET(new NextRequest('https://openstock.test/api/ibkr-flex?view=trade-stats&mode=unknown'))).status).toBe(400);
+        mocks.session.mockResolvedValue(null);
+        expect((await GET(new NextRequest('https://openstock.test/api/ibkr-flex?view=trade-stats'))).status).toBe(401);
+    });
     it('returns only the allow-listed on-demand benchmark and preserves owner scope',async()=>{
         const series=[{date:'2026-12-23',adjustedClose:500}];
         mocks.benchmark.mockResolvedValue(series);
@@ -44,6 +54,16 @@ describe('private IBKR Flex endpoint contract',()=>{
         expect(await unavailable.json()).toEqual({ticker:'SPY',benchmark:null});
         mocks.session.mockResolvedValue(null);
         expect((await GET(new NextRequest('https://openstock.test/api/ibkr-flex?view=benchmark&ticker=QQQ'))).status).toBe(401);
+    });
+    it('refreshes only owner-scoped trade metadata with validated date range and same-origin checks',async()=>{
+        mocks.refreshTradeMetadata.mockResolvedValue({matched:2,updated:2,unmatched:0,conflicts:0});
+        const action={action:'refresh-trade-metadata',from:'2026-12-01',to:'2026-12-23',userId:'victim'};
+        expect((await POST(req(action,{Origin:'https://example.invalid','Sec-Fetch-Site':'cross-site'}))).status).toBe(403);
+        expect(mocks.refreshTradeMetadata).not.toHaveBeenCalled();
+        const response=await POST(req(action));expect(response.status).toBe(200);
+        expect(await response.json()).toEqual({ok:true,matched:2,updated:2,unmatched:0,conflicts:0});
+        expect(mocks.refreshTradeMetadata).toHaveBeenCalledWith('owner1',{from:'2026-12-01',to:'2026-12-23'});
+        expect((await POST(req({action:'refresh-trade-metadata'}))).status).toBe(400);
     });
     it('rejects cross-origin POST and rejects attempts to override identity',async()=>{const bad=await POST(req({action:'disconnect'},{Origin:'https://example.invalid','Sec-Fetch-Site':'cross-site'}));expect(bad.status).toBe(403);expect(mocks.disconnect).not.toHaveBeenCalled();const good=await POST(req({action:'disconnect',userId:'victim'}));expect(good.status).toBe(200);expect(mocks.disconnect).toHaveBeenCalledWith('owner1');});
     it('validates settings and returns no token',async()=>{expect((await POST(req({action:'save',token:'https://secret',activityQueryId:'1',dailyEnabled:true,confirmationEnabled:false}))).status).toBe(400);const response=await POST(req({action:'save',token:'123456789',activityQueryId:'12',dailyEnabled:true,confirmationEnabled:false}));expect(response.status).toBe(200);expect(await response.json()).toEqual({ok:true});});

@@ -150,6 +150,36 @@ describe('Portfolio UI and stock-detail extension',()=>{
             expect(screen.queryByRole('tooltip')).toBeNull();
         }finally{data.benchmark=original;}
     });
+    it('loads trade statistics only on selection; filters by asset and symbol, sorts, and drills into grouped orders',async()=>{
+        const original=data.trades;
+        data.trades=[{...executions[0],realizedBase:120,orderId:'winner',openClose:'close'},{...executions[1],realizedBase:-20,orderId:'winner',openClose:'close'},{...executions[2],realizedBase:-50,orderId:'loser',openClose:'close',asset:'OPT',symbol:'AMAT PUT',conid:'option'},{...executions[3],realizedBase:0,orderId:'be',openClose:'close'},{...executions[4],realizedBase:0,openClose:'open',orderId:'open'}];
+        try{
+            render(<PortfolioDashboard/>);
+            await screen.findByText('Net asset value');
+            expect(requestedViews()).toEqual(['overview']);
+            fireEvent.click(screen.getByRole('button',{name:'Trade Stats'}));
+            await screen.findByText('Win rate',{selector:'.bento-head'});
+            expect(screen.getAllByText('33.3%').length).toBeGreaterThan(0);
+            expect(screen.getAllByText('2.00×').length).toBeGreaterThan(0);
+            expect(requestedViews()).toEqual(['overview','trade-stats']);
+            fireEvent.click(screen.getByRole('button',{name:'Stocks / ETFs'}));
+            await screen.findByText('Closed orders · Stocks / ETFs');
+            expect(screen.getAllByText('+$100.00',{selector:'td'}).length).toBeGreaterThan(0);
+            fireEvent.click(screen.getByRole('button',{name:'Close details'}));
+            await screen.findByRole('button',{name:'Stocks / ETFs'});
+            fireEvent.change(screen.getByRole('combobox',{name:'Trade stats asset class'}),{target:{value:'options'}});
+            await screen.findByRole('button',{name:'Options'});
+            expect(screen.getAllByText('-$50.00').length).toBeGreaterThan(0);
+            fireEvent.change(screen.getByRole('combobox',{name:'Trade stats group by'}),{target:{value:'symbol'}});
+            await screen.findByRole('button',{name:'AMAT'});
+            const table=screen.getByRole('table');
+            fireEvent.click(within(table).getByRole('button',{name:'Win rate'}));
+            expect(within(table).getByRole('button',{name:'Win rate'}).closest('th')?.getAttribute('aria-sort')).toBe('descending');
+            fireEvent.change(screen.getByRole('combobox',{name:'Trade stats calculation mode'}),{target:{value:'executions'}});
+            await screen.findByText('Execution-level estimate (not an order win rate)');
+            expect(screen.getByText('Observed win rate')).toBeTruthy();
+        }finally{data.trades=original;}
+    });
     it('loads only the compact overview initially, loads details after tab selection, and reuses the in-memory section',async()=>{
         render(<PortfolioDashboard/>);
         await screen.findByText('Net asset value');
