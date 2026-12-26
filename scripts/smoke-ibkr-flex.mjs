@@ -29,8 +29,18 @@ try{
     const response=await fetch(origin+'/api/ibkr-flex',{headers:ownerHeaders});assert.equal(response.status,200);const snapshot=await response.json();
     assert.equal(snapshot.days[0].pnl,325);assert.equal(snapshot.days[0].externalFlow,400);assert.equal(snapshot.trades.length,1);assert.equal(snapshot.positions[0].quantity,10);
     assert(!JSON.stringify(snapshot).includes('UFIXTURE0001'));
+    const readView=async query=>{const r=await fetch(origin+'/api/ibkr-flex?'+query,{headers:ownerHeaders});assert.equal(r.status,200);assert.equal(r.headers.get('cache-control'),'private, no-store');return r.json();};
+    const summary=await readView('view=overview');assert.equal(summary.days[0][5],325);assert.equal(summary.days[0][4],400);assert(!('trades' in summary));assert(!('logs' in summary));assert(!('securityPnl' in summary));
+    const calendar=await readView('view=calendar&month=2026-12');assert.equal(calendar.days[0].pnl,325);assert(Array.isArray(calendar.days[0].attribution));
+    assert.deepEqual((await readView('view=calendar&month=2026-11')).days,[]);
+    const executions=await readView('view=trades&q=AMAT');assert.equal(executions.total,1);assert.equal(executions.trades[0].symbol,'AMAT');
+    assert.equal((await readView('view=trades&q=missing')).total,0);
+    assert(Array.isArray((await readView('view=attribution')).securityPnl));
+    assert(Array.isArray((await readView('view=settings')).logs));
+    assert.equal((await fetch(origin+'/api/ibkr-flex?view=trades')).status,401);
+    assert.equal((await fetch(origin+'/api/ibkr-flex?view=calendar&month=wrong',{headers:ownerHeaders})).status,400);
     const one=await fetch(origin+'/api/ibkr-flex?symbol=AMAT',{headers:ownerHeaders});assert.equal(one.status,200);assert.equal((await one.json()).costPrice,280);
     const page=await fetch(origin+'/portfolio',{headers:ownerHeaders,redirect:'manual'});assert.equal(page.status,200);assert((await page.text()).includes('Portfolio'));
-    console.log('PASS: actual production build, signed-out rejection, isolated login, XML upload twice, cash-flow-adjusted P&L, dedup, stock cost summary, /portfolio page.');
+    console.log('PASS: actual production build, signed-out rejection, isolated login, XML upload twice, cash-flow-adjusted P&L, dedup, stock cost summary, lazy view contracts and /portfolio page.');
 } catch(error){console.error(String(error));console.error(tail.replace(/mongodb:\/\/[^\s]+/g,'mongodb://[redacted]'));process.exitCode=1;}
 finally{server.kill('SIGTERM');if(server.exitCode===null)await Promise.race([once(server,'exit'),sleep(3000)]);if(server.exitCode===null)server.kill('SIGKILL');await mongo.stop();}

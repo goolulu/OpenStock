@@ -4,6 +4,7 @@ import { getFlexService, getPortfolioBenchmark } from '@/lib/services/ibkr-flex'
 import { FLEX_MAX_BYTES, FlexError, validateFlexSettings, validateRange } from '@/lib/ibkr-flex-core';
 import { normalizeSymbol } from '@/lib/watchlist-lists';
 import { isRateLimited } from '@/lib/rate-limit';
+import { packPortfolioOverview, parsePortfolioDetailQuery, portfolioDetail } from '@/lib/portfolio-views';
 
 export const runtime='nodejs';
 export const dynamic='force-dynamic';
@@ -37,9 +38,16 @@ export async function GET(request:NextRequest){
     const user=(await readAuthoritativeSession(request.headers))?.user;if(!user)return json({error:'unauthorized'},401);
     try{
         if(await isRateLimited('ibkr-flex-read:'+user.id,60,60))return json({error:'rate_limited'},429);
-        const svc=await getFlexService();const raw=request.nextUrl.searchParams.get('symbol');
+        const params=request.nextUrl.searchParams,raw=params.get('symbol'),view=params.get('view');
+        if(raw!==null&&view!==null)return json({error:'invalid_view'},400);
+        const detail=view!==null&&view!=='overview'?parsePortfolioDetailQuery(params):null;
+        if(view!==null&&view!=='overview'&&!detail)return json({error:'invalid_view'},400);
+        const svc=await getFlexService();
         if(raw!==null){const symbol=normalizeSymbol(raw);if(!symbol)return json({error:'invalid_symbol'},400);return json(await svc.stock(user.id,symbol));}
-        const snapshot=await svc.snapshot(user.id);const benchmark=await getPortfolioBenchmark(snapshot);return json({...snapshot,benchmark});
+        const snapshot=await svc.snapshot(user.id);
+        if(detail)return json(portfolioDetail(snapshot,detail));
+        const benchmark=await getPortfolioBenchmark(snapshot);
+        return json(view==='overview'?packPortfolioOverview({...snapshot,benchmark}):{...snapshot,benchmark});
     }catch(e){return safeError(e);}
 }
 export async function POST(request:NextRequest){

@@ -4,7 +4,8 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { ArrowLeftRight, CalendarDays, ChevronLeft, ChevronRight, RefreshCw, Settings2, Wallet } from 'lucide-react';
 import Panel from '@/components/Panel';
-import type { FlexAttribution, FlexDailyResult, FlexKind, FlexPosition, FlexTrade, PortfolioSnapshot } from '@/lib/ibkr-flex-core';
+import type { FlexAttribution, FlexDailyResult, FlexKind, FlexPosition } from '@/lib/ibkr-flex-core';
+import { unpackPortfolioOverview, PORTFOLIO_TRADE_PAGE_SIZE, type PortfolioOverview, type PortfolioOverviewWire, type PortfolioCalendar, type PortfolioTrades, type PortfolioAttribution, type PortfolioSettingsLog } from '@/lib/portfolio-views';
 import { addDays, benchmarkSeries, brokerPeriodSummary, calendarWeeks, dailyTotals, periodDays, periods, shiftMonth, type PortfolioPeriod } from '@/lib/portfolio-math';
 import { cn } from '@/lib/utils';
 
@@ -26,7 +27,39 @@ const today=new Date().toISOString().slice(0,10);
 type View='overview'|'calendar'|'trades'|'attribution'|'settings';
 const views: {key:View;label:string}[]=[{key:'overview',label:'Overview'},{key:'calendar',label:'Daily P&L'},{key:'trades',label:'Trades'},{key:'attribution',label:'Attribution'},{key:'settings',label:'Sync settings'}];
 
-async function apiGet(){const res=await fetch('/api/ibkr-flex',{cache:'no-store'});const data=await res.json();if(!res.ok)throw new Error(data.error||'storage_unavailable');return data as PortfolioSnapshot;}
+async function apiGet<T>(params:URLSearchParams,signal?:AbortSignal):Promise<T>{
+    const res=await fetch('/api/ibkr-flex?'+params,{cache:'no-store',signal});
+    const data=await res.json();if(!res.ok)throw new Error(data.error||'storage_unavailable');return data as T;
+}
+async function getOverview(signal?:AbortSignal){
+    return unpackPortfolioOverview(await apiGet<PortfolioOverviewWire>(new URLSearchParams({view:'overview'}),signal));
+}
+// Per-mounted-page memory only: private responses are never placed in localStorage or shared caches.
+type DetailCache=Map<string,unknown>;
+type DetailContext={cache:DetailCache;revision:number};
+function usePortfolioDetail<T>(context:DetailContext,params:URLSearchParams){
+    const query=params.toString(),key=context.revision+':'+query,cache=context.cache;
+    const [result,setResult]=useState<{key:string;data?:T;error?:string}>();
+    const [attempt,setAttempt]=useState(0);
+    const cached=cache.get(key) as T|undefined;
+    useEffect(()=>{
+        if(cache.has(key))return;
+        const controller=new AbortController();
+        let active=true;
+        void apiGet<T>(new URLSearchParams(query),controller.signal).then(data=>{
+            if(active){if(cache.size>=64)cache.delete(cache.keys().next().value!);cache.set(key,data);setResult({key,data});}
+        }).catch(error=>{if(active)setResult({key,error:error instanceof Error?error.message:'storage_unavailable'});});
+        return()=>{active=false;controller.abort();};
+    },[key,query,cache,attempt]);
+    const current=result?.key===key?result:undefined;
+    return {data:cached??current?.data,error:current?.error,retry:()=>{setResult(undefined);setAttempt(n=>n+1);}};
+}
+function DetailNotice({error,retry,label='Loading details…'}:{error?:string;retry:()=>void;label?:string}){
+    return <div role={error?'alert':'status'} className="py-6 text-center text-sm text-faint">
+        {error?(errText[error]??'Unable to load details.'):label}
+        {error&&<button className="btn btn-ghost ms-2" onClick={retry}>Retry</button>}
+    </div>;
+}
 async function apiPost(input:Record<string,unknown>|FormData){
     const body=input instanceof FormData?input:JSON.stringify(input);
     const res=await fetch('/api/ibkr-flex',{method:'POST',body,headers:input instanceof FormData?undefined:{'Content-Type':'application/json'},cache:'no-store'});
@@ -36,7 +69,7 @@ async function apiPost(input:Record<string,unknown>|FormData){
 function KPI({label,value,hint,color}:{label:string;value:string;hint?:string;color?:string}){
     return <div className="bento-tile gap-2"><div className="bento-head">{label}</div><div className={cn('num text-xl font-bold tracking-tight break-words',color)}>{value}</div><p className="text-xs text-faint">{hint}</p></div>;
 }
-function PerfChart({days,data,period,setPeriod,currency}:{days:FlexDailyResult[];data:PortfolioSnapshot;period:PortfolioPeriod;setPeriod:(p:PortfolioPeriod)=>void;currency:string}){
+function PerfChart({days,data,period,setPeriod,currency}:{days:FlexDailyResult[];data:PortfolioOverview;period:PortfolioPeriod;setPeriod:(p:PortfolioPeriod)=>void;currency:string}){
     const [mode,setMode]=useState<'return'|'nav'|'flows'>('return');
     const stats=dailyTotals(days),broker=brokerPeriodSummary(data,days,period==='ALL');
     const comparableDailyPath=!broker||broker.from===days[0]?.date;
@@ -94,11 +127,13 @@ function Contribution({rows,currency,partial,title='P&L contribution',limit=100}
         <p className="text-xs text-faint mt-3">Unallocated cash/FX/fees reconcile differences; no double-counting dividends already included in IBKR totals.</p>
     </Panel>;
 }
-function Calendar({days,currency,onTrades,onSync,busy}:{days:FlexDailyResult[];currency:string;onTrades:(date:string)=>void;onSync?:(date:string)=>void;busy:boolean}){
-    const last=days.at(-1)?.date??today, [requestedMonth,setMonth]=useState<string>(),month=requestedMonth??last.slice(0,7),[chosen,setChosen]=useState<string>();
-    const monthDays=days.filter(d=>d.date.startsWith(month));const selected=chosen&&chosen.startsWith(month)?chosen:monthDays.at(-1)?.date;
-    const selectedDay=days.find(d=>d.date===selected);const [display,setDisplay]=useState<'amount'|'return'>('amount');
-    const map=new Map(days.map(d=>[d.date,d]));const totals=dailyTotals(monthDays);
+function Calendar({summaryDays,currency,onTrades,onSync,busy,context}:{summaryDays:FlexDailyResult[];currency:string;onTrades:(date:string)=>void;onSync?:(date:string)=>void;busy:boolean;context:DetailContext}){
+    const last=summaryDays.at(-1)?.date??today, [requestedMonth,setMonth]=useState<string>(),month=requestedMonth??last.slice(0,7),[chosen,setChosen]=useState<string>();
+    const detail=usePortfolioDetail<PortfolioCalendar>(context,new URLSearchParams({view:'calendar',month}));
+    const monthDays=detail.data?.days??summaryDays.filter(d=>d.date.startsWith(month));
+    const selected=chosen&&chosen.startsWith(month)?chosen:monthDays.at(-1)?.date;
+    const selectedDay=monthDays.find(d=>d.date===selected);const [display,setDisplay]=useState<'amount'|'return'>('amount');
+    const map=new Map(monthDays.map(d=>[d.date,d]));const totals=dailyTotals(monthDays);
     return <>
       <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
         <KPI label="Monthly P&L" value={flexMoney(totals.pnl,currency,true)} color={tone(totals.pnl)} hint={totals.complete?'Confirmed report dates':'Available data only'}/>
@@ -133,20 +168,24 @@ function Calendar({days,currency,onTrades,onSync,busy}:{days:FlexDailyResult[];c
             <button onClick={()=>onTrades(selectedDay.date)} className="btn btn-ghost mt-3 w-full text-brand-ink">View trades for this date →</button>
           </>:<p className="text-sm text-faint py-4">No confirmed daily data on this date.</p>}
           {selected&&onSync&&selected<=today&&<button className="btn btn-ghost mt-2 w-full text-brand-ink" disabled={busy} onClick={()=>onSync(selected)}>Fetch this report date</button>}
-        </Panel>{selectedDay&&<Contribution rows={selectedDay.attribution} currency={currency} partial={!selectedDay.attribution.length} title="Daily attribution"/>}</div>
+        </Panel>{selectedDay&&(detail.data?<Contribution rows={selectedDay.attribution} currency={currency} partial={!selectedDay.attribution.length} title="Daily attribution"/>:<Panel title="Daily attribution"><DetailNotice error={detail.error} retry={detail.retry} label="Loading daily attribution…"/></Panel>)}</div>
       </div>
     </>;
 }
-function TradeTable({trades,currency,date,setDate,truncated}:{trades:FlexTrade[];currency:string;date:string;setDate:(v:string)=>void;truncated:boolean}){
-    const [search,setSearch]=useState(''),[page,setPage]=useState(0);
-    const filtered=trades.filter(t=>(!date||date===t.date)&&(!search||t.symbol.includes(search.toUpperCase())||t.underlying.includes(search.toUpperCase())));
-    const count=50,pages=Math.max(1,Math.ceil(filtered.length/count)),current=Math.min(page,pages-1);
-    return <Panel title="Trade history" sub="Flex executions; daily activity supersedes confirmations" action={<div className="flex flex-wrap gap-2"><input aria-label="Filter symbol" className="rounded-md border border-line bg-frame p-2 text-xs w-36" placeholder="Symbol" value={search} onChange={e=>{setSearch(e.target.value);setPage(0);}}/><input type="date" aria-label="Filter date" className="rounded-md border border-line bg-frame p-2 text-xs" value={date} onChange={e=>{setDate(e.target.value);setPage(0);}}/>{date&&<button className="btn btn-ghost text-xs" onClick={()=>{setDate('');setPage(0);}}>Clear</button>}</div>}>
-      <div className="overflow-x-auto"><table className="w-full text-xs"><thead className="text-faint border-b border-line"><tr>{['Date / time','Symbol','Side','Qty','Fill price','Commission','Realized P&L','Source'].map(s=><th key={s} className="p-2 font-medium text-start whitespace-nowrap">{s}</th>)}</tr></thead><tbody>{filtered.slice(current*count,(current+1)*count).map((t,i)=><tr key={t.date+t.key+i} className="border-b border-line"><td className="num p-2 whitespace-nowrap">{t.date}<br/><span className="text-faint">{t.time}</span></td><td className="p-2">{t.appSymbol?<Link className="text-brand-ink" href={'/stocks/'+encodeURIComponent(t.appSymbol)}>{t.symbol}</Link>:t.symbol}<span className="block text-faint">{t.asset}</span></td><td className={cn('p-2 font-semibold',t.side==='BUY'?'text-up':'text-down')}>{t.side}</td><td className="num p-2">{qty(t.quantity)}</td><td className="num p-2">{flexMoney(t.price,t.currency)}</td><td className="num p-2">{flexMoney(t.commission,t.commissionCurrency)}</td><td className={cn('num p-2',tone(t.realizedBase))}>{flexMoney(t.realizedBase,currency,true)}</td><td className="text-xs text-faint p-2">{t.source}</td></tr>)}</tbody></table></div>
-      {!filtered.length&&<p className="text-faint text-sm text-center py-5">No matching executions.</p>}<div className="flex justify-between items-center mt-3 text-xs text-faint"><span>{filtered.length} trades{truncated?' · limited to newest 10,000':''}</span><div className="flex gap-2"><button className="btn btn-ghost px-2" disabled={current===0} onClick={()=>setPage(current-1)}>‹</button><span>{current+1} / {pages}</span><button className="btn btn-ghost px-2" disabled={current===pages-1} onClick={()=>setPage(current+1)}>›</button></div></div>
+function TradeTable({currency,date,setDate,context}:{currency:string;date:string;setDate:(v:string)=>void;context:DetailContext}){
+    const [search,setSearch]=useState(''),[querySearch,setQuerySearch]=useState(''),[page,setPage]=useState(0);
+    useEffect(()=>{if(search.trim()===querySearch)return;const timer=setTimeout(()=>{setQuerySearch(search.trim());setPage(0);},250);return()=>clearTimeout(timer);},[search,querySearch]);
+    const detail=usePortfolioDetail<PortfolioTrades>(context,new URLSearchParams({view:'trades',page:String(page),date,q:querySearch}));
+    const trades=detail.data?.trades??[],total=detail.data?.total??0;
+    const pages=Math.max(1,Math.ceil(total/PORTFOLIO_TRADE_PAGE_SIZE)),current=detail.data?.page??page;
+    return <Panel title="Trade history" sub="Flex executions; daily activity supersedes confirmations" action={<div className="flex flex-wrap gap-2"><input aria-label="Filter symbol" className="rounded-md border border-line bg-frame p-2 text-xs w-36" placeholder="Symbol" value={search} maxLength={80} onChange={e=>setSearch(e.target.value)}/><input type="date" aria-label="Filter date" className="rounded-md border border-line bg-frame p-2 text-xs" value={date} onChange={e=>{setDate(e.target.value);setPage(0);}}/>{date&&<button className="btn btn-ghost text-xs" onClick={()=>{setDate('');setPage(0);}}>Clear</button>}</div>}>
+      <div className="overflow-x-auto"><table className="w-full text-xs"><thead className="text-faint border-b border-line"><tr>{['Date / time','Symbol','Side','Qty','Fill price','Commission','Realized P&L','Source'].map(s=><th key={s} className="p-2 font-medium text-start whitespace-nowrap">{s}</th>)}</tr></thead><tbody>{trades.map((t,i)=><tr key={t.date+t.key+i} className="border-b border-line"><td className="num p-2 whitespace-nowrap">{t.date}<br/><span className="text-faint">{t.time}</span></td><td className="p-2">{t.appSymbol?<Link className="text-brand-ink" href={'/stocks/'+encodeURIComponent(t.appSymbol)}>{t.symbol}</Link>:t.symbol}<span className="block text-faint">{t.asset}</span></td><td className={cn('p-2 font-semibold',t.side==='BUY'?'text-up':'text-down')}>{t.side}</td><td className="num p-2">{qty(t.quantity)}</td><td className="num p-2">{flexMoney(t.price,t.currency)}</td><td className="num p-2">{flexMoney(t.commission,t.commissionCurrency)}</td><td className={cn('num p-2',tone(t.realizedBase))}>{flexMoney(t.realizedBase,currency,true)}</td><td className="text-xs text-faint p-2">{t.source}</td></tr>)}</tbody></table></div>
+      {!detail.data?<DetailNotice error={detail.error} retry={detail.retry} label="Loading trades…"/>:<>{!trades.length&&<p className="text-faint text-sm text-center py-5">No matching executions.</p>}<div className="flex justify-between items-center mt-3 text-xs text-faint"><span>{total} trades{detail.data.tradesTruncated?' · limited to newest 10,000':''}</span><div className="flex gap-2"><button aria-label="Previous trade page" className="btn btn-ghost px-2" disabled={current===0} onClick={()=>setPage(current-1)}>‹</button><span>{current+1} / {pages}</span><button aria-label="Next trade page" className="btn btn-ghost px-2" disabled={current>=pages-1} onClick={()=>setPage(current+1)}>›</button></div></div></>}
     </Panel>;
 }
-function SyncSettings({data,busy,run,reload}:{data:PortfolioSnapshot;busy:boolean;run:(operation:()=>Promise<void>)=>void;reload:()=>Promise<void>}){
+function SyncSettings({data,busy,run,reload,context}:{data:PortfolioOverview;busy:boolean;run:(operation:()=>Promise<void>)=>void;reload:()=>Promise<void>;context:DetailContext}){
+    const detail=usePortfolioDetail<PortfolioSettingsLog>(context,new URLSearchParams({view:'settings'}));
+    const logs=detail.data?.logs??[];
     const tokenRef=useRef<HTMLInputElement>(null), fileRef=useRef<HTMLInputElement>(null);
     const [activity,setActivity]=useState(data.settings.activityQueryId),[confirmation,setConfirmation]=useState(data.settings.confirmationQueryId),[expiry,setExpiry]=useState(data.settings.expiresOn),[daily,setDaily]=useState(data.settings.dailyEnabled),[intraday,setIntraday]=useState(data.settings.confirmationEnabled);
     const [from,setFrom]=useState(addDays(today,-365)),[to,setTo]=useState(addDays(today,-1)),[kind,setKind]=useState<FlexKind>('activity'),[progress,setProgress]=useState('');
@@ -176,14 +215,23 @@ function SyncSettings({data,busy,run,reload}:{data:PortfolioSnapshot;busy:boolea
         </div>
        </Panel></div>
        <Panel title="Synchronization log" sub={'Coverage: '+(data.coverage.from??'—')+' → '+(data.coverage.to??'—')}>
-         <div className="overflow-x-auto"><table className="w-full text-xs"><thead className="text-faint"><tr>{['Run time','Report date','Report','Status','Days','Trades'].map(s=><th key={s} className="p-2 text-start font-medium">{s}</th>)}</tr></thead><tbody>{data.logs.map((l,i)=><tr key={l.at+i} className="border-t border-line"><td className="p-2">{new Date(l.at).toLocaleString()}</td><td className="p-2">{l.date??'—'}</td><td className="p-2">{l.kind}</td><td className={cn('p-2',l.status==='ok'?'text-up':'text-warn')}>{l.status==='ok'?'Success':errText[l.error??'']??'Error'}</td><td className="p-2">{l.days??'—'}</td><td className="p-2">{l.trades??'—'}</td></tr>)}</tbody></table></div>{!data.logs.length&&<p className="text-faint text-sm py-4">No synchronization history yet.</p>}
+         <div className="overflow-x-auto"><table className="w-full text-xs"><thead className="text-faint"><tr>{['Run time','Report date','Report','Status','Days','Trades'].map(s=><th key={s} className="p-2 text-start font-medium">{s}</th>)}</tr></thead><tbody>{logs.map((l,i)=><tr key={l.at+i} className="border-t border-line"><td className="p-2">{new Date(l.at).toLocaleString()}</td><td className="p-2">{l.date??'—'}</td><td className="p-2">{l.kind}</td><td className={cn('p-2',l.status==='ok'?'text-up':'text-warn')}>{l.status==='ok'?'Success':errText[l.error??'']??'Error'}</td><td className="p-2">{l.days??'—'}</td><td className="p-2">{l.trades??'—'}</td></tr>)}</tbody></table></div>{!detail.data?<DetailNotice error={detail.error} retry={detail.retry} label="Loading synchronization log…"/>:!logs.length&&<p className="text-faint text-sm py-4">No synchronization history yet.</p>}
        </Panel>
     </>;
 }
+function Attribution({context,currency}:{context:DetailContext;currency:string}){
+    const detail=usePortfolioDetail<PortfolioAttribution>(context,new URLSearchParams({view:'attribution'}));
+    const data=detail.data;
+    if(!data)return <Panel title="Attribution"><DetailNotice error={detail.error} retry={detail.retry} label="Loading attribution…"/></Panel>;
+    return <><Contribution rows={data.contributions} currency={currency} partial={!data.contributionComplete}/>
+        <Panel title="Underlying P&L breakdown" sub="Realized execution P&L and latest unrealized; dividends and commissions shown separately (not additive to MTM)."><div className="overflow-x-auto"><table className="w-full text-xs"><thead className="text-faint border-b border-line"><tr>{['Underlying','Realized (imported)','Open unrealized','Dividends / tax','Commission'].map(s=><th key={s} className="p-2 text-end first:text-start">{s}</th>)}</tr></thead><tbody>{data.securityPnl.map(r=><tr key={r.symbol} className="border-b border-line"><td className="p-2 font-semibold">{r.symbol}</td>{[r.realized,r.unrealized,r.dividends,r.commission].map((n,i)=><td key={i} className={cn('p-2 text-end num',tone(n))}>{flexMoney(n,currency,true)}</td>)}</tr>)}</tbody></table></div>{!data.securityPnl.length&&<p className="text-sm text-faint py-4">No execution or position detail imported.</p>}</Panel></>;
+}
 export default function PortfolioDashboard(){
-    const [data,setData]=useState<PortfolioSnapshot>();const [error,setError]=useState<string>(),[busy,setBusy]=useState(false),[view,setView]=useState<View>('overview'),[period,setPeriod]=useState<PortfolioPeriod>('ALL'),[tradeDate,setTradeDate]=useState('');
-    const load=async()=>{const next=await apiGet();setData(next);};
-    useEffect(()=>{let dead=false;void apiGet().then(v=>{if(!dead)setData(v);}).catch(e=>{if(!dead)setError(e.message);});return()=>{dead=true;};},[]);
+    const [data,setData]=useState<PortfolioOverview>();const [error,setError]=useState<string>(),[busy,setBusy]=useState(false),[view,setView]=useState<View>('overview'),[period,setPeriod]=useState<PortfolioPeriod>('ALL'),[tradeDate,setTradeDate]=useState('');
+    const detailCache=useRef<DetailCache>(new Map()),[revision,setRevision]=useState(0);
+    const context={cache:detailCache.current,revision};
+    const load=async()=>{try{setData(await getOverview());}finally{detailCache.current.clear();setRevision(n=>n+1);}};
+    useEffect(()=>{let dead=false;const controller=new AbortController();void getOverview(controller.signal).then(v=>{if(!dead)setData(v);}).catch(e=>{if(!dead)setError(e.message);});return()=>{dead=true;controller.abort();};},[]);
     const run=(operation:()=>Promise<void>)=>{if(busy)return;setBusy(true);setError(undefined);void operation().catch(e=>setError(String(e.message))).finally(async()=>{try{await load();}catch(e){setError(old=>old??(e instanceof Error?e.message:'storage_unavailable'));}setBusy(false);});};
     const days=useMemo(()=>data?periodDays(data.days,period):[],[data,period]);const totals=useMemo(()=>dailyTotals(days),[days]);
     const currency=data?.currency??'USD',latest=data?.days.at(-1),pending=data?.connected&&!data.lastSuccessDate,connected=data?.connected&&!!data.lastSuccessDate&&!data.lastError;
@@ -199,7 +247,7 @@ export default function PortfolioDashboard(){
        <nav aria-label="Portfolio sections" className="flex flex-wrap gap-1 border-b border-line pb-2">{views.map(({key,label})=><button key={key} className={cn('btn btn-ghost text-sm',view===key&&'bg-brand-soft text-brand-ink')} aria-pressed={view===key} onClick={()=>setView(key)}>{key==='calendar'&&<CalendarDays className="size-4"/>}{key==='trades'&&<ArrowLeftRight className="size-4"/>}{label}</button>)}</nav>
        {expiryDays!==null&&expiryDays<=7&&data?.connected&&<div role="status" className="rounded-lg border border-line p-3 text-warn text-sm">{expiryDays<0?'Flex token has expired.':'Flex token expires in '+expiryDays+' day(s).'} <button className="underline ms-2" onClick={()=>setView('settings')}>Update token</button></div>}
        {(error||data?.lastError)&&<div role="alert" className="rounded-lg border border-line bg-card px-3 py-2 text-warn text-sm">{errText[error??data?.lastError??'']??'Portfolio request failed.'} <button className="underline ms-2" onClick={()=>{setError(undefined);setView('settings');}}>Sync settings</button></div>}
-       {!data?<Panel title="Portfolio"><div className="py-12 text-center text-faint">{error?'Unable to load portfolio.':'Loading private portfolio…'}{error&&<button className="btn btn-ghost ms-2" onClick={()=>run(load)}>Retry</button>}</div></Panel>:null}
+       {!data?<Panel title="Portfolio"><div className="py-12 text-center text-faint">{error?'Unable to load portfolio.':'Loading private portfolio…'}{error&&<button className="btn btn-ghost ms-2" onClick={()=>{setError(undefined);void load().catch(e=>setError(e.message));}}>Retry</button>}</div></Panel>:null}
        {data&&!data.days.length&&view!=='settings'&&<Panel title="Connect IBKR"><p className="text-sm text-faint">Import your first Flex report to see actual portfolio values. No sample or live data is invented.</p><button className="btn btn-primary mt-3" onClick={()=>setView('settings')}>Configure Flex →</button></Panel>}
        {data&&view==='overview'&&data.days.length>0&&<>
           <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
@@ -213,10 +261,9 @@ export default function PortfolioDashboard(){
           <div className="grid gap-3 xl:grid-cols-[minmax(0,2.2fr)_minmax(0,1fr)]"><Positions positions={data.positions} date={data.positionDate} nav={positionNav} currency={currency}/><Contribution rows={data.contributions} partial={!data.contributionComplete} currency={currency} limit={8}/></div>
           <Panel title="Daily P&L calendar" sub="See every report date and drill into underlying attribution." action={<button className="btn btn-ghost text-brand-ink" onClick={()=>setView('calendar')}>Open calendar →</button>}><div className="flex flex-wrap gap-2">{data.days.slice(-7).map(d=><button key={d.date} className={cn('flex-1 min-w-24 rounded-lg border border-line p-2 text-start',d.pnl!=null&&d.pnl>0?'bg-up-soft':d.pnl!=null&&d.pnl<0?'bg-down-soft':'bg-frame')} onClick={()=>setView('calendar')}><span className="text-xs text-faint">{d.date}</span><b className={cn('num block text-sm',tone(d.pnl))}>{flexMoney(d.pnl,currency,true)}</b></button>)}</div></Panel>
        </>}
-       {data&&view==='calendar'&&<Calendar days={data.days} currency={currency} busy={busy} onSync={data.connected?date=>run(async()=>{await apiPost({action:'sync',kind:'activity',from:date,to:date});}):undefined} onTrades={date=>{setTradeDate(date);setView('trades');}}/>}
-       {data&&view==='trades'&&<TradeTable trades={data.trades} currency={currency} date={tradeDate} setDate={setTradeDate} truncated={data.tradesTruncated}/>}
-       {data&&view==='attribution'&&<><Contribution rows={data.contributions} currency={currency} partial={!data.contributionComplete}/>
-        <Panel title="Underlying P&L breakdown" sub="Realized execution P&L and latest unrealized; dividends and commissions shown separately (not additive to MTM)."><div className="overflow-x-auto"><table className="w-full text-xs"><thead className="text-faint border-b border-line"><tr>{['Underlying','Realized (imported)','Open unrealized','Dividends / tax','Commission'].map(s=><th key={s} className="p-2 text-end first:text-start">{s}</th>)}</tr></thead><tbody>{data.securityPnl.map(r=><tr key={r.symbol} className="border-b border-line"><td className="p-2 font-semibold">{r.symbol}</td>{[r.realized,r.unrealized,r.dividends,r.commission].map((n,i)=><td key={i} className={cn('p-2 text-end num',tone(n))}>{flexMoney(n,currency,true)}</td>)}</tr>)}</tbody></table></div>{!data.securityPnl.length&&<p className="text-sm text-faint py-4">No execution or position detail imported.</p>}</Panel></>}
-       {data&&view==='settings'&&<SyncSettings data={data} busy={busy} run={run} reload={load}/>}
+       {data&&view==='calendar'&&<Calendar summaryDays={data.days} context={context} currency={currency} busy={busy} onSync={data.connected?date=>run(async()=>{await apiPost({action:'sync',kind:'activity',from:date,to:date});}):undefined} onTrades={date=>{setTradeDate(date);setView('trades');}}/>}
+       {data&&view==='trades'&&<TradeTable context={context} currency={currency} date={tradeDate} setDate={setTradeDate}/>}
+       {data&&view==='attribution'&&<Attribution context={context} currency={currency}/>}
+       {data&&view==='settings'&&<SyncSettings data={data} busy={busy} run={run} reload={load} context={context}/>}
     </>;
 }

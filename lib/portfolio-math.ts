@@ -47,7 +47,7 @@ export function shiftMonth(month:string,delta:number){const date=new Date(month+
  * Do not overlap daily and period queries; prefer longest exact period and then fill gaps from
  * smaller reports. Missing or ambiguous periods stay unavailable.
  */
-export function brokerPeriodSummary(data:PortfolioSnapshot,days:FlexDailyResult[],allowEarlierStart=false){
+export function brokerPeriodSummary(data:Pick<PortfolioSnapshot,'reportPeriods'>,days:FlexDailyResult[],allowEarlierStart=false){
     if(!days.length)return null;
     const last=days.at(-1)!.date;
     const valid=data.reportPeriods.filter(p=>p.to<=last&&p.startingNav!==null&&p.nav!==null);

@@ -1,14 +1,25 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import React from 'react';
 import type { PortfolioSnapshot, StockPortfolio } from '@/lib/ibkr-flex-core';
+import { packPortfolioOverview, parsePortfolioDetailQuery, portfolioDetail } from '@/lib/portfolio-views';
 import PortfolioDashboard from '@/components/portfolio/PortfolioDashboard';
 import StockPositionSummary,{PORTFOLIO_FOCUS_EVENT} from '@/components/portfolio/StockPositionSummary';
 vi.mock('next/link',()=>({default:({href,children,...props}:React.ComponentProps<'a'>)=><a href={href} {...props}>{children}</a>}));
 const positions:NonNullable<PortfolioSnapshot['positions']>=[{asset:'STK',symbol:'AMAT',underlying:'AMAT',appSymbol:'AMAT',currency:'USD',conid:'100',exchange:'NASDAQ',fx:1,multiplier:1,description:'Applied Materials',quantity:10,costPrice:280,markPrice:300,value:3000,valueBase:3000,unrealized:200,unrealizedBase:200}];
 const data:PortfolioSnapshot={connected:true,account:'••••0001',currency:'USD',settings:{activityQueryId:'123',confirmationQueryId:'',expiresOn:'',dailyEnabled:true,confirmationEnabled:false},lastSuccess:'2026-12-24T01:00:00Z',lastSuccessDate:'2026-12-23',lastError:null,positions,positionDate:'2026-12-23',days:[{date:'2026-12-23',nav:10725,startingNav:10000,cash:5000,externalFlow:400,pnl:325,dailyReturn:.0325,returnSource:'broker',attribution:[{symbol:'AMAT',kind:'market',amount:325}],hasReport:true}],trades:[],tradesTruncated:false,logs:[],coverage:{from:'2026-12-23',to:'2026-12-23'},contributions:[{symbol:'AMAT',kind:'market',amount:325}],contributionComplete:true,reportPeriods:[],securityPnl:[{symbol:'AMAT',realized:0,unrealized:200,dividends:0,commission:0}]};
-beforeEach(()=>{vi.stubGlobal('fetch',vi.fn().mockResolvedValue(new Response(JSON.stringify(data),{status:200})));});
+const executions=Array.from({length:51},(_,i)=>({...positions[0],key:'e'+i,date:'2026-12-23',time:'10:32:00',side:'BUY' as const,quantity:10,price:280,commission:-1,commissionCurrency:'USD',realizedBase:0,netCashBase:-2801,tradeID:'e'+i,execID:'e'+i,origTradeID:'',source:'activity' as const}));
+data.trades=executions;
+const mockFetch=vi.fn(async(input:string,init?:RequestInit)=>{
+    if(init?.method==='POST')return Response.json({ok:true});
+    const params=new URL(input,'https://openstock.test').searchParams;
+    if(params.get('view')==='overview')return Response.json(packPortfolioOverview(data));
+    const query=parsePortfolioDetailQuery(params);
+    return query?Response.json(portfolioDetail(data,query)):Response.json({error:'invalid_view'},{status:400});
+});
+const requestedViews=()=>mockFetch.mock.calls.filter(([_,init])=>init?.method!=='POST').map(([url])=>new URL(url,'https://openstock.test').searchParams.get('view'));
+beforeEach(()=>{mockFetch.mockClear();vi.stubGlobal('fetch',mockFetch);});
 afterEach(()=>{cleanup();vi.unstubAllGlobals();});
 describe('Portfolio UI and stock-detail extension',()=>{
     it('shows report date, portfolio figures, calendar and selected day attribution',async()=>{
@@ -21,6 +32,43 @@ describe('Portfolio UI and stock-detail extension',()=>{
         expect(screen.getByText('External flow')).toBeTruthy();
         expect(screen.getAllByText('+$325.00').length).toBeGreaterThan(0);
         expect(screen.getByRole('button',{name:'Fetch this report date'})).toBeTruthy();
+    });
+    it('loads only the compact overview initially, loads details after tab selection, and reuses the in-memory section',async()=>{
+        render(<PortfolioDashboard/>);
+        await screen.findByText('Net asset value');
+        expect(requestedViews()).toEqual(['overview']);
+        fireEvent.click(screen.getByRole('button',{name:'Trades'}));
+        expect(await screen.findByText('51 trades')).toBeTruthy();
+        expect(requestedViews()).toEqual(['overview','trades']);
+        fireEvent.click(screen.getByRole('button',{name:'Next trade page'}));
+        expect(await screen.findByText('2 / 2')).toBeTruthy();
+        expect(requestedViews()).toEqual(['overview','trades','trades']);
+        fireEvent.click(screen.getByRole('button',{name:'Overview'}));
+        fireEvent.click(screen.getByRole('button',{name:'Trades'}));
+        expect(await screen.findByText('1 / 2')).toBeTruthy();
+        expect(requestedViews()).toEqual(['overview','trades','trades']);
+        fireEvent.click(screen.getByRole('button',{name:'Daily P&L'}));
+        await screen.findByText('Daily attribution');
+        await waitFor(()=>expect(requestedViews()).toContain('calendar'));
+        expect(mockFetch.mock.calls.some(([url])=>url.includes('month=2026-12'))).toBe(true);
+        fireEvent.click(screen.getByRole('button',{name:'Previous month'}));
+        await waitFor(()=>expect(mockFetch.mock.calls.some(([url])=>url.includes('month=2026-11'))).toBe(true));
+        fireEvent.click(screen.getByRole('button',{name:'Attribution'}));
+        await screen.findByText('Underlying P&L breakdown');
+        expect(requestedViews()).toContain('attribution');
+        fireEvent.click(screen.getAllByRole('button',{name:'Sync settings'})[0]);
+        await screen.findByText('No synchronization history yet.');
+        expect(requestedViews()).toContain('settings');
+    });
+    it('invalidates loaded details after synchronization so new executions are visible',async()=>{
+        render(<PortfolioDashboard/>);
+        await screen.findByText('Net asset value');
+        fireEvent.click(screen.getByRole('button',{name:'Trades'}));
+        await screen.findByText('51 trades');
+        fireEvent.click(screen.getByRole('button',{name:'Sync now'}));
+        await waitFor(()=>expect(requestedViews().filter(v=>v==='overview')).toHaveLength(2));
+        await waitFor(()=>expect(requestedViews().filter(v=>v==='trades')).toHaveLength(2));
+        await screen.findByText('51 trades');
     });
     it('renders compact stock summary and temporary details drawer without replacing existing page content',async()=>{
         const stock:StockPortfolio={reportDate:'2026-12-23',currency:'USD',accountCurrency:'USD',positions,trades:[{...positions[0],key:'e1',date:'2026-12-23',time:'10:32:00',side:'BUY',quantity:10,price:280,commission:-1,commissionCurrency:'USD',realizedBase:0,netCashBase:-2801,tradeID:'e1',execID:'e1',origTradeID:'',source:'activity'}],quantity:10,costPrice:280,unrealizedBase:200,valueBase:3000,realizedBase:0,costLineAllowed:true};

@@ -11,6 +11,22 @@ beforeEach(()=>{vi.clearAllMocks();mocks.session.mockResolvedValue({user:{id:'ow
 describe('private IBKR Flex endpoint contract',()=>{
     it('rejects unauthenticated reads and writes before storage',async()=>{mocks.session.mockResolvedValue(null);expect((await GET(req())).status).toBe(401);expect((await POST(req({action:'disconnect'}))).status).toBe(401);expect(mocks.snapshot).not.toHaveBeenCalled();expect(mocks.disconnect).not.toHaveBeenCalled();});
     it('requires authoritative session and reads only owner-scoped data; no public caching',async()=>{const response=await GET(req());expect(response.status).toBe(200);expect(response.headers.get('cache-control')).toBe('private, no-store');expect(mocks.snapshot).toHaveBeenCalledWith('owner1');expect(await response.json()).toEqual({connected:false,days:[],positions:null});const one=await GET(new NextRequest('https://openstock.test/api/ibkr-flex?symbol=amat'));expect(one.status).toBe(200);expect(mocks.stock).toHaveBeenCalledWith('owner1','AMAT');});
+    it('projects the requested view, keeps owner scope and skips benchmark for detail requests',async()=>{
+        mocks.snapshot.mockResolvedValue({connected:false,days:[],positions:null,reportPeriods:[],contributions:[],trades:[{symbol:'AMAT',underlying:'AMAT',date:'2026-12-23'}],tradesTruncated:false,logs:[],securityPnl:[],contributionComplete:false});
+        const overview=await GET(new NextRequest('https://openstock.test/api/ibkr-flex?view=overview'));
+        expect(overview.status).toBe(200);expect(await overview.json()).not.toHaveProperty('trades');
+        expect(mocks.benchmark).toHaveBeenCalledTimes(1);
+        const trades=await GET(new NextRequest('https://openstock.test/api/ibkr-flex?view=trades&q=amat'));
+        expect(trades.status).toBe(200);expect(await trades.json()).toMatchObject({total:1,page:0,tradesTruncated:false});
+        const calendar=await GET(new NextRequest('https://openstock.test/api/ibkr-flex?view=calendar&month=2026-12'));
+        expect(await calendar.json()).toEqual({days:[]});
+        expect(mocks.benchmark).toHaveBeenCalledTimes(1);
+        expect(mocks.snapshot.mock.calls.every(([owner])=>owner==='owner1')).toBe(true);
+        const invalid=await GET(new NextRequest('https://openstock.test/api/ibkr-flex?view=other'));
+        expect(invalid.status).toBe(400);
+        mocks.session.mockResolvedValue(null);
+        expect((await GET(new NextRequest('https://openstock.test/api/ibkr-flex?view=trades'))).status).toBe(401);
+    });
     it('rejects cross-origin POST and rejects attempts to override identity',async()=>{const bad=await POST(req({action:'disconnect'},{Origin:'https://example.invalid','Sec-Fetch-Site':'cross-site'}));expect(bad.status).toBe(403);expect(mocks.disconnect).not.toHaveBeenCalled();const good=await POST(req({action:'disconnect',userId:'victim'}));expect(good.status).toBe(200);expect(mocks.disconnect).toHaveBeenCalledWith('owner1');});
     it('validates settings and returns no token',async()=>{expect((await POST(req({action:'save',token:'https://secret',activityQueryId:'1',dailyEnabled:true,confirmationEnabled:false}))).status).toBe(400);const response=await POST(req({action:'save',token:'123456789',activityQueryId:'12',dailyEnabled:true,confirmationEnabled:false}));expect(response.status).toBe(200);expect(await response.json()).toEqual({ok:true});});
     it('maps vendor errors without raw token-bearing messages',async()=>{mocks.run.mockRejectedValueOnce(new FlexError('auth_failed'));const r=await POST(req({action:'sync',kind:'activity'}));expect(r.status).toBe(502);expect(await r.json()).toEqual({error:'auth_failed'});mocks.run.mockRejectedValueOnce(Error('secret=123456'));const b=await POST(req({action:'sync',kind:'activity'}));expect(await b.json()).toEqual({error:'storage_unavailable'});});
