@@ -1,7 +1,7 @@
 import {beforeEach,describe,expect,it,vi} from 'vitest';
 import {NextRequest} from 'next/server';
 import {emptyDecision,type DecisionRecord} from '@/lib/investment-decision';
-const mocks=vi.hoisted(()=>({session:vi.fn(),limit:vi.fn(),list:vi.fn(),read:vi.fn(),create:vi.fn(),save:vi.fn(),approve:vi.fn(),note:vi.fn(),expected:vi.fn(),setRiskLimit:vi.fn(),published:vi.fn(),alerted:vi.fn(),chart:vi.fn(),signal:vi.fn(),alert:vi.fn(),fundamental:vi.fn(),signals:vi.fn(),snapshot:vi.fn(),stock:vi.fn(),linkExecution:vi.fn(),unlinkExecution:vi.fn(),committeeView:vi.fn(),committeeStart:vi.fn(),committeeRun:vi.fn(),after:vi.fn()}));
+const mocks=vi.hoisted(()=>({session:vi.fn(),limit:vi.fn(),list:vi.fn(),read:vi.fn(),create:vi.fn(),save:vi.fn(),approve:vi.fn(),note:vi.fn(),expected:vi.fn(),setRiskLimit:vi.fn(),published:vi.fn(),alerted:vi.fn(),chart:vi.fn(),signal:vi.fn(),alert:vi.fn(),fundamental:vi.fn(),signals:vi.fn(),snapshot:vi.fn(),stock:vi.fn(),linkExecution:vi.fn(),unlinkExecution:vi.fn(),committeeView:vi.fn(),committeeStart:vi.fn(),committeeRun:vi.fn(),after:vi.fn(),remove:vi.fn(),restore:vi.fn()}));
 vi.mock('next/server',async importOriginal=>({...await importOriginal<typeof import('next/server')>(),after:mocks.after}));
 vi.mock('@/lib/services/decision-committee',()=>({getCommitteeService:async()=>({view:mocks.committeeView,start:mocks.committeeStart,run:mocks.committeeRun})}));
 vi.mock('@/lib/better-auth/auth',()=>({readAuthoritativeSession:mocks.session}));
@@ -47,6 +47,14 @@ describe('decision HTTP contract',()=>{
     expect((await GET(req('?view=committee&id='+id))).status).toBe(200);expect(mocks.committeeView).toHaveBeenCalledWith('owner1',id);
     expect((await POST(req('',{action:'committee',id,revision:2}))).status).toBe(202);expect(mocks.committeeStart).toHaveBeenCalledWith('owner1',expect.objectContaining({id}));expect(mocks.after).toHaveBeenCalledTimes(1);expect(mocks.committeeRun).not.toHaveBeenCalled();
     await mocks.after.mock.calls[0][0]();expect(mocks.committeeRun).toHaveBeenCalledWith('owner1',{id:'job',status:'running'});
+ });
+ it('scopes delete and restore to the authenticated owner and requires id and revision',async()=>{
+    const deleted={id,symbol:'AMAT',revision:3,deletedAt:'2026-12-26T00:00:00Z',title:'',approvedRevision:2};mocks.remove.mockResolvedValue(deleted);mocks.restore.mockResolvedValue(record());
+    expect((await POST(req('',{action:'delete',id,revision:2},{Origin:'https://bad.invalid','Sec-Fetch-Site':'cross-site'}))).status).toBe(403);expect(mocks.remove).not.toHaveBeenCalled();
+    expect((await POST(req('',{action:'delete',id}))).status).toBe(400);
+    expect((await POST(req('',{action:'delete',id,revision:2,owner:'victim'}))).status).toBe(400);
+    const output=await POST(req('',{action:'delete',id,revision:2}));expect(output.status).toBe(200);expect(await output.json()).toEqual(deleted);expect(mocks.remove).toHaveBeenCalledWith('owner1',id,2);
+    expect((await POST(req('',{action:'restore',id,revision:3}))).status).toBe(200);expect(mocks.restore).toHaveBeenCalledWith('owner1',id,3);
  });
  it('creates native alerts only on approved price boundaries',async()=>{expect((await POST(req('',{action:'alert',id,revision:2,level:'entry0'}))).status).toBe(200);expect(mocks.alert).toHaveBeenCalledWith('owner1',expect.objectContaining({symbol:'AMAT',targetPrice:285,condition:'BELOW'}));expect((await POST(req('',{action:'alert',id,revision:2,level:'target2'}))).status).toBe(400);expect(mocks.alert).toHaveBeenCalledTimes(1);});
 });

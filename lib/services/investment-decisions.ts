@@ -2,26 +2,30 @@ import { randomUUID } from 'node:crypto';
 import type { Db } from 'mongodb';
 import { toFmpSymbol } from '@/lib/fmp';
 import { connectToDatabase } from '@/database/mongoose';
-import { MAX_DECISIONS,MAX_DECISION_VERSIONS,emptyDecision,approvalIssues,revisionPending,activeApproval,decisionZones,type DecisionDraft,type DecisionRecord,type DecisionSummary,type DecisionEvent,type DecisionJournalEvent,type DecisionList,type DecisionEpsObservation } from '@/lib/investment-decision';
+import { MAX_DECISIONS,MAX_DECISION_VERSIONS,emptyDecision,approvalIssues,revisionPending,activeApproval,decisionZones,type DecisionDraft,type DecisionRecord,type DecisionSummary,type DecisionEvent,type DecisionJournalEvent,type DecisionList,type DecisionEpsObservation,type DeletedDecision } from '@/lib/investment-decision';
 
 import {decisionApprovals,eligibleExecution,type DecisionExecution,type ExecutionLeg} from '@/lib/decision-executions';
 
-type Row=Omit<DecisionRecord,'id'>&{_id:string;owner:string};
+type Row=Omit<DecisionRecord,'id'>&{_id:string;owner:string;deletedAt?:string;deletedSymbol?:string};
+const MAX_STORED_DECISIONS=250;
+const live={deletedAt:{$exists:false}} as const;
+const trashDto=(r:Row):DeletedDecision=>({id:r._id,symbol:r.deletedSymbol!,revision:r.revision,deletedAt:r.deletedAt!,title:r.draft.title,approvedRevision:r.approved?.revision??null});
 type Settings={_id:string;riskLimit:number|null};
 export class DecisionError extends Error {constructor(readonly code:string,readonly status:number=400,message=code){super(message);}}
-const dto=({owner:_owner,_id,...rest}:Row):DecisionRecord=>({id:_id,...rest});
+const dto=({owner:_owner,_id,deletedAt:_deletedAt,deletedSymbol:_deletedSymbol,...rest}:Row):DecisionRecord=>({id:_id,...rest});
 // Overview does not transfer full research prose or history snapshots.
 const compact=(d:DecisionDraft):DecisionDraft=>({...d,thesis:'',invalidation:'',catalysts:'',notes:'',sources:[],evidenceRef:'',valuation:{...d.valuation,rationale:'',scenarios:d.valuation.scenarios.map(v=>({...v,basis:''}))},plan:{...d.plan,exitRule:'',entries:d.plan.entries.map(e=>({...e,condition:''}))}});
-const summary=({owner:_owner,_id,history:_history,executionLinks:_links,...rest}:Row):DecisionSummary=>({...rest,id:_id,pendingRevision:revisionPending({id:_id,...rest}),draft:compact(rest.draft),approved:rest.approved?{...rest.approved,draft:compact(rest.approved.draft)}:null});
+const summary=({owner:_owner,_id,history:_history,executionLinks:_links,deletedAt:_deletedAt,deletedSymbol:_deletedSymbol,...rest}:Row):DecisionSummary=>({...rest,id:_id,pendingRevision:revisionPending({id:_id,...rest}),draft:compact(rest.draft),approved:rest.approved?{...rest.approved,draft:compact(rest.approved.draft)}:null});
 export function createDecisionService(db:Db,now=()=>new Date()){
     const collection=db.collection<Row>('investment_decisions'),settings=db.collection<Settings>('investment_decision_settings');
     async function indexes(){await Promise.all([collection.createIndex({owner:1,symbol:1},{unique:true}),collection.createIndex({owner:1,updatedAt:-1})]);}
-    async function read(owner:string,id:string){const row=await collection.findOne({_id:id,owner});if(!row)throw new DecisionError('not_found',404);return dto(row);}
+    async function read(owner:string,id:string){const row=await collection.findOne({_id:id,owner,...live});if(!row)throw new DecisionError('not_found',404);return dto(row);}
     async function list(owner:string):Promise<DecisionList>{
-        const [rows,limit,journal]=await Promise.all([
-            collection.find({owner},{projection:{history:0,executionLinks:0}}).sort({updatedAt:-1}).limit(MAX_DECISIONS).toArray(),
+        const [rows,limit,journal,trashed]=await Promise.all([
+            collection.find({owner,...live},{projection:{history:0,executionLinks:0}}).sort({updatedAt:-1}).limit(MAX_DECISIONS).toArray(),
             settings.findOne({_id:owner}),
-            collection.aggregate<DecisionJournalEvent>([{$match:{owner}},{$unwind:'$history'},{$sort:{'history.at':-1,'history.revision':-1}},{$limit:60},{$project:{_id:0,id:'$_id',symbol:1,revision:'$history.revision',kind:'$history.kind',at:'$history.at',text:'$history.text'}}]).toArray(),
+            collection.aggregate<DecisionJournalEvent>([{$match:{owner,...live}},{$unwind:'$history'},{$sort:{'history.at':-1,'history.revision':-1}},{$limit:60},{$project:{_id:0,id:'$_id',symbol:1,revision:'$history.revision',kind:'$history.kind',at:'$history.at',text:'$history.text'}}]).toArray(),
+            collection.find({owner,deletedAt:{$exists:true}},{projection:{_id:1,deletedSymbol:1,deletedAt:1,revision:1,'draft.title':1,'approved.revision':1}}).sort({deletedAt:-1}).limit(MAX_STORED_DECISIONS).toArray(),
         ]);
         const decisions=rows.map(summary);
         const needed=decisions.flatMap(r=>(r.approved?.draft??r.draft).assumptions.flatMap(a=>{const ticker=toFmpSymbol(r.symbol);return ticker&&a.epsPeriodEnd?[{symbol:r.symbol,ticker,periodEnd:a.epsPeriodEnd}]:[];}));
@@ -33,12 +37,13 @@ export function createDecisionService(db:Db,now=()=>new Date()){
             ]).toArray();
             for(const n of needed){const found=samples.find(s=>s._id.ticker===n.ticker&&s._id.periodEnd===n.periodEnd);if(found&&Number.isFinite(found.consensus))epsObservations[n.symbol+'|'+n.periodEnd]={consensus:found.consensus,observedOn:found.observedOn};}
         }catch{/* Optional shared EPS cache must not prevent access to private decisions. */}}
-        return {decisions,riskLimit:limit?.riskLimit??null,journal,epsObservations};
+        return {decisions,riskLimit:limit?.riskLimit??null,journal,epsObservations,trash:trashed.map(trashDto)};
     }
     async function create(owner:string,symbol:string){
         await indexes();
         const existing=await collection.findOne({owner,symbol});if(existing)return dto(existing);
-        if(await collection.countDocuments({owner})>=MAX_DECISIONS)throw new DecisionError('limit_exceeded',409);
+        if(await collection.countDocuments({owner,...live})>=MAX_DECISIONS)throw new DecisionError('limit_exceeded',409);
+        if(await collection.countDocuments({owner})>=MAX_STORED_DECISIONS)throw new DecisionError('storage_limit',409,'Decision storage limit reached. Restore a trashed decision instead.');
         const at=now().toISOString(),draft=emptyDecision();
         const row:Row={_id:randomUUID(),owner,symbol,revision:1,createdAt:at,updatedAt:at,draft,approved:null,history:[{revision:1,at,kind:'created',text:'Decision created',snapshot:draft}]};
         try{await collection.insertOne(row);return dto(row);}catch(error){const duplicate=await collection.findOne({owner,symbol});if(duplicate)return dto(duplicate);throw error;}
@@ -50,7 +55,7 @@ export function createDecisionService(db:Db,now=()=>new Date()){
         if(row.history.length>=MAX_DECISION_VERSIONS)throw new DecisionError('history_limit',409);
         const at=now().toISOString(),revision=row.revision+1;
         const event:DecisionEvent={revision,at,kind,text,...(snapshot?{snapshot}:{})};
-        const saved=await collection.findOneAndUpdate({_id:row.id,owner,revision:row.revision},{$set:{...patch,updatedAt:at,revision},$push:{history:event}},{returnDocument:'after'});
+        const saved=await collection.findOneAndUpdate({_id:row.id,owner,revision:row.revision,...live},{$set:{...patch,updatedAt:at,revision},$push:{history:event}},{returnDocument:'after'});
         if(!saved)throw new DecisionError('revision_conflict',409);return dto(saved);
     }
     async function save(owner:string,id:string,revision:number,draft:DecisionDraft){
@@ -83,7 +88,30 @@ export function createDecisionService(db:Db,now=()=>new Date()){
         const links=row.executionLinks??[],link=links.find(l=>l.execution.key===key);if(!link)return row;
         return append(owner,row,'execution_unlinked','Unlinked '+link.execution.side+' '+link.execution.quantity+' from v'+link.approvalRevision,{executionLinks:links.filter(l=>l.execution.key!==key)});
     }
-    return {create,list,read,expected,save,approve,note,setRiskLimit,published,alerted,linkExecution,unlinkExecution};
+    async function remove(owner:string,id:string,revision:number){
+        const row=await expected(owner,id,revision),at=now().toISOString(),nextRevision=row.revision+1;
+        // Use an impossible normalized ticker for the archived storage row. This frees the existing
+        // unique owner+symbol slot without dropping an index or deleting historical data.
+        const event:DecisionEvent={revision:nextRevision,at,kind:'deleted',text:'Moved decision to Trash'};
+        const update={$set:{symbol:'__trash__:'+row.id,deletedSymbol:row.symbol,deletedAt:at,updatedAt:at,revision:nextRevision},...(row.history.length<MAX_DECISION_VERSIONS?{$push:{history:event}}:{})};
+        const saved=await collection.findOneAndUpdate({_id:id,owner,revision,...live},update,{returnDocument:'after'});
+        if(!saved)throw new DecisionError('revision_conflict',409);return trashDto(saved);
+    }
+    async function restore(owner:string,id:string,revision:number){
+        const row=await collection.findOne({_id:id,owner,deletedAt:{$exists:true}});
+        if(!row||!row.deletedSymbol)throw new DecisionError('not_found',404);
+        if(row.revision!==revision)throw new DecisionError('revision_conflict',409);
+        if(await collection.findOne({owner,symbol:row.deletedSymbol,...live},{projection:{_id:1}}))throw new DecisionError('restore_symbol_conflict',409,'An active decision already exists for this symbol. Delete it before restoring this version.');
+        if(await collection.countDocuments({owner,...live})>=MAX_DECISIONS)throw new DecisionError('limit_exceeded',409);
+        const at=now().toISOString(),nextRevision=row.revision+1;
+        const event:DecisionEvent={revision:nextRevision,at,kind:'restored',text:'Restored decision from Trash'};
+        const update={$set:{symbol:row.deletedSymbol,updatedAt:at,revision:nextRevision},$unset:{deletedSymbol:'' as const,deletedAt:'' as const},...(row.history.length<MAX_DECISION_VERSIONS?{$push:{history:event}}:{})};
+        try{
+            const saved=await collection.findOneAndUpdate({_id:id,owner,revision,deletedAt:{$exists:true}},update,{returnDocument:'after'});
+            if(!saved)throw new DecisionError('revision_conflict',409);return dto(saved);
+        }catch(error){if(error&&typeof error==='object'&&'code'in error&&error.code===11000)throw new DecisionError('restore_symbol_conflict',409,'An active decision already exists for this symbol. Delete it before restoring this version.');throw error;}
+    }
+    return {create,list,read,expected,save,approve,note,setRiskLimit,published,alerted,linkExecution,unlinkExecution,remove,restore};
 }
 export async function getDecisionService(){const db=(await connectToDatabase()).connection.db;if(!db)throw new DecisionError('storage_unavailable',503);return createDecisionService(db);}
 export function getApprovedPlan(row:DecisionRecord){

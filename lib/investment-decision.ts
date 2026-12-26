@@ -43,13 +43,14 @@ export type DecisionEntry=DecisionDraft['plan']['entries'][number];
 export const emptyAssumption=():DecisionAssumption=>({label:'',original:null,latest:null,unit:'',observedOn:'',source:'',sourceUrl:'',epsPeriodEnd:'',operator:'none',threshold:null,status:'unknown'});
 export const emptyEntry=():DecisionEntry=>({label:'Entry',low:null,high:null,limit:null,quantity:null,condition:''});
 export function emptyDecision():DecisionDraft{return {title:'',industry:'',style:'',horizon:'',stage:'watching',instrument:'equity',currency:'USD',thesis:'',invalidation:'',catalysts:'',nextReview:'',confidence:null,targetWeight:null,assumptions:[],sources:[],valuation:{referencePrice:null,asOf:'',scenarios:(['bear','base','bull'] as const).map(name=>({name,probability:null,eps:null,pe:null,directTarget:null,basis:''})),rationale:''},plan:{entries:[],stop:null,targets:[],riskPct:null,exitRule:'',status:'planned'},evidenceRef:'',notes:''};}
-export type DecisionEvent={revision:number;at:string;kind:'created'|'saved'|'approved'|'note'|'chart_published'|'alert_created'|'execution_linked'|'execution_unlinked';text:string;snapshot?:DecisionDraft};
+export type DecisionEvent={revision:number;at:string;kind:'created'|'saved'|'approved'|'note'|'chart_published'|'alert_created'|'execution_linked'|'execution_unlinked'|'deleted'|'restored';text:string;snapshot?:DecisionDraft};
 export type DecisionApproval={revision:number;at:string;draft:DecisionDraft};
 export type DecisionRecord={id:string;symbol:string;revision:number;createdAt:string;updatedAt:string;draft:DecisionDraft;approved:DecisionApproval|null;history:DecisionEvent[];published?:{approvalRevision:number;signalId:string};executionLinks?:ExecutionLink[]};
 export type DecisionSummary=Omit<DecisionRecord,'history'|'executionLinks'>&{pendingRevision?:boolean};
 export type DecisionJournalEvent=Omit<DecisionEvent,'snapshot'>&{id:string;symbol:string};
 export type DecisionEpsObservation={consensus:number;observedOn:string};
-export type DecisionList={decisions:DecisionSummary[];riskLimit:number|null;journal:DecisionJournalEvent[];epsObservations:Record<string,DecisionEpsObservation>};
+export type DeletedDecision={id:string;symbol:string;revision:number;deletedAt:string;title:string;approvedRevision:number|null};
+export type DecisionList={decisions:DecisionSummary[];riskLimit:number|null;journal:DecisionJournalEvent[];epsObservations:Record<string,DecisionEpsObservation>;trash?:DeletedDecision[]};
 export type DecisionContext={nav:number|null;cash:number|null;currency:string|null;reportDate:string|null;positionDate:string|null;positionNav:number|null;positionsComplete:boolean;weights:Record<string,number>;assets:{asset:string;value:number|null}[];optionExpiries:{symbol:string;underlying:string;expiry:string;quantity:number}[];drawdown:number|null};
 export const decisionMutationSchema=z.discriminatedUnion('action',[
     z.strictObject({action:z.literal('create'),symbol:decisionSymbol}),
@@ -61,6 +62,8 @@ export const decisionMutationSchema=z.discriminatedUnion('action',[
     z.strictObject({action:z.literal('link-execution'),id,revision:z.number().int().positive(),approvalRevision:z.number().int().positive(),executionKey:z.string().min(1).max(160),leg:z.enum(['entry0','entry1','entry2','entry3','exit']),acknowledgeTiming:z.boolean().optional()}),
     z.strictObject({action:z.literal('unlink-execution'),id,revision:z.number().int().positive(),executionKey:z.string().min(1).max(160)}),
     z.strictObject({action:z.literal('committee'),id,revision:z.number().int().positive()}),
+    z.strictObject({action:z.literal('delete'),id,revision:z.number().int().positive()}),
+    z.strictObject({action:z.literal('restore'),id,revision:z.number().int().positive()}),
     z.strictObject({action:z.literal('risk-limit'),percent:z.number().finite().min(.01).max(20).nullable()}),
 ]);
 export const isActive=(s:DecisionDraft['stage'])=>s!=='exited'&&s!=='abandoned';

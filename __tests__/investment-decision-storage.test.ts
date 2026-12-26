@@ -26,6 +26,27 @@ describe('private versioned decisions',()=>{
     expect((await s.list('ownerB')).decisions).toHaveLength(1);expect((await s.read('ownerB',b.id)).draft.thesis).toBe('');
     await s.setRiskLimit('ownerA',3);expect((await s.list('ownerA')).riskLimit).toBe(3);expect((await s.list('ownerB')).riskLimit).toBeNull();
  });
+ it('moves decisions and all journal rows to owner-scoped Trash, permits fresh symbols and restores historical approvals',async()=>{
+    const s=createDecisionService(db,()=>new Date('2026-12-26T01:00:00Z'));
+    let original=await s.create('a','HOOD');original=await s.save('a',original.id,original.revision,{...original.draft,title:'HOOD research',thesis:'Private thesis',invalidation:'Threshold'});original=await s.approve('a',original.id,original.revision);
+    const other=await s.create('b','HOOD');
+    await expect(s.remove('b',original.id,original.revision)).rejects.toMatchObject({code:'not_found'});
+    await expect(s.remove('a',original.id,1)).rejects.toMatchObject({code:'revision_conflict'});
+    const deleted=await s.remove('a',original.id,original.revision);
+    expect(deleted).toMatchObject({id:original.id,symbol:'HOOD',approvedRevision:original.approved!.revision,title:'HOOD research'});
+    const list=await s.list('a');expect(list.decisions).toEqual([]);expect(list.journal).toEqual([]);expect(list.trash).toEqual([deleted]);expect(JSON.stringify(list)).not.toContain('Private thesis');expect(JSON.stringify(list)).not.toContain('__trash__');
+    expect((await s.list('b')).decisions[0].id).toBe(other.id);expect((await s.list('b')).trash).toEqual([]);
+    await expect(s.read('a',original.id)).rejects.toMatchObject({code:'not_found'});await expect(s.save('a',original.id,original.revision,original.draft)).rejects.toMatchObject({code:'not_found'});
+    await expect(s.restore('b',original.id,deleted.revision)).rejects.toMatchObject({code:'not_found'});
+    const fresh=await s.create('a','HOOD');expect(fresh.id).not.toBe(original.id);
+    await expect(s.restore('a',original.id,deleted.revision)).rejects.toMatchObject({code:'restore_symbol_conflict'});
+    await s.remove('a',fresh.id,fresh.revision);
+    const restored=await s.restore('a',original.id,deleted.revision);
+    expect(restored.symbol).toBe('HOOD');expect(restored.approved).toEqual(original.approved);expect(restored.draft).toEqual(original.draft);expect(restored.history.slice(0,original.history.length)).toEqual(original.history);
+    expect(restored.history.slice(-2).map(h=>h.kind)).toEqual(['deleted','restored']);
+    expect((await s.list('a')).decisions.map(r=>r.id)).toEqual([original.id]);
+    expect((await s.list('a')).trash?.map(r=>r.id)).toEqual([fresh.id]);
+ });
  it('retrieves only exact fiscal periods linked to this owner’s decisions from the existing shared EPS cache',async()=>{
     const s=createDecisionService(db);const a=await s.create('a','AMAT');const draft={...a.draft,assumptions:[{label:'EPS',original:19,latest:19,unit:'USD/share',observedOn:'2026-12-01',source:'Consensus',sourceUrl:'',epsPeriodEnd:'2027-10-31',operator:'lt' as const,threshold:18,status:'on-track' as const}]};await s.save('a',a.id,a.revision,draft);
     await db.collection('analyst_eps_observations').insertMany([{ticker:'AMAT',period:'annual',periodEnd:'2027-10-31',observedOn:'2026-12-24',consensus:17.5},{ticker:'AMAT',period:'annual',periodEnd:'2028-10-31',observedOn:'2026-12-24',consensus:23},{ticker:'AMZN',period:'annual',periodEnd:'2027-10-31',observedOn:'2026-12-24',consensus:8}]);

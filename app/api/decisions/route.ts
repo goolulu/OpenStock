@@ -71,6 +71,8 @@ export async function POST(r:NextRequest){
         if(!parsed.success)return json({error:'invalid_request',message:parsed.error.issues[0]?.path.join('.')+': '+parsed.error.issues[0]?.message},400);
         const input=parsed.data,svc=await getDecisionService();
         if(input.action==='create')return json(await svc.create(user.id,input.symbol));
+        if(input.action==='delete')return json(await svc.remove(user.id,input.id,input.revision));
+        if(input.action==='restore')return json(await svc.restore(user.id,input.id,input.revision));
         if(input.action==='save')return json(await svc.save(user.id,input.id,input.revision,input.draft));
         if(input.action==='approve')return json(await svc.approve(user.id,input.id,input.revision));
         if(input.action==='note')return json(await svc.note(user.id,input.id,input.revision,input.text));

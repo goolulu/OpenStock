@@ -3,10 +3,10 @@ import {afterEach,beforeEach,describe,expect,it,vi} from 'vitest';
 import {cleanup,fireEvent,render,screen,waitFor} from '@testing-library/react';
 import React from 'react';
 import DecisionWorkspace from '@/components/decision/DecisionWorkspace';
-import {emptyDecision,type DecisionRecord,type DecisionList,type DecisionContext} from '@/lib/investment-decision';
+import {emptyDecision,type DecisionRecord,type DecisionList,type DecisionContext,type DeletedDecision} from '@/lib/investment-decision';
 vi.mock('next/link',()=>({default:({href,children,...props}:React.ComponentProps<'a'>)=><a href={href} {...props}>{children}</a>}));
 const id='3fd1e075-bad7-468c-a5ae-05acb91db965',at='2026-12-24T00:00:00Z';
-let record:DecisionRecord|undefined;
+let record:DecisionRecord|undefined;let archived:DecisionRecord|undefined;let trash:DeletedDecision[]=[];
 const context:DecisionContext={nav:150000,cash:52500,currency:'USD',reportDate:'2026-12-24',positionDate:'2026-12-24',positionNav:150000,positionsComplete:true,weights:{AMAT:2},assets:[],optionExpiries:[],drawdown:0};
 const mockFetch=vi.fn(async(input:string,init?:RequestInit)=>{
     if(input.startsWith('/api/quotes'))return Response.json({AMAT:{c:300,t:Date.parse('2026-12-24T00:00:00Z')/1000}});
@@ -14,6 +14,8 @@ const mockFetch=vi.fn(async(input:string,init?:RequestInit)=>{
     if(init?.method==='POST'){const body=JSON.parse(init.body as string);
         if(body.action==='create'){const draft=emptyDecision();record={id,symbol:body.symbol,revision:1,createdAt:at,updatedAt:at,draft,approved:null,history:[{revision:1,at,kind:'created',text:'Decision created',snapshot:draft}]};}
         if(body.action==='save'){record={...record!,revision:record!.revision+1,draft:body.draft,history:[...record!.history,{revision:record!.revision+1,at,kind:'saved',text:'Draft revised',snapshot:body.draft}]};}
+        if(body.action==='delete'){archived=record;const item={id,symbol:record!.symbol,revision:record!.revision+1,deletedAt:at,title:record!.draft.title,approvedRevision:record!.approved?.revision??null};trash=[item];record=undefined;return Response.json(item);}
+        if(body.action==='restore'){record={...archived!,revision:trash[0].revision+1};trash=[];return Response.json(record);}
         if(body.action==='approve'){record={...record!,revision:record!.revision+1,approved:{revision:record!.revision+1,at,draft:record!.draft},history:[...record!.history,{revision:record!.revision+1,at,kind:'approved',text:'Approved',snapshot:record!.draft}]};}
         return Response.json(record);
     }
@@ -22,10 +24,10 @@ const mockFetch=vi.fn(async(input:string,init?:RequestInit)=>{
     if(q.get('view')==='committee')return Response.json({enabled:false,runs:[]});
     if(q.get('view')==='evidence')return Response.json({fundamentals:[],signals:[]});
     if(q.get('id'))return Response.json(record);
-    const list:DecisionList={decisions:record?[record]:[],riskLimit:3,journal:[],epsObservations:{}};return Response.json(list);
+    const list:DecisionList={decisions:record?[record]:[],riskLimit:3,journal:record?record.history.map(e=>({...e,id,symbol:record!.symbol})).reverse():[],epsObservations:{},trash};return Response.json(list);
 });
-beforeEach(()=>{record=undefined;mockFetch.mockClear();vi.stubGlobal('fetch',mockFetch);});
-afterEach(()=>{cleanup();vi.unstubAllGlobals();});
+beforeEach(()=>{record=undefined;archived=undefined;trash=[];mockFetch.mockClear();vi.stubGlobal('fetch',mockFetch);});
+afterEach(()=>{cleanup();vi.unstubAllGlobals();vi.restoreAllMocks();});
 describe('Decision workspace',()=>{
  it('creates research draft, saves, approves explicitly, and preserves plan & journal tabs',async()=>{
     render(<DecisionWorkspace/>);await screen.findByText('Decision Overview');
@@ -45,4 +47,16 @@ describe('Decision workspace',()=>{
     fireEvent.click(screen.getByRole('button',{name:'Board view'}));expect(screen.getByRole('button',{name:/AMAT/})).toBeTruthy();
     fireEvent.click(screen.getByRole('button',{name:'Risk'}));await screen.findByText('Risk settings');
  });
+ it('offers Delete in detail and the Journal, confirms the whole decision, then restores it from Trash',async()=>{
+    const confirm=vi.spyOn(window,'confirm').mockReturnValue(false);
+    render(<DecisionWorkspace/>);await screen.findByText('Decision Overview');
+    fireEvent.click(screen.getByRole('button',{name:'New decision'}));fireEvent.change(screen.getByRole('textbox',{name:'Stock symbol'}),{target:{value:'HOOD'}});fireEvent.click(screen.getByRole('button',{name:'Create / open'}));
+    await screen.findByText('HOOD · Investment decision');expect(screen.getByRole('button',{name:/^Delete$/})).toBeTruthy();
+    fireEvent.click(screen.getByRole('button',{name:/Decision \/ Opportunities/}));await screen.findByText('Decision Overview');fireEvent.click(screen.getByRole('button',{name:/^Journal$/}));
+    const del=await screen.findByRole('button',{name:'Delete decision'});fireEvent.click(del);expect(confirm).toHaveBeenCalled();expect(mockFetch.mock.calls.some(c=>c[1]?.method==='POST'&&JSON.parse(c[1].body as string).action==='delete')).toBe(false);
+    confirm.mockReturnValue(true);fireEvent.click(del);await screen.findByText('No journal entries yet.');
+    fireEvent.click(screen.getByRole('button',{name:'Trash (1)'}));await screen.findByText('Deleted decisions');fireEvent.click(screen.getByRole('button',{name:'Restore'}));await screen.findByText('Trash is empty.');
+    fireEvent.click(screen.getByRole('button',{name:/^Journal$/}));await screen.findByRole('button',{name:'HOOD'});expect(screen.getByText('Decision created')).toBeTruthy();
+ });
+
 });

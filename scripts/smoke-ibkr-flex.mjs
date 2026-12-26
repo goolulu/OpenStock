@@ -63,6 +63,11 @@ try{
     const linked=await dpost({action:'link-execution',id:record.id,revision:approved.body.revision,approvalRevision:approved.body.approved.revision,executionKey:available.executions[0].key,leg:'exit'});assert.equal(linked.status,200);assert.equal((await readExec()).reports[0].exitQuantity,10);
     assert.equal((await dpost({action:'link-execution',id:record.id,revision:linked.body.revision,approvalRevision:approved.body.approved.revision,executionKey:available.executions[0].key,leg:'exit'})).status,409);
     const unlinked=await dpost({action:'unlink-execution',id:record.id,revision:linked.body.revision,executionKey:available.executions[0].key});assert.equal(unlinked.status,200);assert.equal((await readExec()).reports[0].exitQuantity,0);
+    const moved=await dpost({action:'delete',id:record.id,revision:unlinked.body.revision});assert.equal(moved.status,200);assert.equal(moved.body.symbol,'AMAT');
+    assert.equal((await fetch(origin+'/api/decisions?id='+record.id,{headers:ownerHeaders})).status,404);
+    const trashList=await fetch(origin+'/api/decisions',{headers:ownerHeaders}).then(r=>r.json());assert.equal(trashList.decisions.length,0);assert.equal(trashList.journal.length,0);assert.equal(trashList.trash.length,1);
+    const restored=await dpost({action:'restore',id:record.id,revision:moved.body.revision});assert.equal(restored.status,200);assert.equal(restored.body.approved.draft.thesis,'Synthetic fixture thesis');
+    console.log('PASS: Decision delete and restore hide and recover journal and approved version.');
     console.log('PASS: phase 2 owner-scoped executions, versioned link/unlink, duplicate rejection and disabled committee without credentials.');
     const decisionPage=await fetch(origin+'/decision',{headers:ownerHeaders,redirect:'manual'});assert.equal(decisionPage.status,200);assert((await decisionPage.text()).includes('Decision workspace'));
     console.log('PASS: decision authenticated creation, draft/approved version separation, stale revision rejection, compact list, portfolio context, and decision page.');
