@@ -561,6 +561,7 @@
     }
   },
   "Sidebar": {
+    "decision": "القرارات",
     "portfolio": "المحفظة",
     "homeAria": "لوحة OpenStock",
     "searchStocks": "ابحث عن الأسهم",
@@ -583,6 +584,7 @@
   },
   "TabBar": {
     "pages": {
+      "decision": "القرارات",
       "portfolio": "المحفظة",
       "overview": "نظرة عامة",
       "watchlist": "قائمة المتابعة",

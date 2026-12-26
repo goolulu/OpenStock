@@ -561,6 +561,7 @@
     }
   },
   "Sidebar": {
+    "decision": "Decision",
     "portfolio": "Portfolio",
     "homeAria": "OpenStock dashboard",
     "searchStocks": "Search stocks",
@@ -583,6 +584,7 @@
   },
   "TabBar": {
     "pages": {
+      "decision": "Decision",
       "portfolio": "Portfolio",
       "overview": "Overview",
       "watchlist": "Watchlist",

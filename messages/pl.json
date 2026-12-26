@@ -561,6 +561,7 @@
     }
   },
   "Sidebar": {
+    "decision": "Decyzje",
     "portfolio": "Portfel",
     "homeAria": "OpenStock — strona główna",
     "searchStocks": "Szukaj akcji",
@@ -583,6 +584,7 @@
   },
   "TabBar": {
     "pages": {
+      "decision": "Decyzje",
       "portfolio": "Portfel",
       "overview": "Przegląd",
       "watchlist": "Obserwowane",

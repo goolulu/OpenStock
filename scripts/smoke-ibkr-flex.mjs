@@ -44,6 +44,16 @@ try{
     assert.equal((await fetch(origin+'/api/ibkr-flex?view=calendar&month=wrong',{headers:ownerHeaders})).status,400);
     const one=await fetch(origin+'/api/ibkr-flex?symbol=AMAT',{headers:ownerHeaders});assert.equal(one.status,200);assert.equal((await one.json()).costPrice,280);
     const page=await fetch(origin+'/portfolio',{headers:ownerHeaders,redirect:'manual'});assert.equal(page.status,200);assert((await page.text()).includes('Portfolio'));
+    assert.equal((await fetch(origin+'/api/decisions')).status,401);
+    const dpost=async body=>{const r=await fetch(origin+'/api/decisions',{method:'POST',headers:{...ownerHeaders,'Content-Type':'application/json'},body:JSON.stringify(body)});return {status:r.status,body:await r.json()};};
+    let created=await dpost({action:'create',symbol:'AMAT'});assert.equal(created.status,200);const record=created.body;
+    const updated=await dpost({action:'save',id:record.id,revision:record.revision,draft:{...record.draft,thesis:'Synthetic fixture thesis',invalidation:'Synthetic threshold',stage:'waiting',targetWeight:10,plan:{...record.draft.plan,entries:[{label:'Entry',low:275,high:285,limit:280,quantity:2,condition:'Fixture'}],stop:260,riskPct:0.5}}});assert.equal(updated.status,200);assert.equal(updated.body.approved,null);
+    const approved=await dpost({action:'approve',id:record.id,revision:updated.body.revision});assert.equal(approved.status,200);assert.equal(approved.body.approved.draft.thesis,'Synthetic fixture thesis');
+    const stale=await dpost({action:'save',id:record.id,revision:record.revision,draft:record.draft});assert.equal(stale.status,409);
+    const dlist=await fetch(origin+'/api/decisions',{headers:ownerHeaders});assert.equal(dlist.status,200);const decisions=await dlist.json();assert.equal(decisions.decisions.length,1);assert(!JSON.stringify(decisions).includes('Synthetic fixture thesis'));
+    const risk=await fetch(origin+'/api/decisions?view=context',{headers:ownerHeaders});assert.equal(risk.status,200);const ctx=await risk.json();assert.equal(ctx.nav,10725);assert(!('trades' in ctx));
+    const decisionPage=await fetch(origin+'/decision',{headers:ownerHeaders,redirect:'manual'});assert.equal(decisionPage.status,200);assert((await decisionPage.text()).includes('Decision workspace'));
+    console.log('PASS: decision authenticated creation, draft/approved version separation, stale revision rejection, compact list, portfolio context, and decision page.');
     console.log('PASS: actual production build, signed-out rejection, isolated login, XML upload twice, cash-flow-adjusted P&L, dedup, stock cost summary, lazy view contracts and /portfolio page.');
 } catch(error){console.error(String(error));console.error(tail.replace(/mongodb:\/\/[^\s]+/g,'mongodb://[redacted]'));process.exitCode=1;}
 finally{server.kill('SIGTERM');if(server.exitCode===null)await Promise.race([once(server,'exit'),sleep(3000)]);if(server.exitCode===null)server.kill('SIGKILL');await mongo.stop();}

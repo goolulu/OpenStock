@@ -1,0 +1,79 @@
+import { randomUUID } from 'node:crypto';
+import type { Db } from 'mongodb';
+import { toFmpSymbol } from '@/lib/fmp';
+import { connectToDatabase } from '@/database/mongoose';
+import { MAX_DECISIONS,MAX_DECISION_VERSIONS,emptyDecision,approvalIssues,revisionPending,activeApproval,decisionZones,type DecisionDraft,type DecisionRecord,type DecisionSummary,type DecisionEvent,type DecisionJournalEvent,type DecisionList,type DecisionEpsObservation } from '@/lib/investment-decision';
+
+type Row=Omit<DecisionRecord,'id'>&{_id:string;owner:string};
+type Settings={_id:string;riskLimit:number|null};
+export class DecisionError extends Error {constructor(readonly code:string,readonly status:number=400,message=code){super(message);}}
+const dto=({owner:_owner,_id,...rest}:Row):DecisionRecord=>({id:_id,...rest});
+// Overview does not transfer full research prose or history snapshots.
+const compact=(d:DecisionDraft):DecisionDraft=>({...d,thesis:'',invalidation:'',catalysts:'',notes:'',sources:[],evidenceRef:'',valuation:{...d.valuation,rationale:'',scenarios:d.valuation.scenarios.map(v=>({...v,basis:''}))},plan:{...d.plan,exitRule:'',entries:d.plan.entries.map(e=>({...e,condition:''}))}});
+const summary=({owner:_owner,_id,history:_history,...rest}:Row):DecisionSummary=>({...rest,id:_id,pendingRevision:revisionPending({id:_id,...rest}),draft:compact(rest.draft),approved:rest.approved?{...rest.approved,draft:compact(rest.approved.draft)}:null});
+export function createDecisionService(db:Db,now=()=>new Date()){
+    const collection=db.collection<Row>('investment_decisions'),settings=db.collection<Settings>('investment_decision_settings');
+    async function indexes(){await Promise.all([collection.createIndex({owner:1,symbol:1},{unique:true}),collection.createIndex({owner:1,updatedAt:-1})]);}
+    async function read(owner:string,id:string){const row=await collection.findOne({_id:id,owner});if(!row)throw new DecisionError('not_found',404);return dto(row);}
+    async function list(owner:string):Promise<DecisionList>{
+        const [rows,limit,journal]=await Promise.all([
+            collection.find({owner},{projection:{history:0}}).sort({updatedAt:-1}).limit(MAX_DECISIONS).toArray(),
+            settings.findOne({_id:owner}),
+            collection.aggregate<DecisionJournalEvent>([{$match:{owner}},{$unwind:'$history'},{$sort:{'history.at':-1,'history.revision':-1}},{$limit:60},{$project:{_id:0,id:'$_id',symbol:1,revision:'$history.revision',kind:'$history.kind',at:'$history.at',text:'$history.text'}}]).toArray(),
+        ]);
+        const decisions=rows.map(summary);
+        const needed=decisions.flatMap(r=>(r.approved?.draft??r.draft).assumptions.flatMap(a=>{const ticker=toFmpSymbol(r.symbol);return ticker&&a.epsPeriodEnd?[{symbol:r.symbol,ticker,periodEnd:a.epsPeriodEnd}]:[];}));
+        const epsObservations:Record<string,DecisionEpsObservation>={};
+        if(needed.length){try{
+            const samples=await db.collection('analyst_eps_observations').aggregate<{_id:{ticker:string;periodEnd:string};consensus:number;observedOn:string}>([
+                {$match:{period:'annual',ticker:{$in:[...new Set(needed.map(n=>n.ticker))]},periodEnd:{$in:[...new Set(needed.map(n=>n.periodEnd))]}}},
+                {$sort:{observedOn:-1}},{$group:{_id:{ticker:'$ticker',periodEnd:'$periodEnd'},consensus:{$first:'$consensus'},observedOn:{$first:'$observedOn'}}}
+            ]).toArray();
+            for(const n of needed){const found=samples.find(s=>s._id.ticker===n.ticker&&s._id.periodEnd===n.periodEnd);if(found&&Number.isFinite(found.consensus))epsObservations[n.symbol+'|'+n.periodEnd]={consensus:found.consensus,observedOn:found.observedOn};}
+        }catch{/* Optional shared EPS cache must not prevent access to private decisions. */}}
+        return {decisions,riskLimit:limit?.riskLimit??null,journal,epsObservations};
+    }
+    async function create(owner:string,symbol:string){
+        await indexes();
+        const existing=await collection.findOne({owner,symbol});if(existing)return dto(existing);
+        if(await collection.countDocuments({owner})>=MAX_DECISIONS)throw new DecisionError('limit_exceeded',409);
+        const at=now().toISOString(),draft=emptyDecision();
+        const row:Row={_id:randomUUID(),owner,symbol,revision:1,createdAt:at,updatedAt:at,draft,approved:null,history:[{revision:1,at,kind:'created',text:'Decision created',snapshot:draft}]};
+        try{await collection.insertOne(row);return dto(row);}catch(error){const duplicate=await collection.findOne({owner,symbol});if(duplicate)return dto(duplicate);throw error;}
+    }
+    async function expected(owner:string,id:string,revision:number){
+        const row=await read(owner,id);if(row.revision!==revision)throw new DecisionError('revision_conflict',409);return row;
+    }
+    async function append(owner:string,row:DecisionRecord,kind:DecisionEvent['kind'],text:string,patch:Partial<Pick<Row,'draft'|'approved'|'published'>>={},snapshot?:DecisionDraft){
+        if(row.history.length>=MAX_DECISION_VERSIONS)throw new DecisionError('history_limit',409);
+        const at=now().toISOString(),revision=row.revision+1;
+        const event:DecisionEvent={revision,at,kind,text,...(snapshot?{snapshot}:{})};
+        const saved=await collection.findOneAndUpdate({_id:row.id,owner,revision:row.revision},{$set:{...patch,updatedAt:at,revision},$push:{history:event}},{returnDocument:'after'});
+        if(!saved)throw new DecisionError('revision_conflict',409);return dto(saved);
+    }
+    async function save(owner:string,id:string,revision:number,draft:DecisionDraft){
+        const row=await expected(owner,id,revision);
+        if(JSON.stringify(draft)===JSON.stringify(row.draft))return row;
+        return append(owner,row,'saved','Draft revised',{draft},draft);
+    }
+    async function approve(owner:string,id:string,revision:number){
+        const row=await expected(owner,id,revision);
+        if(!revisionPending(row))return row;
+        const missing=approvalIssues(row.draft);
+        if(missing.length)throw new DecisionError('approval_incomplete',400,'Required: '+missing.join(', '));
+        return append(owner,row,'approved','Decision version approved',{approved:{revision:row.revision+1,at:now().toISOString(),draft:row.draft}},row.draft);
+    }
+    async function note(owner:string,id:string,revision:number,text:string){return append(owner,await expected(owner,id,revision),'note',text);}
+    async function setRiskLimit(owner:string,riskLimit:number|null){await settings.updateOne({_id:owner},{$set:{riskLimit}},{upsert:true});return {riskLimit};}
+    async function published(owner:string,row:DecisionRecord,signalId:string){if(!row.approved)throw new DecisionError('approval_required',409);return append(owner,row,'chart_published','Published approved plan v'+row.approved.revision+' to stock chart',{published:{approvalRevision:row.approved.revision,signalId}});}
+    async function alerted(owner:string,row:DecisionRecord,level:string){return append(owner,row,'alert_created','Created price alert for approved plan: '+level);}
+    return {create,list,read,expected,save,approve,note,setRiskLimit,published,alerted};
+}
+export async function getDecisionService(){const db=(await connectToDatabase()).connection.db;if(!db)throw new DecisionError('storage_unavailable',503);return createDecisionService(db);}
+export function getApprovedPlan(row:DecisionRecord){
+    if(revisionPending(row)||!activeApproval(row))throw new DecisionError('approval_required',409);
+    const plan=row.approved!.draft,zones=decisionZones(plan);
+    if(plan.instrument!=='equity'||plan.currency!=='USD'||!zones.length)throw new DecisionError('plan_unavailable',400);
+    if(row.history.length>=MAX_DECISION_VERSIONS)throw new DecisionError('history_limit',409);
+    return {plan,zones,approval:row.approved!};
+}

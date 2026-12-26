@@ -1,4 +1,5 @@
 import { Suspense } from "react";
+import Link from "next/link";
 import { getLocale, getTranslations } from "next-intl/server";
 import TradingViewWidget from "@/components/TradingViewWidget";
 import StockHeader, { StockHeaderSkeleton } from "@/components/stocks/StockHeader";
@@ -116,6 +117,7 @@ export default async function StockDetails({ params }: StockDetailsPageProps) {
             <Suspense fallback={<StockHeaderSkeleton />}>
                 <StockHeader symbol={symbol} portfolio={portfolio} />
             </Suspense>
+            <div className="flex justify-end"><Link className="btn btn-ghost text-brand-ink text-xs" href={'/decision?symbol='+encodeURIComponent(symbol)}>Investment decision →</Link></div>
             <FundamentalResearch key={symbol} analyses={analyses}>
                 <div className="grid gap-3 xl:grid-cols-[minmax(0,1fr)_minmax(320px,400px)]">
                     <div className="contents xl:flex xl:min-w-0 xl:flex-col xl:gap-3">

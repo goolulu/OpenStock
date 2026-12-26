@@ -1,0 +1,40 @@
+import {beforeEach,describe,expect,it,vi} from 'vitest';
+import {NextRequest} from 'next/server';
+import {emptyDecision,type DecisionRecord} from '@/lib/investment-decision';
+const mocks=vi.hoisted(()=>({session:vi.fn(),limit:vi.fn(),list:vi.fn(),read:vi.fn(),create:vi.fn(),save:vi.fn(),approve:vi.fn(),note:vi.fn(),expected:vi.fn(),setRiskLimit:vi.fn(),published:vi.fn(),alerted:vi.fn(),chart:vi.fn(),signal:vi.fn(),alert:vi.fn(),fundamental:vi.fn(),signals:vi.fn(),snapshot:vi.fn()}));
+vi.mock('@/lib/better-auth/auth',()=>({readAuthoritativeSession:mocks.session}));
+vi.mock('@/lib/rate-limit',()=>({isRateLimited:mocks.limit}));
+vi.mock('@/lib/services/investment-decisions',async importOriginal=>({...await importOriginal<typeof import('@/lib/services/investment-decisions')>(),getDecisionService:async()=>mocks}));
+vi.mock('@/lib/services/ibkr-flex',()=>({getFlexService:async()=>mocks}));
+vi.mock('@/lib/services/fundamental-analyses',()=>({readFundamentalAnalyses:mocks.fundamental}));
+vi.mock('@/lib/services/trade-signals',()=>({readTradeSignals:mocks.signals,saveTradeSignal:mocks.signal}));
+vi.mock('@/lib/services/chart-history',()=>({getChartHistory:mocks.chart}));
+vi.mock('@/lib/services/alerts',()=>({createFixedAlert:mocks.alert}));
+import {GET,POST} from '@/app/api/decisions/route';
+const id='3fd1e075-bad7-468c-a5ae-05acb91db965';
+const req=(query='',body?:unknown,headers:Record<string,string>={})=>new NextRequest('https://openstock.test/api/decisions'+query,{method:body===undefined?'GET':'POST',headers:{'Content-Type':'application/json',Origin:'https://openstock.test',...headers},...(body===undefined?{}:{body:JSON.stringify(body)})});
+const draft=()=>{const d=emptyDecision();d.thesis='Test evidence';d.invalidation='Test threshold';d.stage='waiting';d.plan.entries=[{label:'Entry',low:270,high:285,limit:280,quantity:5,condition:''}];d.plan.stop=260;return d;};
+const record=():DecisionRecord=>({id,symbol:'AMAT',revision:2,createdAt:'2026-12-24T00:00:00Z',updatedAt:'2026-12-24T00:00:00Z',draft:draft(),approved:{revision:2,at:'2026-12-24T00:00:00Z',draft:draft()},history:[]});
+beforeEach(()=>{vi.clearAllMocks();mocks.session.mockResolvedValue({user:{id:'owner1'}});mocks.limit.mockResolvedValue(false);mocks.list.mockResolvedValue({decisions:[],riskLimit:null,journal:[],epsObservations:{}});mocks.read.mockResolvedValue(record());mocks.create.mockResolvedValue(record());mocks.expected.mockResolvedValue(record());mocks.save.mockResolvedValue(record());mocks.chart.mockResolvedValue({currency:'USD',bars:[{time:'2026-12-23'}]});mocks.signal.mockResolvedValue({signal:{id:'signal'}});mocks.published.mockResolvedValue(record());mocks.alert.mockResolvedValue({replayed:false});mocks.alerted.mockResolvedValue(record());});
+describe('decision HTTP contract',()=>{
+ it('blocks unauthorized and cross-origin writes; rejects spoofing and validates the body',async()=>{
+    mocks.session.mockResolvedValueOnce(null);expect((await GET(req())).status).toBe(401);expect(mocks.list).not.toHaveBeenCalled();
+    expect((await POST(req('',{action:'create',symbol:'AMAT'},{Origin:'https://bad.invalid','Sec-Fetch-Site':'cross-site'}))).status).toBe(403);
+    expect((await POST(req('',{action:'create',symbol:'AMAT',userId:'victim'}))).status).toBe(400);expect(mocks.create).not.toHaveBeenCalled();
+    expect((await POST(req('',{action:'create',symbol:'amat'}))).status).toBe(200);expect(mocks.create).toHaveBeenCalledWith('owner1','AMAT');
+    expect((await POST(req('',{action:'save',id,revision:2,draft:{...draft(),plan:{...draft().plan,stop:300}}}))).status).toBe(400);
+ });
+ it('keeps list, detail and evidence authoritative and owner-scoped',async()=>{
+    const list=await GET(req());expect(list.status).toBe(200);expect(list.headers.get('cache-control')).toBe('private, no-store');expect(mocks.list).toHaveBeenCalledWith('owner1');
+    expect((await GET(req('?id='+id))).status).toBe(200);expect(mocks.read).toHaveBeenCalledWith('owner1',id);
+    mocks.fundamental.mockResolvedValue([]);mocks.signals.mockResolvedValue([]);expect((await GET(req('?view=evidence&id='+id))).status).toBe(200);expect(mocks.fundamental).toHaveBeenCalledWith('owner1','AMAT');
+    expect((await GET(req('?id=not-an-id'))).status).toBe(400);
+ });
+ it('publishes only an approved saved version against an actual daily candle with matching currency',async()=>{
+    const r=await POST(req('',{action:'publish',id,revision:2}));expect(r.status).toBe(200);expect(mocks.signal).toHaveBeenCalledWith('owner1',expect.objectContaining({symbol:'AMAT',barTime:'2026-12-23',currency:'USD',priceZones:[expect.objectContaining({kind:'entry',low:270,high:285}),expect.objectContaining({kind:'stop',low:260})],idempotencyKey:'decision-'+id+'-2'}));
+    mocks.expected.mockResolvedValueOnce({...record(),approved:null});expect((await POST(req('',{action:'publish',id,revision:2}))).status).toBe(409);
+    mocks.chart.mockResolvedValueOnce({currency:'HKD',bars:[{time:'2026-12-23'}]});expect((await POST(req('',{action:'publish',id,revision:2}))).status).toBe(503);expect(mocks.signal).toHaveBeenCalledTimes(1);
+    mocks.expected.mockResolvedValueOnce({...record(),published:{approvalRevision:2,signalId:'signal'}});expect((await POST(req('',{action:'publish',id,revision:2}))).status).toBe(200);expect(mocks.signal).toHaveBeenCalledTimes(1);
+ });
+ it('creates native alerts only on approved price boundaries',async()=>{expect((await POST(req('',{action:'alert',id,revision:2,level:'entry0'}))).status).toBe(200);expect(mocks.alert).toHaveBeenCalledWith('owner1',expect.objectContaining({symbol:'AMAT',targetPrice:285,condition:'BELOW'}));expect((await POST(req('',{action:'alert',id,revision:2,level:'target2'}))).status).toBe(400);expect(mocks.alert).toHaveBeenCalledTimes(1);});
+});

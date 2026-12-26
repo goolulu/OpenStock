@@ -26,7 +26,7 @@ it('keeps the sidebar focused on investing while retaining language and account 
     expect(screen.queryByText('Orbit')).toBeNull();
     expect(screen.queryByAltText('ProxySeller')).toBeNull();
     expect(screen.queryAllByText(en.Sidebar.sponsor)).toHaveLength(0);
-    for (const label of [en.Sidebar.overview, en.Sidebar.portfolio]) {
+    for (const label of [en.Sidebar.overview, en.Sidebar.portfolio, en.Sidebar.decision]) {
         expect(screen.getByRole('link', { name:label })).toBeTruthy();
     }
     expect(screen.getByRole('link', { name:/Watchlist/ })).toBeTruthy();
