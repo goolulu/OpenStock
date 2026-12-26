@@ -4,7 +4,7 @@ import Link from "next/link";
 import Image from "next/image";
 import { usePathname, useRouter } from "next/navigation";
 import { useTranslations } from "next-intl";
-import { BookOpen, Code2, Heart, Info, LayoutDashboard, Wallet, LifeBuoy, LogOut, Search, Star } from "lucide-react";
+import { LayoutDashboard, Wallet, LogOut, Search, Star } from "lucide-react";
 import { openSearch } from "@/components/SearchCommand";
 import LanguageSwitcher from "@/components/LanguageSwitcher";
 import { signOut } from "@/lib/actions/auth.actions";
@@ -16,13 +16,6 @@ type SidebarProps = {
     user: User;
     watchlist: { symbol: string; company: string }[];
 };
-
-const RESOURCES = [
-    { href: '/help', label: 'help', icon: LifeBuoy },
-    { href: '/api-docs', label: 'apiDocs', icon: Code2 },
-    { href: '/about', label: 'about', icon: Info },
-    { href: '/terms', label: 'terms', icon: BookOpen },
-] as const;
 
 const Sidebar = ({ user, watchlist }: SidebarProps) => {
     const t = useTranslations('Sidebar');
@@ -84,18 +77,6 @@ const Sidebar = ({ user, watchlist }: SidebarProps) => {
             </div>
 
             <div className="mt-auto flex flex-col gap-0.5">
-                {RESOURCES.map(({ href, label, icon: Icon }) => (
-                    <Link key={href} href={href} className={cn('side-item h-8', pathname === href && 'is-active')}>
-                        <Icon /> {t(`resources.${label}`)}
-                    </Link>
-                ))}
-                <button
-                    type="button"
-                    onClick={() => window.dispatchEvent(new CustomEvent('open-donate-popup'))}
-                    className="side-item h-8 text-start"
-                >
-                    <Heart /> {t('support')}
-                </button>
                 <LanguageSwitcher />
             </div>
 
