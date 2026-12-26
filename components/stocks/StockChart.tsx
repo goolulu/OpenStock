@@ -626,11 +626,7 @@ export default function StockChart({ symbol, tvSymbol, scriptUrl, history, signa
 
     return (
         <>
-            <Panel title={t('title')} sub={chartSource} action={portfolio && bars ? <div className="flex flex-wrap items-center gap-1 text-xs" data-ibkr-trade-layers>
-                <span className="text-brand-ink me-1">IBKR layers</span>
-                <button className={`btn btn-ghost px-2 h-7 aria-pressed:bg-brand-soft aria-pressed:text-brand-ink`} aria-pressed={showIbkrTrades} onClick={()=>setShowIbkrTrades(v=>!v)} disabled={!['1d','1w','1M','1y'].includes(interval)}>Trades</button>
-                <button className="btn btn-ghost px-2 h-7 aria-pressed:bg-brand-soft aria-pressed:text-brand-ink" aria-pressed={showIbkrCost} onClick={()=>setShowIbkrCost(v=>!v)} disabled={!portfolio.costLineAllowed||portfolio.currency!==chartCurrency||splitAfterReport} title="Latest IBKR cost reference, not historical cost">Cost line</button>
-            </div> : undefined}>
+            <Panel title={t('title')} sub={chartSource}>
                 {locateNotice&&<p role="status" className="text-xs text-faint px-2 py-1">{locateNotice}</p>}
                 <div ref={frame} className="tv-frame group flex flex-col [&:fullscreen]:h-dvh [&:fullscreen]:rounded-none">
                     <div role="toolbar" aria-label={t('toolbarActions')}
@@ -758,6 +754,23 @@ export default function StockChart({ symbol, tvSymbol, scriptUrl, history, signa
                                             </DropdownMenuRadioItem>
                                         </DropdownMenuRadioGroup>
                                         {!supportsLogPrice && <p className="max-w-52 px-2 py-1 text-xs text-faint">{t('priceScale.positiveOnly')}</p>}
+                                        {portfolio && <>
+                                            <DropdownMenuSeparator />
+                                            <DropdownMenuLabel>{t('ibkrLayers.label')}</DropdownMenuLabel>
+                                            <DropdownMenuCheckboxItem checked={showIbkrTrades}
+                                                disabled={!['1d','1w','1M','1y'].includes(interval)}
+                                                onCheckedChange={value => setShowIbkrTrades(value === true)}
+                                                onSelect={event => event.preventDefault()}>
+                                                {t('ibkrLayers.trades')}
+                                            </DropdownMenuCheckboxItem>
+                                            <DropdownMenuCheckboxItem checked={showIbkrCost}
+                                                disabled={!portfolio.costLineAllowed || portfolio.currency !== chartCurrency || splitAfterReport}
+                                                onCheckedChange={value => setShowIbkrCost(value === true)}
+                                                onSelect={event => event.preventDefault()}
+                                                title={t('ibkrLayers.costHint')}>
+                                                {t('ibkrLayers.costLine')}
+                                            </DropdownMenuCheckboxItem>
+                                        </>}
                                     </DropdownMenuContent>
                                 </DropdownMenu>
                             )}

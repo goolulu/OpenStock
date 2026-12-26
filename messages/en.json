@@ -746,6 +746,12 @@
     "exitDrawingWorkspace": "Exit workspace",
     "fullDrawingTools": "Full drawing tools on TradingView",
     "chartSettings": "Chart settings",
+    "ibkrLayers": {
+      "label": "IBKR layers",
+      "trades": "Trades",
+      "costLine": "Cost line",
+      "costHint": "Latest IBKR cost reference, not historical cost"
+    },
     "candleStyle": {
       "label": "Candle style",
       "hollow": "Hollow candles",

@@ -746,6 +746,12 @@
     "exitDrawingWorkspace": "إغلاق مساحة الرسم",
     "fullDrawingTools": "أدوات الرسم الكاملة على TradingView",
     "chartSettings": "إعدادات الرسم البياني",
+    "ibkrLayers": {
+      "label": "طبقات IBKR",
+      "trades": "الصفقات",
+      "costLine": "خط التكلفة",
+      "costHint": "أحدث تكلفة مرجعية من IBKR، وليست التكلفة التاريخية"
+    },
     "candleStyle": {
       "label": "نمط الشموع",
       "hollow": "شموع مجوفة",

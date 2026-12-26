@@ -746,6 +746,12 @@
     "exitDrawingWorkspace": "Zakończ rysowanie",
     "fullDrawingTools": "Pełne narzędzia rysowania w TradingView",
     "chartSettings": "Ustawienia wykresu",
+    "ibkrLayers": {
+      "label": "Warstwy IBKR",
+      "trades": "Transakcje",
+      "costLine": "Linia kosztu",
+      "costHint": "Najnowszy koszt według IBKR, nie koszt historyczny"
+    },
     "candleStyle": {
       "label": "Styl świec",
       "hollow": "Świece puste",

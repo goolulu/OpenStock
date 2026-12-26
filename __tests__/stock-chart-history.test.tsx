@@ -12,6 +12,7 @@ import { weeklyChartBars } from '@/lib/chart-bars';
 import type { ChartHistory } from '@/lib/services/chart-history';
 import type { TradeSignal } from '@/lib/services/trade-signals';
 import type { ChartPattern } from '@/lib/chart-patterns';
+import type { StockPortfolio } from '@/lib/ibkr-flex-core';
 
 const chart = vi.hoisted(() => {
     type Range = { from: number; to: number };
@@ -25,6 +26,10 @@ const chart = vi.hoisted(() => {
         removeSeries: vi.fn(),
         setPriceScale: vi.fn(),
         setCandleOptions: vi.fn(),
+        setPortfolioMarkers: vi.fn(),
+        detachPortfolioMarkers: vi.fn(),
+        createPriceLine: vi.fn(() => ({})),
+        removePriceLine: vi.fn(),
         doubleClick: undefined as ((event: { time?: string; paneIndex?: number }) => void) | undefined,
         crosshair: undefined as ((event: { time?: string; point?: { x: number; y: number }; paneIndex?: number }) => void) | undefined,
         move: (range: Range) => {
@@ -39,6 +44,10 @@ vi.mock('lightweight-charts', async (importOriginal) => {
     const lib = await importOriginal<typeof import('lightweight-charts')>();
     return {
         ...lib,
+        createSeriesMarkers: (series: unknown, markers: unknown, options: unknown) => {
+            chart.setPortfolioMarkers(series, markers, options);
+            return { detach: chart.detachPortfolioMarkers };
+        },
         createChart: () => {
             const scale = {
                 getVisibleLogicalRange: () => chart.range,
@@ -67,6 +76,7 @@ vi.mock('lightweight-charts', async (importOriginal) => {
                     return ({
                     seriesType: () => definition === lib.BarSeries ? 'Bar' : 'Line',
                     attachPrimitive: chart.attachPrimitive, detachPrimitive: vi.fn(),
+                    createPriceLine: chart.createPriceLine, removePriceLine: chart.removePriceLine,
                     coordinateToPrice: (y:number) => 150-y*.2,
                     priceToCoordinate: (price:number) => (150-price)*5,
                     priceFormatter: () => ({ format:String }),
@@ -106,10 +116,10 @@ function stubChartFetch(fetch: (url: string, options?: RequestInit) => unknown) 
         : fetch(url, options));
 }
 
-function renderChart(history = initial, symbol = 'AAPL', signals: TradeSignal[] = [], patterns: ChartPattern[] = []) {
+function renderChart(history = initial, symbol = 'AAPL', signals: TradeSignal[] = [], patterns: ChartPattern[] = [], portfolio?: StockPortfolio) {
     return render(<StrictMode><NextIntlClientProvider locale="en" messages={en} timeZone="UTC">
         <FundamentalResearch analyses={[]}>
-            <StockChart symbol={symbol} tvSymbol={`NASDAQ:${symbol}`} scriptUrl="" history={history} signals={signals} patterns={patterns} />
+            <StockChart symbol={symbol} tvSymbol={`NASDAQ:${symbol}`} scriptUrl="" history={history} signals={signals} patterns={patterns} portfolio={portfolio} />
         </FundamentalResearch>
     </NextIntlClientProvider></StrictMode>);
 }
@@ -122,6 +132,10 @@ beforeEach(() => {
     chart.removeSeries.mockClear();
     chart.setPriceScale.mockClear();
     chart.setCandleOptions.mockClear();
+    chart.setPortfolioMarkers.mockClear();
+    chart.detachPortfolioMarkers.mockClear();
+    chart.createPriceLine.mockClear();
+    chart.removePriceLine.mockClear();
     localStorage.clear();
 });
 afterEach(() => vi.unstubAllGlobals());
@@ -509,6 +523,64 @@ describe('configuring stock chart indicators', () => {
     });
 });
 
+
+describe('IBKR chart settings', () => {
+    const portfolio: StockPortfolio = {
+        reportDate: '2026-04-19', currency: 'USD', accountCurrency: 'USD',
+        positions: [], quantity: 10, costPrice: 100, unrealizedBase: 70, valueBase: 1070,
+        realizedBase: 0, costLineAllowed: true,
+        trades: [{ conid:'100', symbol:'AAPL', underlying:'AAPL', appSymbol:'AAPL', asset:'STK',
+            currency:'USD', exchange:'NASDAQ', fx:1, multiplier:1, description:'Apple',
+            key:'example', date:'2025-12-02', time:'10:00:00', side:'BUY', quantity:10, price:100,
+            commission:-1, commissionCurrency:'USD', realizedBase:0, netCashBase:-1001,
+            tradeID:'example', execID:'example', origTradeID:'', source:'activity' }],
+    };
+
+    async function openSettings() {
+        fireEvent.keyDown(screen.getByRole('button', { name:'Chart settings' }), { key:'Enter' });
+        return screen.findByRole('menu');
+    }
+
+    it('uses independent checkbox settings rather than header buttons and toggles the real chart layers', async () => {
+        stubChartFetch(() => Promise.resolve(Response.json({ events: [] })));
+        renderChart(initial, 'AAPL', [], [], portfolio);
+        await screen.findByLabelText('Chart canvas');
+        expect(screen.queryByText('IBKR layers')).toBeNull();
+        expect(chart.setPortfolioMarkers).not.toHaveBeenCalled();
+        expect(chart.createPriceLine).not.toHaveBeenCalled();
+        await openSettings();
+        const trades = screen.getByRole('menuitemcheckbox', { name:'Trades' });
+        const cost = screen.getByRole('menuitemcheckbox', { name:'Cost line' });
+        expect(trades.getAttribute('aria-checked')).toBe('false');
+        expect(cost.getAttribute('aria-checked')).toBe('false');
+        fireEvent.click(trades);
+        expect(trades.getAttribute('aria-checked')).toBe('true');
+        expect(chart.setPortfolioMarkers).toHaveBeenLastCalledWith(expect.anything(),
+            [expect.objectContaining({ time:'2025-12-02', text:'IBKR B 10 @100' })], { autoScale:false });
+        fireEvent.click(cost);
+        expect(cost.getAttribute('aria-checked')).toBe('true');
+        expect(chart.createPriceLine).toHaveBeenCalledWith(expect.objectContaining({ price:100, title:'IBKR cost' }));
+        fireEvent.click(trades);
+        fireEvent.click(cost);
+        expect(chart.detachPortfolioMarkers).toHaveBeenCalled();
+        expect(chart.removePriceLine).toHaveBeenCalled();
+        expect(trades.getAttribute('aria-checked')).toBe('false');
+        expect(cost.getAttribute('aria-checked')).toBe('false');
+    });
+
+    it('retains cost-line safety restrictions and hides the IBKR section without portfolio data', async () => {
+        stubChartFetch(() => Promise.resolve(Response.json({ events: [] })));
+        const first = renderChart(initial, 'AAPL', [], [], { ...portfolio, currency:'HKD' });
+        await screen.findByLabelText('Chart canvas');
+        await openSettings();
+        expect(screen.getByRole('menuitemcheckbox', { name:'Cost line' }).getAttribute('aria-disabled')).toBe('true');
+        first.unmount();
+        renderChart();
+        await screen.findByLabelText('Chart canvas');
+        await openSettings();
+        expect(screen.queryByText('IBKR layers')).toBeNull();
+    });
+});
 
 describe('setting the native chart price scale', () => {
     async function openChartSettings() {
