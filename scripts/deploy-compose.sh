@@ -33,6 +33,29 @@ if [[ -z "${IBKR_FLEX_PROXY_URL:-}" && -r "$deploy_path/ibkr-flex-proxy-url" ]];
     fi
     export IBKR_FLEX_PROXY_URL
 fi
+# Keep the capability token on the user's private deployment host, outside releases
+# and source control. Parse only the four literal keys; never source shell code.
+decision_config="$HOME/.config/openstock/decision-codex.env"
+if [[ -e "$decision_config" || -L "$decision_config" ]]; then
+    if [[ ! -f "$decision_config" || -L "$decision_config" || ! -O "$decision_config" || "$(stat -c %a "$decision_config")" != 600 ]]; then
+        echo "Decision Codex configuration must be a private owner-only file (0600)." >&2
+        exit 1
+    fi
+    DECISION_CODEX_URL='' DECISION_CODEX_TOKEN='' DECISION_CODEX_CWD='' DECISION_CODEX_OWNER_ID=''
+    while IFS='=' read -r key value || [[ -n "$key" ]]; do
+        case "$key" in
+            DECISION_CODEX_URL|DECISION_CODEX_TOKEN|DECISION_CODEX_CWD|DECISION_CODEX_OWNER_ID) export "$key=$value" ;;
+            '') ;;
+            *) echo "Unexpected key in private Decision Codex configuration." >&2; exit 1 ;;
+        esac
+    done < "$decision_config"
+    if [[ ! "${DECISION_CODEX_URL:-}" =~ ^ws://100\.(6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7])\.[0-9]{1,3}\.[0-9]{1,3}:[0-9]{1,5}/?$ ||
+          ! "${DECISION_CODEX_CWD:-}" = /* || ! "${DECISION_CODEX_OWNER_ID:-}" =~ ^[a-zA-Z0-9_-]+$ ||
+          ${#DECISION_CODEX_TOKEN} -lt 24 ]]; then
+        echo "Private Decision Codex configuration is incomplete or invalid." >&2
+        exit 1
+    fi
+fi
 compose=(docker compose --project-name openstock --env-file "$release_path/.env"
     --project-directory "$release_path" -f "$release_path/docker-compose.yml")
 

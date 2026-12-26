@@ -14,6 +14,10 @@ services:
     environment:
       YAHOO_FINANCE_PROXY_URL: ${YAHOO_FINANCE_PROXY_URL:-}
       IBKR_FLEX_PROXY_URL: ${IBKR_FLEX_PROXY_URL:-}
+      DECISION_CODEX_URL: ${DECISION_CODEX_URL:-}
+      DECISION_CODEX_TOKEN: ${DECISION_CODEX_TOKEN:-}
+      DECISION_CODEX_CWD: ${DECISION_CODEX_CWD:-}
+      DECISION_CODEX_OWNER_ID: ${DECISION_CODEX_OWNER_ID:-}
     # Reach MongoDB running on the host, including on Linux Docker Engine.
     extra_hosts:
       - "host.docker.internal:host-gateway"
