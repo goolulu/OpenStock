@@ -44,10 +44,26 @@ describe('committee data and job safety',()=>{
     expect(()=>checkedOpinion({...opinion,claims:[{statement:'fabricated',kind:'evidence',evidenceIds:[]}]},[])).toThrow('invalid_citations');
  });
  it('separate seat prompts; the chair alone sees analyst outputs',async()=>{
-    const calls:string[]=[];const seat=vi.fn(async(_config,prompt,schema)=>{calls.push(prompt);return {value:schema.parse(calls.length===4?chair:opinion),model:'fixture-model'};}) as unknown as Parameters<typeof runDecisionCommittee>[3];
+    const calls:string[]=[];let inFlight=0,peak=0;const release:(()=>void)[]=[];
+    const seat=vi.fn(async(_config,prompt,schema)=>{const index=calls.length;calls.push(prompt);inFlight++;peak=Math.max(peak,inFlight);if(index<3)await new Promise<void>(resolve=>release.push(resolve));inFlight--;return {value:schema.parse(index===3?chair:opinion),model:'fixture-model-'+index};}) as unknown as Parameters<typeof runDecisionCommittee>[3];
     const input:CommitteeInput={symbol:'AMAT',revision:3,asOf:at.toISOString(),thesis:'hypothesis',invalidation:'test',assumptions:'[]',valuation:'{}',evidence:[]};
-    const stages:string[]=[];const result=await runDecisionCommittee(config,input,async s=>{stages.push(s);},seat);
-    expect(stages).toEqual(['bull','base','bear','chair']);expect(new Set(calls.slice(0,3)).size).toBe(3);expect(calls.slice(0,3).every(p=>!p.includes('Evidence limited'))).toBe(true);expect(calls[3]).toContain('Evidence limited');expect(result.models).toHaveLength(4);
+    const stages:string[]=[];const work=runDecisionCommittee(config,input,async s=>{stages.push(s);},seat);
+    await vi.waitFor(()=>expect(release).toHaveLength(3));expect(peak).toBe(3);expect(calls).toHaveLength(3);
+    release[2]();await vi.waitFor(()=>expect(stages).toContain('analysts:1/3'));expect(calls).toHaveLength(3);
+    release[0]();await vi.waitFor(()=>expect(stages).toContain('analysts:2/3'));expect(calls).toHaveLength(3);
+    release[1]();const result=await work;
+    expect(stages).toEqual(['analysts:0/3','analysts:1/3','analysts:2/3','analysts:3/3','chair']);expect(new Set(calls.slice(0,3)).size).toBe(3);expect(calls.slice(0,3).every(p=>!p.includes('Evidence limited'))).toBe(true);expect(calls[3]).toContain('Evidence limited');expect(result.models).toEqual(['fixture-model-0','fixture-model-1','fixture-model-2','fixture-model-3']);
+ });
+ it('waits for the other parallel seats before freeing the global lease after a failed seat',async()=>{
+    const {r}=await approved();const release:(()=>void)[]=[];let calls=0;
+    const seat=vi.fn(async(_cfg,_prompt,schema)=>{const index=calls++;if(index===1)throw Error('codex_timeout');await new Promise<void>(resolve=>release.push(resolve));return {value:schema.parse(opinion),model:'fixture'};}) as unknown as Parameters<typeof runDecisionCommittee>[3];
+    const service=createCommitteeService(db,config,(cfg,input,stage)=>runDecisionCommittee(cfg,input,stage,seat),()=>at);
+    const job=await service.start('a',r);const work=service.run('a',job);
+    await vi.waitFor(()=>expect(release).toHaveLength(2));expect(calls).toBe(3);
+    await expect(service.start('a',r)).rejects.toMatchObject({code:'committee_busy'});
+    release[0]();release[1]();await work;
+    expect((await service.view('a',r.id)).runs[0]).toMatchObject({status:'failed',error:'codex_timeout',failedStage:'base'});expect(calls).toBe(3);
+    expect((await service.start('a',r)).status).toBe('running');
  });
  it('allows every seat two minutes and keeps the lease past the former five-minute deadline',async()=>{
     expect(COMMITTEE_SEAT_TIMEOUT_MS).toBe(120_000);expect(COMMITTEE_DEADLINE_MS).toBeGreaterThan(4*COMMITTEE_SEAT_TIMEOUT_MS);

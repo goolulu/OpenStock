@@ -1,5 +1,5 @@
 'use client';
-import {useEffect,useState} from 'react';
+import {useCallback,useEffect,useRef,useState} from 'react';
 import Panel from '@/components/Panel';
 import type {DecisionRecord} from '@/lib/investment-decision';
 import type {ExecutionReview,ExecutionLeg} from '@/lib/decision-executions';
@@ -36,16 +36,19 @@ function Opinion({title,opinion}:{title:string;opinion:AnalystOpinion}){
 }
 export function CommitteePanel({record,dirty,onCopy}:{record:DecisionRecord;dirty:boolean;onCopy:(text:string,runId:string)=>void}){
     const [data,setData]=useState<CommitteeView>(),[selected,setSelected]=useState(''),[busy,setBusy]=useState(false),[error,setError]=useState('');
-    const load=async()=>{try{setData(await request('?view=committee&id='+record.id));setError('');}catch(e){setError(String(e));}};
-    useEffect(()=>{void load();},[record.id]);
+    const requestSequence=useRef(0),loading=useRef(false);
+    const load=useCallback(async()=>{if(loading.current)return;loading.current=true;const seq=++requestSequence.current;try{const response=await request<CommitteeView>('?view=committee&id='+record.id);if(seq===requestSequence.current){setData(response);setError('');}}catch(e){if(seq===requestSequence.current)setError(String(e));}finally{loading.current=false;}},[record.id]);
+    useEffect(()=>{void load();},[load]);
     const running=data?.runs.some(r=>r.status==='running');
-    useEffect(()=>{if(!running)return;const timer=setInterval(()=>void load(),5000);return()=>clearInterval(timer);},[running,record.id]);
-    const start=async()=>{setBusy(true);try{const row=await request<CommitteeRun>('',{action:'committee',id:record.id,revision:record.revision});setSelected(row.id);setData(prev=>({enabled:true,runs:[row,...(prev?.runs??[])]}));setError('');}catch(e){setError(String(e));}finally{setBusy(false);}};
+    useEffect(()=>{if(!running)return;const timer=setInterval(()=>void load(),5000);return()=>clearInterval(timer);},[running,load]);
+    const start=async()=>{++requestSequence.current;setBusy(true);try{const row=await request<CommitteeRun>('',{action:'committee',id:record.id,revision:record.revision});setSelected(row.id);setData(prev=>({enabled:true,runs:[row,...(prev?.runs??[])]}));setError('');}catch(e){setError(String(e));}finally{setBusy(false);}};
     const run=data?.runs.find(r=>r.id===selected)??data?.runs[0],result=run?.result;
-    return <Panel title="AI Investment Committee" sub="Three independent Codex research seats, then a chair. Uses saved thesis and cached news/EPS only (no broker account data, live search or auto orders)." action={<button className="btn btn-ghost text-xs" onClick={()=>void load()}>Refresh</button>}>
+    const runningStage=data?.runs.find(r=>r.status==='running')?.stage??'queued';
+    const progressLabel=runningStage.startsWith('analysts:')?'分析席已完成 '+runningStage.slice('analysts:'.length):runningStage==='chair'?'主席汇总中':runningStage==='queued'||runningStage==='preparing'?'任务准备中':runningStage;
+    return <Panel title="AI Investment Committee" sub="Three independent Codex research seats in parallel, then a chair. Uses saved thesis and cached news/EPS only (no broker account data, live search or auto orders)." action={<button className="btn btn-ghost text-xs" disabled={busy} onClick={()=>void load()}>Refresh</button>}>
         <div className="p-3 space-y-3">
-            <div className="flex items-center flex-wrap gap-2"><button className="btn btn-primary" onClick={()=>void start()} disabled={!data?.enabled||busy||!!running||dirty}>Run committee</button>{dirty&&<span className="text-xs text-warn">Save your draft first.</span>}{data&&!data.enabled&&<span className="text-xs text-faint">Research endpoint not configured for this account.</span>}{running&&<span role="status" className="pill text-warn">Running · {(data?.runs.find(r=>r.status==='running')?.stage??'queued')} · 分席生成，可能需要几分钟</span>}</div>
-            <p className="text-xs text-faint">Runs on the private ThinkPad App Server; consumes subscription usage. Evidence, inference and unknowns are labelled separately. AI suggestions require your review.</p>
+            <div className="flex items-center flex-wrap gap-2"><button className="btn btn-primary" onClick={()=>void start()} disabled={!data?.enabled||busy||!!running||dirty}>Run committee</button>{dirty&&<span className="text-xs text-warn">Save your draft first.</span>}{data&&!data.enabled&&<span className="text-xs text-faint">Research endpoint not configured for this account.</span>}{running&&<span role="status" className="pill text-warn">后台生成 · {progressLabel}</span>}</div>
+            <p className="text-xs text-faint">提交后可离开此页面，任务继续在 ThinkPad 上运行；返回后可查看进度和结果。Uses subscription usage. Evidence, inference and unknowns are labelled separately. AI suggestions require your review.</p>
             {error&&<p role="alert" className="text-xs text-warn">{error}</p>}
             {!!data?.runs.length&&<label className="flex flex-wrap items-center gap-2 text-xs text-faint">Research history<select aria-label="Committee run" className={selectClass} value={run?.id??''} onChange={e=>setSelected(e.target.value)}>{data.runs.map(r=><option key={r.id} value={r.id}>{r.createdAt.slice(0,16).replace('T',' ')} UTC · v{r.revision} · {r.status}</option>)}</select></label>}
             {run&&<><p className="text-xs text-faint">Input revision {run.revision} · As of {run.input.asOf.slice(0,16)} UTC {record.revision!==run.revision&&<span className="text-warn">· Older snapshot</span>}</p>{run.status==='failed'&&<p className="text-xs text-warn" role="alert">Research stopped{run.failedStage?' at '+run.failedStage:''}: {run.error==='codex_timeout'?'模型响应超时，请稍后重试（codex_timeout）':run.error==='codex_unavailable'||run.error==='codex_disconnected'?'模型连接暂时不可用（'+run.error+'）':run.error??'research_failed'}. 已保存的投资计划不受影响。</p>}

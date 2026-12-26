@@ -23,6 +23,14 @@ describe('Phase two panels',()=>{
     fireEvent.click(screen.getByRole('button',{name:'Link fill'}));await waitFor(()=>expect(update).toHaveBeenCalledWith(expect.objectContaining({revision:4})));
     const post=fetchMock.mock.calls.find((c)=>c[1]?.method==='POST')!;expect(JSON.parse(post[1].body)).toEqual({action:'link-execution',id,revision:3,executionKey:'e1',leg:'entry0',approvalRevision:3});
  });
+ it('resumes a persisted running job upon returning to the panel, without sending another request',async()=>{
+    fetchMock.mockResolvedValue(Response.json({enabled:true,runs:[{...completed,result:undefined,status:'running',stage:'analysts:2/3'}]}));
+    const copy=vi.fn();const first=render(<CommitteePanel record={record} dirty={false} onCopy={copy}/>);
+    expect((await screen.findByRole('status')).textContent).toContain('2/3');expect((screen.getByRole('button',{name:'Run committee'}) as HTMLButtonElement).disabled).toBe(true);
+    first.unmount();fetchMock.mockResolvedValue(Response.json({enabled:true,runs:[completed]}));
+    render(<CommitteePanel record={record} dirty={false} onCopy={copy}/>);await screen.findByText('Fixture conclusion');
+    expect(fetchMock.mock.calls.some(c=>c[1]?.method==='POST')).toBe(false);
+ });
  it('shows the failed seat and a readable timeout, without changing the plan',async()=>{
     fetchMock.mockResolvedValue(Response.json({enabled:true,runs:[{...completed,result:undefined,status:'failed',stage:'failed',failedStage:'bear',error:'codex_timeout'}]}));
     render(<CommitteePanel record={record} dirty={false} onCopy={vi.fn()}/>);
