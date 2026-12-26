@@ -7,7 +7,7 @@ import type {DecisionRecord} from '@/lib/investment-decision';
 import {NEWS_COLLECTION,type StockNewsArticle} from '@/lib/stock-news-core';
 import {DecisionError} from './investment-decisions';
 import {codexSettings,runDecisionCommittee} from './decision-codex';
-import type {CommitteeInput,CommitteeRun,CommitteeView,Evidence} from '@/lib/decision-committee';
+import {COMMITTEE_DEADLINE_MS,type CommitteeInput,type CommitteeRun,type CommitteeView,type Evidence} from '@/lib/decision-committee';
 type Row=Omit<CommitteeRun,'id'>&{_id:string;owner:string;deadline:Date};
 type Lease={_id:string;jobId:string|null;until:Date};
 const DTO=({_id,owner:_owner,deadline:_deadline,...r}:Row):CommitteeRun=>({id:_id,...r});
@@ -29,14 +29,14 @@ export function createCommitteeService(db:Db,config=codexSettings(),runner=runDe
         return {symbol:row.symbol,revision:row.revision,asOf,thesis:d.thesis,invalidation:d.invalidation,assumptions:JSON.stringify(d.assumptions.map(a=>({label:a.label,original:a.original,latest:a.latest,unit:a.unit,source:a.source,observedOn:a.observedOn,operator:a.operator,threshold:a.threshold}))).slice(0,7000),valuation:JSON.stringify(d.valuation).slice(0,4000),evidence:sources};
     }
     async function view(owner:string,id:string):Promise<CommitteeView>{
-        const at=now();await jobs.updateMany({owner,decisionId:id,status:'running',deadline:{$lt:at}},{$set:{status:'failed',stage:'failed',error:'run_interrupted',finishedAt:at.toISOString()}});
+        const at=now();await jobs.updateMany({owner,decisionId:id,status:'running',deadline:{$lt:at}},[{$set:{status:'failed',failedStage:'$stage',stage:'failed',error:'run_interrupted',finishedAt:at.toISOString()}}]);
         const rows=await jobs.find({owner,decisionId:id}).sort({createdAt:-1}).limit(10).toArray();
         return {enabled:config?.owner===owner,runs:rows.map(DTO)};
     }
     async function start(owner:string,row:DecisionRecord){
         if(!config||config.owner!==owner)throw new DecisionError('committee_not_configured',409);
         if(await jobs.countDocuments({owner,decisionId:row.id})>=100)throw new DecisionError('committee_history_limit',409);
-        const input=await evidence(row);const at=now(),jobId=randomUUID(),deadline=new Date(at.getTime()+5*60000);
+        const input=await evidence(row);const at=now(),jobId=randomUUID(),deadline=new Date(at.getTime()+COMMITTEE_DEADLINE_MS);
         try{await leases.updateOne({_id:'codex'},{$setOnInsert:{jobId:null,until:new Date(0)}},{upsert:true});}catch(e){if(!(e&&typeof e==='object'&&'code'in e&&e.code===11000))throw e;}
         const lock=await leases.findOneAndUpdate({_id:'codex',until:{$lte:at}},{$set:{jobId,until:deadline}},{returnDocument:'after'});
         if(!lock)throw new DecisionError('committee_busy',409,'A committee is already running. Check its status before starting another.');
@@ -51,13 +51,14 @@ export function createCommitteeService(db:Db,config=codexSettings(),runner=runDe
         if(!lock)return;
         const claimed=await jobs.updateOne({...filter,stage:'queued',deadline:{$gt:now()}},{$set:{stage:'preparing'}});
         if(!claimed.matchedCount)return;
-        const stage=async(step:string)=>{const r=await jobs.updateOne(filter,{$set:{stage:step}});if(!r.matchedCount)throw Error('run_interrupted');};
+        let currentStage='preparing';
+        const stage=async(step:string)=>{const r=await jobs.updateOne({...filter,deadline:{$gt:now()}},{$set:{stage:step}});if(!r.matchedCount)throw Error('run_interrupted');currentStage=step;};
         try{
             const result=await runner(config,job.input,stage);
             await jobs.updateOne(filter,{$set:{status:'complete',stage:'complete',result,finishedAt:now().toISOString()}});
         }catch(e){
             const error=e instanceof Error&&/^(codex_[a-z_]+|invalid_citations|run_interrupted)$/.test(e.message)?e.message:'research_failed';
-            await jobs.updateOne(filter,{$set:{status:'failed',stage:'failed',error,finishedAt:now().toISOString()}});
+            await jobs.updateOne(filter,{$set:{status:'failed',stage:'failed',failedStage:currentStage,error,finishedAt:now().toISOString()}});
         }finally{await leases.updateOne({_id:'codex',jobId:job.id},{$set:{jobId:null,until:new Date(0)}});}
     }
     return {view,start,run};

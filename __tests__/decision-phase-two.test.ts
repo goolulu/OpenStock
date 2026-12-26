@@ -6,7 +6,7 @@ import {createDecisionService} from '@/lib/services/investment-decisions';
 import {createCommitteeService} from '@/lib/services/decision-committee';
 import {codexSettings,runDecisionCommittee} from '@/lib/services/decision-codex';
 import {confirmedExecutions,decisionApprovals,executionReview,eligibleExecution} from '@/lib/decision-executions';
-import {checkedOpinion,type AnalystOpinion,type ChairOpinion,type CommitteeInput} from '@/lib/decision-committee';
+import {COMMITTEE_DEADLINE_MS,COMMITTEE_SEAT_TIMEOUT_MS,checkedOpinion,type AnalystOpinion,type ChairOpinion,type CommitteeInput} from '@/lib/decision-committee';
 import type {FlexTrade} from '@/lib/ibkr-flex-core';
 let mongo:MongoMemoryServer,client:MongoClient,db:Db;
 beforeAll(async()=>{mongo=await MongoMemoryServer.create();client=new MongoClient(mongo.getUri());await client.connect();db=client.db('decision_phase2');},30000);
@@ -49,6 +49,18 @@ describe('committee data and job safety',()=>{
     const stages:string[]=[];const result=await runDecisionCommittee(config,input,async s=>{stages.push(s);},seat);
     expect(stages).toEqual(['bull','base','bear','chair']);expect(new Set(calls.slice(0,3)).size).toBe(3);expect(calls.slice(0,3).every(p=>!p.includes('Evidence limited'))).toBe(true);expect(calls[3]).toContain('Evidence limited');expect(result.models).toHaveLength(4);
  });
+ it('allows every seat two minutes and keeps the lease past the former five-minute deadline',async()=>{
+    expect(COMMITTEE_SEAT_TIMEOUT_MS).toBe(120_000);expect(COMMITTEE_DEADLINE_MS).toBeGreaterThan(4*COMMITTEE_SEAT_TIMEOUT_MS);
+    const {r}=await approved();let clock=at;
+    const service=createCommitteeService(db,config,async()=>{throw Error('codex_timeout');},()=>clock);
+    await service.start('a',r);
+    clock=new Date(at.getTime()+5*60_000+1);
+    expect((await service.view('a',r.id)).runs[0].status).toBe('running');
+    await expect(service.start('a',r)).rejects.toMatchObject({code:'committee_busy'});
+    clock=new Date(at.getTime()+COMMITTEE_DEADLINE_MS+1);
+    expect((await service.view('a',r.id)).runs[0]).toMatchObject({status:'failed',error:'run_interrupted',failedStage:'queued'});
+    expect((await service.start('a',r)).status).toBe('running');
+ });
  it('persists evidence, isolates owners, serializes runs and preserves failures/success without approving',async()=>{
     const {s,r}=await approved();await db.collection('analyst_eps_observations').insertOne({ticker:'AMAT',period:'annual',periodEnd:'2027-10-31',consensus:19,observedOn:'2026-12-22'});
     const runner=vi.fn(async(_config,_input,stage)=>{await stage('bull');return {bull:opinion,base:opinion,bear:opinion,chair,models:['a','b','c','d']};}) as unknown as typeof runDecisionCommittee;
@@ -58,8 +70,8 @@ describe('committee data and job safety',()=>{
     await Promise.all([svc.run('a',job),svc.run('a',job)]);
     expect(runner).toHaveBeenCalledTimes(1);expect((await svc.view('b',r.id)).runs).toEqual([]);expect((await svc.view('a',r.id)).runs[0]).toMatchObject({status:'complete',result:{chair}});
     expect(await s.read('a',r.id)).toEqual(r);
-    const failure=createCommitteeService(db,config,async()=>{throw Error('codex_timeout');},()=>at);
+    const failure=createCommitteeService(db,config,async(_c,_i,stage)=>{await stage('bear');throw Error('codex_timeout');},()=>at);
     const second=await failure.start('a',r);await failure.run('a',second);
-    expect((await failure.view('a',r.id)).runs.some(x=>x.status==='failed'&&x.error==='codex_timeout')).toBe(true);
+    expect((await failure.view('a',r.id)).runs.some(x=>x.status==='failed'&&x.error==='codex_timeout'&&x.failedStage==='bear')).toBe(true);
  });
 });

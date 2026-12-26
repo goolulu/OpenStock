@@ -15,7 +15,7 @@ import {confirmedExecutions,executionReview} from '@/lib/decision-executions';
 import {getCommitteeService} from '@/lib/services/decision-committee';
 export const runtime='nodejs';
 export const dynamic='force-dynamic';
-export const maxDuration=300;
+export const maxDuration=600;
 const json=(data:unknown,status=200)=>NextResponse.json(data,{status,headers:{'Cache-Control':'private, no-store','Vary':'Cookie'}});
 function safe(error:unknown){
     if(error instanceof DecisionError)return json({error:error.code,message:error.message},error.status);

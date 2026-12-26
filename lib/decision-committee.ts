@@ -9,7 +9,9 @@ export type ChairOpinion=z.infer<typeof chairSchema>;
 export type Evidence={id:string;label:string;date:string;detail:string;url?:string};
 export type CommitteeInput={symbol:string;revision:number;asOf:string;thesis:string;invalidation:string;assumptions:string;valuation:string;evidence:Evidence[]};
 export type CommitteeResult={bull:AnalystOpinion;base:AnalystOpinion;bear:AnalystOpinion;chair:ChairOpinion;models:string[]};
-export type CommitteeRun={id:string;decisionId:string;revision:number;createdAt:string;finishedAt?:string;status:'running'|'complete'|'failed';stage:string;error?:string;input:CommitteeInput;result?:CommitteeResult};
+export const COMMITTEE_SEAT_TIMEOUT_MS=120_000;
+export const COMMITTEE_DEADLINE_MS=4*COMMITTEE_SEAT_TIMEOUT_MS+60_000;
+export type CommitteeRun={id:string;decisionId:string;revision:number;createdAt:string;finishedAt?:string;status:'running'|'complete'|'failed';stage:string;failedStage?:string;error?:string;input:CommitteeInput;result?:CommitteeResult};
 export type CommitteeView={enabled:boolean;runs:CommitteeRun[]};
 export function checkedOpinion<T extends {claims:{kind:string;evidenceIds:string[]}[]}>(opinion:T,sourceIds:string[]){
     if(opinion.claims.some(c=>c.evidenceIds.some(id=>!sourceIds.includes(id))||(c.kind==='evidence'&&!c.evidenceIds.length)))throw Error('invalid_citations');

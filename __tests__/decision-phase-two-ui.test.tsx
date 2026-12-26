@@ -23,6 +23,11 @@ describe('Phase two panels',()=>{
     fireEvent.click(screen.getByRole('button',{name:'Link fill'}));await waitFor(()=>expect(update).toHaveBeenCalledWith(expect.objectContaining({revision:4})));
     const post=fetchMock.mock.calls.find((c)=>c[1]?.method==='POST')!;expect(JSON.parse(post[1].body)).toEqual({action:'link-execution',id,revision:3,executionKey:'e1',leg:'entry0',approvalRevision:3});
  });
+ it('shows the failed seat and a readable timeout, without changing the plan',async()=>{
+    fetchMock.mockResolvedValue(Response.json({enabled:true,runs:[{...completed,result:undefined,status:'failed',stage:'failed',failedStage:'bear',error:'codex_timeout'}]}));
+    render(<CommitteePanel record={record} dirty={false} onCopy={vi.fn()}/>);
+    const error=await screen.findByRole('alert');expect(error.textContent).toContain('bear');expect(error.textContent).toContain('模型响应超时');expect(error.textContent).toContain('投资计划不受影响');
+ });
  it('displays three independent results and copies suggestion into editable draft, not approval',async()=>{
     const copy=vi.fn();render(<CommitteePanel record={record} dirty={false} onCopy={copy}/>);await screen.findByText('Fixture conclusion');expect(screen.getByText('Bull / 多头')).toBeTruthy();expect(screen.getByText('Chair / 主席裁决')).toBeTruthy();
     fireEvent.click(screen.getByRole('button',{name:'Copy suggested thesis to draft'}));expect(copy).toHaveBeenCalledWith('Suggested thesis','job');expect(fetchMock.mock.calls.some(c=>c[1]?.method==='POST')).toBe(false);
