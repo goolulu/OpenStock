@@ -21,6 +21,11 @@ it('keeps the sidebar focused on investing while retaining language and account 
         expect(container.querySelector(`a[href="${href}"]`)).toBeNull();
     }
     expect(screen.queryByRole('button', { name: en.Sidebar.support })).toBeNull();
+    expect(container.querySelector('a[href="/sponsor#tiers"]')).toBeNull();
+    expect(screen.queryByText(en.Sidebar.sponsorPitch)).toBeNull();
+    expect(screen.queryByText('Orbit')).toBeNull();
+    expect(screen.queryByAltText('ProxySeller')).toBeNull();
+    expect(screen.queryAllByText(en.Sidebar.sponsor)).toHaveLength(0);
     for (const label of [en.Sidebar.overview, en.Sidebar.portfolio]) {
         expect(screen.getByRole('link', { name:label })).toBeTruthy();
     }
