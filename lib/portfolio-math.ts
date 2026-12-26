@@ -9,6 +9,16 @@ export function periodDays(days:FlexDailyResult[],period:PortfolioPeriod){
     const start=period==='YTD'?y+'-01-01':addDays(end,-(period==='1M'?30:period==='3M'?90:365));
     return days.filter(d=>d.date>=start);
 }
+/** Browse the full imported history using the selected preset's latest window size.
+ * Offset counts report dates back from the latest; clamping prevents blank space.
+ */
+export function portfolioTimeWindow(days:FlexDailyResult[],period:PortfolioPeriod,offset=0){
+    const size=periodDays(days,period).length;
+    const maxOffset=Math.max(0,days.length-size);
+    const back=Math.max(0,Math.min(maxOffset,Math.round(offset)));
+    const end=days.length-back;
+    return {days:days.slice(end-size,end),offset:back,maxOffset};
+}
 export function dailyTotals(days:FlexDailyResult[]){
     const known=days.filter(d=>d.pnl!==null);
     const complete=days.length>0&&known.length===days.length;

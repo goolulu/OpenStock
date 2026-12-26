@@ -31,6 +31,8 @@ try{
     assert(!JSON.stringify(snapshot).includes('UFIXTURE0001'));
     const readView=async query=>{const r=await fetch(origin+'/api/ibkr-flex?'+query,{headers:ownerHeaders});assert.equal(r.status,200);assert.equal(r.headers.get('cache-control'),'private, no-store');return r.json();};
     const summary=await readView('view=overview');assert.equal(summary.days[0][5],325);assert.equal(summary.days[0][4],400);assert(!('trades' in summary));assert(!('logs' in summary));assert(!('securityPnl' in summary));
+    const benchmark=await readView('view=benchmark&ticker=QQQ');assert.equal(benchmark.ticker,'QQQ');assert(benchmark.benchmark===null||Array.isArray(benchmark.benchmark));assert.deepEqual(Object.keys(benchmark).sort(),['benchmark','ticker']);
+    assert.equal((await fetch(origin+'/api/ibkr-flex?view=benchmark&ticker=AMAT',{headers:ownerHeaders})).status,400);
     const calendar=await readView('view=calendar&month=2026-12');assert.equal(calendar.days[0].pnl,325);assert(Array.isArray(calendar.days[0].attribution));
     assert.deepEqual((await readView('view=calendar&month=2026-11')).days,[]);
     const executions=await readView('view=trades&q=AMAT');assert.equal(executions.total,1);assert.equal(executions.trades[0].symbol,'AMAT');

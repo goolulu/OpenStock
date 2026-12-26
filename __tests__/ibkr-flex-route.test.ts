@@ -27,6 +27,24 @@ describe('private IBKR Flex endpoint contract',()=>{
         mocks.session.mockResolvedValue(null);
         expect((await GET(new NextRequest('https://openstock.test/api/ibkr-flex?view=trades'))).status).toBe(401);
     });
+    it('returns only the allow-listed on-demand benchmark and preserves owner scope',async()=>{
+        const series=[{date:'2026-12-23',adjustedClose:500}];
+        mocks.benchmark.mockResolvedValue(series);
+        const r=await GET(new NextRequest('https://openstock.test/api/ibkr-flex?view=benchmark&ticker=QQQ'));
+        expect(r.status).toBe(200);
+        expect(r.headers.get('cache-control')).toBe('private, no-store');
+        expect(await r.json()).toEqual({ticker:'QQQ',benchmark:series});
+        expect(mocks.snapshot).toHaveBeenCalledWith('owner1');
+        expect(mocks.benchmark).toHaveBeenCalledWith(expect.anything(),'QQQ');
+        const invalid=await GET(new NextRequest('https://openstock.test/api/ibkr-flex?view=benchmark&ticker=AMAT'));
+        expect(invalid.status).toBe(400);
+        expect(mocks.benchmark).toHaveBeenCalledTimes(1);
+        mocks.benchmark.mockResolvedValue(undefined);
+        const unavailable=await GET(new NextRequest('https://openstock.test/api/ibkr-flex?view=benchmark&ticker=SPY'));
+        expect(await unavailable.json()).toEqual({ticker:'SPY',benchmark:null});
+        mocks.session.mockResolvedValue(null);
+        expect((await GET(new NextRequest('https://openstock.test/api/ibkr-flex?view=benchmark&ticker=QQQ'))).status).toBe(401);
+    });
     it('rejects cross-origin POST and rejects attempts to override identity',async()=>{const bad=await POST(req({action:'disconnect'},{Origin:'https://example.invalid','Sec-Fetch-Site':'cross-site'}));expect(bad.status).toBe(403);expect(mocks.disconnect).not.toHaveBeenCalled();const good=await POST(req({action:'disconnect',userId:'victim'}));expect(good.status).toBe(200);expect(mocks.disconnect).toHaveBeenCalledWith('owner1');});
     it('validates settings and returns no token',async()=>{expect((await POST(req({action:'save',token:'https://secret',activityQueryId:'1',dailyEnabled:true,confirmationEnabled:false}))).status).toBe(400);const response=await POST(req({action:'save',token:'123456789',activityQueryId:'12',dailyEnabled:true,confirmationEnabled:false}));expect(response.status).toBe(200);expect(await response.json()).toEqual({ok:true});});
     it('maps vendor errors without raw token-bearing messages',async()=>{mocks.run.mockRejectedValueOnce(new FlexError('auth_failed'));const r=await POST(req({action:'sync',kind:'activity'}));expect(r.status).toBe(502);expect(await r.json()).toEqual({error:'auth_failed'});mocks.run.mockRejectedValueOnce(Error('secret=123456'));const b=await POST(req({action:'sync',kind:'activity'}));expect(await b.json()).toEqual({error:'storage_unavailable'});});

@@ -4,6 +4,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import React from 'react';
 import type { PortfolioSnapshot, StockPortfolio } from '@/lib/ibkr-flex-core';
 import { packPortfolioOverview, parsePortfolioDetailQuery, portfolioDetail } from '@/lib/portfolio-views';
+import { addDays } from '@/lib/portfolio-math';
 import PortfolioDashboard from '@/components/portfolio/PortfolioDashboard';
 import StockPositionSummary,{PORTFOLIO_FOCUS_EVENT} from '@/components/portfolio/StockPositionSummary';
 vi.mock('next/link',()=>({default:({href,children,...props}:React.ComponentProps<'a'>)=><a href={href} {...props}>{children}</a>}));
@@ -15,6 +16,7 @@ const mockFetch=vi.fn(async(input:string,init?:RequestInit)=>{
     if(init?.method==='POST')return Response.json({ok:true});
     const params=new URL(input,'https://openstock.test').searchParams;
     if(params.get('view')==='overview')return Response.json(packPortfolioOverview(data));
+    if(params.get('view')==='benchmark')return Response.json({ticker:'QQQ',benchmark:[{date:'2026-12-22',adjustedClose:100},{date:'2026-12-23',adjustedClose:105}]});
     const query=parsePortfolioDetailQuery(params);
     return query?Response.json(portfolioDetail(data,query)):Response.json({error:'invalid_view'},{status:400});
 });
@@ -48,6 +50,73 @@ describe('Portfolio UI and stock-detail extension',()=>{
         fireEvent.click(screen.getByRole('button',{name:'Daily P&L'}));
         await screen.findByText('Monthly P&L');
         assertGrid('Monthly P&L');
+    });
+    it('pans the performance timeline over imported history, clamps its bounds, and resets presets to the latest',async()=>{
+        const originalDays=data.days;
+        data.days=Array.from({length:90},(_,i)=>({...originalDays[0],date:addDays('2026-09-25',i),startingNav:10000+i*10,nav:10010+i*10,dailyReturn:10/(10000+i*10),pnl:10,externalFlow:0}));
+        try{
+            render(<PortfolioDashboard/>);
+            await screen.findByText('Net asset value');
+            expect(screen.queryByRole('slider',{name:'Performance timeline'})).toBeNull();
+            fireEvent.click(screen.getByRole('button',{name:'1M'}));
+            const range=()=>document.querySelector('[data-performance-range]')!.textContent;
+            const end=data.days.at(-1)!.date;
+            expect(range()).toBe(addDays(end,-30)+' → '+end);
+            const timeline=screen.getByRole('slider',{name:'Performance timeline'});
+            const chart=screen.getByRole('img',{name:'Portfolio performance chart'});
+            vi.spyOn(chart,'getBoundingClientRect').mockReturnValue({x:0,y:0,width:680,height:208,top:0,left:0,right:680,bottom:208,toJSON:()=>({})});
+            const pointer=(type:string,clientX:number)=>{
+                const event=new MouseEvent(type,{bubbles:true,clientX,button:0,buttons:type==='pointerup'?0:1});
+                Object.defineProperties(event,{isPrimary:{value:true},pointerId:{value:1}});
+                fireEvent(chart,event);
+            };
+            pointer('pointerdown',100);pointer('pointermove',395);pointer('pointerup',395);
+            expect(range()).toBe(addDays(end,-45)+' → '+addDays(end,-15));
+            fireEvent.change(timeline,{target:{value:'0'}});
+            expect(range()).toBe(data.days[0].date+' → '+data.days[30].date);
+            pointer('pointerdown',100);pointer('pointermove',900);pointer('pointerup',900);
+            expect(range()).toBe(data.days[0].date+' → '+data.days[30].date);
+            fireEvent.click(screen.getByRole('button',{name:'NAV'}));
+            expect(range()).toBe(data.days[0].date+' → '+data.days[30].date);
+            fireEvent.click(screen.getByRole('button',{name:'Latest'}));
+            expect(range()).toBe(addDays(end,-30)+' → '+end);
+            fireEvent.change(timeline,{target:{value:'0'}});
+            fireEvent.click(screen.getByRole('button',{name:'3M'}));
+            expect(range()).toBe(data.days[0].date+' → '+end);
+            expect(screen.queryByRole('slider',{name:'Performance timeline'})).toBeNull();
+            expect(requestedViews()).toEqual(['overview']);
+        }finally{data.days=originalDays;}
+    });
+    it('shows the crosshair date and matched return values; lazily switches the benchmark to QQQ and back',async()=>{
+        const original=data.benchmark;
+        data.benchmark=[{date:'2026-12-22',adjustedClose:100},{date:'2026-12-23',adjustedClose:103}];
+        try{
+            render(<PortfolioDashboard/>);
+            await screen.findByText(/SPY total return \+3.00%/);
+            expect(requestedViews()).toEqual(['overview']);
+            const chart=screen.getByRole('img',{name:'Portfolio performance chart'});
+            vi.spyOn(chart,'getBoundingClientRect').mockReturnValue({x:0,y:0,width:680,height:208,top:0,left:0,right:680,bottom:208,toJSON:()=>({})});
+            const move=()=>fireEvent(chart,new MouseEvent('pointermove',{bubbles:true,clientX:80,clientY:90}));
+            move();
+            let tip=screen.getByRole('tooltip');
+            expect(tip.textContent).toContain('2026-12-23');
+            expect(tip.textContent).toContain('Portfolio +3.25%');
+            expect(tip.textContent).toContain('SPY +3.00%');
+            expect(chart.querySelector('[data-performance-crosshair]')?.querySelectorAll('line')).toHaveLength(2);
+            fireEvent.click(screen.getByRole('button',{name:'QQQ'}));
+            await screen.findByText(/QQQ total return \+5.00%/);
+            move();
+            tip=screen.getByRole('tooltip');
+            expect(tip.textContent).toContain('QQQ +5.00%');
+            expect(requestedViews()).toEqual(['overview','benchmark']);
+            fireEvent.click(screen.getByRole('button',{name:'SPY'}));
+            await screen.findByText(/SPY total return \+3.00%/);
+            fireEvent.click(screen.getByRole('button',{name:'QQQ'}));
+            await screen.findByText(/QQQ total return \+5.00%/);
+            expect(requestedViews()).toEqual(['overview','benchmark']);
+            move();fireEvent.pointerLeave(chart);
+            expect(screen.queryByRole('tooltip')).toBeNull();
+        }finally{data.benchmark=original;}
     });
     it('loads only the compact overview initially, loads details after tab selection, and reuses the in-memory section',async()=>{
         render(<PortfolioDashboard/>);

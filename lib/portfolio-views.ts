@@ -12,6 +12,8 @@ export type PortfolioCalendar = Pick<PortfolioSnapshot, 'days'>;
 export type PortfolioTrades = Pick<PortfolioSnapshot, 'trades' | 'tradesTruncated'> & { total: number; page: number };
 export type PortfolioAttribution = Pick<PortfolioSnapshot, 'contributions' | 'contributionComplete' | 'securityPnl'>;
 export type PortfolioSettingsLog = Pick<PortfolioSnapshot, 'logs'>;
+export type PortfolioBenchmarkTicker = 'SPY' | 'QQQ';
+export type PortfolioBenchmark = {ticker:PortfolioBenchmarkTicker;benchmark:NonNullable<PortfolioSnapshot['benchmark']>|null};
 
 // Explicit projection prevents accidentally serializing execution-level or daily attribution data
 // in the initial response when new fields are added to the full snapshot.

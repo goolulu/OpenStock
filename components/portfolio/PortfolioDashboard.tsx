@@ -5,8 +5,8 @@ import Link from 'next/link';
 import { ArrowDown, ArrowLeftRight, ArrowUp, ArrowUpDown, CalendarDays, ChevronLeft, ChevronRight, RefreshCw, Settings2, Wallet } from 'lucide-react';
 import Panel from '@/components/Panel';
 import type { FlexAttribution, FlexDailyResult, FlexKind, FlexPosition } from '@/lib/ibkr-flex-core';
-import { unpackPortfolioOverview, PORTFOLIO_TRADE_PAGE_SIZE, type PortfolioOverview, type PortfolioOverviewWire, type PortfolioCalendar, type PortfolioTrades, type PortfolioAttribution, type PortfolioSettingsLog } from '@/lib/portfolio-views';
-import { addDays, benchmarkSeries, brokerPeriodSummary, calendarWeeks, dailyTotals, periodDays, periods, positionUnrealizedReturn, shiftMonth, type PortfolioPeriod } from '@/lib/portfolio-math';
+import { unpackPortfolioOverview, PORTFOLIO_TRADE_PAGE_SIZE, type PortfolioOverview, type PortfolioOverviewWire, type PortfolioCalendar, type PortfolioTrades, type PortfolioAttribution, type PortfolioSettingsLog, type PortfolioBenchmark, type PortfolioBenchmarkTicker } from '@/lib/portfolio-views';
+import { addDays, benchmarkSeries, brokerPeriodSummary, calendarWeeks, dailyTotals, portfolioTimeWindow, periods, positionUnrealizedReturn, shiftMonth, type PortfolioPeriod } from '@/lib/portfolio-math';
 import { cn } from '@/lib/utils';
 
 const errText:Record<string,string>={
@@ -37,22 +37,22 @@ async function getOverview(signal?:AbortSignal){
 // Per-mounted-page memory only: private responses are never placed in localStorage or shared caches.
 type DetailCache=Map<string,unknown>;
 type DetailContext={cache:DetailCache;revision:number};
-function usePortfolioDetail<T>(context:DetailContext,params:URLSearchParams){
+function usePortfolioDetail<T>(context:DetailContext,params:URLSearchParams,enabled=true){
     const query=params.toString(),key=context.revision+':'+query,cache=context.cache;
     const [result,setResult]=useState<{key:string;data?:T;error?:string}>();
     const [attempt,setAttempt]=useState(0);
     const cached=cache.get(key) as T|undefined;
     useEffect(()=>{
-        if(cache.has(key))return;
+        if(!enabled||cache.has(key))return;
         const controller=new AbortController();
         let active=true;
         void apiGet<T>(new URLSearchParams(query),controller.signal).then(data=>{
             if(active){if(cache.size>=64)cache.delete(cache.keys().next().value!);cache.set(key,data);setResult({key,data});}
         }).catch(error=>{if(active)setResult({key,error:error instanceof Error?error.message:'storage_unavailable'});});
         return()=>{active=false;controller.abort();};
-    },[key,query,cache,attempt]);
+    },[key,query,cache,attempt,enabled]);
     const current=result?.key===key?result:undefined;
-    return {data:cached??current?.data,error:current?.error,retry:()=>{setResult(undefined);setAttempt(n=>n+1);}};
+    return {data:cached??current?.data,error:current?.error,retry:()=>{cache.delete(key);setResult(undefined);setAttempt(n=>n+1);}};
 }
 function DetailNotice({error,retry,label='Loading details…'}:{error?:string;retry:()=>void;label?:string}){
     return <div role={error?'alert':'status'} className="py-6 text-center text-sm text-faint">
@@ -69,11 +69,17 @@ async function apiPost(input:Record<string,unknown>|FormData){
 function KPI({label,value,hint,color}:{label:string;value:string;hint?:string;color?:string}){
     return <div className="bento-tile col-span-1 gap-2"><div className="bento-head">{label}</div><div className={cn('num text-xl font-bold tracking-tight break-words',color)}>{value}</div><p className="text-xs text-faint">{hint}</p></div>;
 }
-function PerfChart({days,data,period,setPeriod,currency}:{days:FlexDailyResult[];data:PortfolioOverview;period:PortfolioPeriod;setPeriod:(p:PortfolioPeriod)=>void;currency:string}){
+function PerfChart({days,data,period,setPeriod,currency,offset,maxOffset,setOffset,benchmarkTicker,setBenchmarkTicker,benchmark,benchmarkDetail}:{days:FlexDailyResult[];data:PortfolioOverview;period:PortfolioPeriod;setPeriod:(p:PortfolioPeriod)=>void;currency:string;offset:number;maxOffset:number;setOffset:(offset:number)=>void;benchmarkTicker:PortfolioBenchmarkTicker;setBenchmarkTicker:(ticker:PortfolioBenchmarkTicker)=>void;benchmark:PortfolioOverview['benchmark'];benchmarkDetail:{loading:boolean;unavailable:boolean;retry:()=>void}}){
     const [mode,setMode]=useState<'return'|'nav'|'flows'>('return');
-    const stats=dailyTotals(days),broker=brokerPeriodSummary(data,days,period==='ALL');
+    const drag=useRef<{id:number;x:number;offset:number;plotWidth:number;steps:number}|null>(null);
+    const [dragging,setDragging]=useState(false);
+    const [hover,setHover]=useState<{index:number;y:number}|null>(null);
+    const changeOffset=(next:number)=>{setHover(null);setOffset(Math.max(0,Math.min(maxOffset,Math.round(next))));};
+    const endDrag=()=>{drag.current=null;setDragging(false);};
+    const selectPeriod=(p:PortfolioPeriod)=>{endDrag();setHover(null);setPeriod(p);};
+    const stats=useMemo(()=>dailyTotals(days),[days]),broker=useMemo(()=>brokerPeriodSummary(data,days,period==='ALL'),[data,days,period]);
     const comparableDailyPath=!broker||broker.from===days[0]?.date;
-    const b=benchmarkSeries(days,data.benchmark,broker?.from);
+    const b=useMemo(()=>benchmarkSeries(days,benchmark,broker?.from),[days,benchmark,broker?.from]);
     const primary=mode==='return'?(comparableDailyPath?stats.series:stats.series.map(p=>({...p,value:null}))):days.map(d=>({date:d.date,value:mode==='nav'?d.nav:d.externalFlow}));
     const secondary=mode==='return'?b:[];
     const values=[...primary,...secondary].flatMap(v=>v.value===null?[]:[v.value]);const lo=values.length?Math.min(0,...values):0,hi=values.length?Math.max(0,...values):1;
@@ -81,15 +87,67 @@ function PerfChart({days,data,period,setPeriod,currency}:{days:FlexDailyResult[]
     const W=680,H=208,x=(i:number)=>68+(primary.length>1?i/(primary.length-1)*590:0),y=(v:number)=>18+(max-v)/span*160;
     const path=(rows:{value:number|null}[])=>{let active=false;let out='';rows.forEach((v,i)=>{if(v.value===null){active=false;return;}out+=(active?' L ':' M ')+x(i)+' '+y(v.value);active=true;});return out;};
     const endBenchmark=secondary.at(-1)?.value;
-    return <Panel title="Performance" sub={mode==='return'?'Cash-flow adjusted returns; SPY uses dividend/split-adjusted prices.':'IBKR report-date values in the base currency.'} action={<div className="flex flex-wrap gap-1">{periods.map(p=><button key={p} className={cn('btn btn-ghost px-2 text-xs',period===p&&'bg-brand-soft text-brand-ink')} aria-pressed={period===p} onClick={()=>setPeriod(p)}>{p}</button>)}</div>}>
-        <div className="flex flex-wrap gap-4 text-xs text-faint mb-2">{mode==='return'?<><span className="text-brand-ink">● Portfolio {percent(broker?.twr??stats.twr)}</span><span className="text-[#a9b9ef]">● SPY total return {percent(endBenchmark)}</span>{(broker?.twr??stats.twr)!==null&&endBenchmark!=null&&<span>Relative {percent((broker?.twr??stats.twr)!-endBenchmark)} pts</span>}</>:<span>{mode==='nav'?'Net asset value':'External cash flow'}</span>}</div>
-        {values.length>0?<svg role="img" aria-label="Portfolio performance chart" viewBox={`0 0 ${W} ${H}`} className="w-full min-h-40">
+    const hovered=hover?primary[hover.index]:undefined;
+    const hoverBenchmark=hover?secondary[hover.index]:undefined;
+    const tipX=hover?(x(hover.index)>W-210?x(hover.index)-184:x(hover.index)+8):0;
+    const formatHover=(v:number|null|undefined)=>mode==='return'?percent(v):flexMoney(v,currency);
+    return <Panel title="Performance" sub={mode==='return'?'Cash-flow adjusted returns; benchmark uses dividend/split-adjusted prices.':'IBKR report-date values in the base currency.'} action={<div className="flex flex-wrap gap-1">{periods.map(p=><button key={p} className={cn('btn btn-ghost px-2 text-xs',period===p&&'bg-brand-soft text-brand-ink')} aria-pressed={period===p} onClick={()=>selectPeriod(p)}>{p}</button>)}</div>}>
+        <div className="flex flex-wrap gap-4 text-xs text-faint mb-2">{mode==='return'?<><span className="text-brand-ink">● Portfolio {percent(broker?.twr??stats.twr)}</span><span className="text-[#a9b9ef]">● {benchmarkTicker} total return {percent(endBenchmark)}</span>{(broker?.twr??stats.twr)!==null&&endBenchmark!=null&&<span>Relative {percent((broker?.twr??stats.twr)!-endBenchmark)} pts</span>}</>:<span>{mode==='nav'?'Net asset value':'External cash flow'}</span>}</div>
+        {mode==='return'&&<div className="flex flex-wrap gap-1.5 items-center mb-1 text-xs text-faint">
+            <span>Benchmark</span>
+            {(['SPY','QQQ'] as const).map(ticker=><button key={ticker} className={cn('btn btn-ghost px-2 text-xs',ticker===benchmarkTicker&&'bg-brand-soft text-brand-ink')} aria-pressed={ticker===benchmarkTicker} onClick={()=>{setHover(null);setBenchmarkTicker(ticker);}}>{ticker}</button>)}
+            {benchmarkDetail.loading&&<span role="status">Loading {benchmarkTicker}…</span>}
+            {benchmarkDetail.unavailable&&<span role="status">{benchmarkTicker} unavailable <button className="underline" onClick={benchmarkDetail.retry}>Retry</button></span>}
+        </div>}
+        {values.length>0?<svg role="img" aria-label="Portfolio performance chart" viewBox={`0 0 ${W} ${H}`} className={cn('w-full min-h-40',maxOffset>0&&'touch-pan-y select-none',dragging?'cursor-grabbing':'cursor-crosshair')}
+            onPointerDown={event=>{
+                if(!maxOffset||!event.isPrimary||event.button!==0)return;
+                const rect=event.currentTarget.getBoundingClientRect();
+                const plotWidth=Math.min(rect.width/W,rect.height/H)*590;
+                if(!plotWidth)return;
+                event.preventDefault();
+                drag.current={id:event.pointerId,x:event.clientX,offset,plotWidth,steps:Math.max(1,days.length-1)};
+                event.currentTarget.setPointerCapture?.(event.pointerId);
+                setHover(null);setDragging(true);
+            }}
+            onPointerMove={event=>{
+                const d=drag.current;if(d&&d.id===event.pointerId){if(event.buttons!==0){changeOffset(d.offset+(event.clientX-d.x)/d.plotWidth*d.steps);return;}endDrag();}
+                const rect=event.currentTarget.getBoundingClientRect(),scale=Math.min(rect.width/W,rect.height/H);
+                if(!scale||!primary.length)return;
+                const sx=(event.clientX-rect.left-(rect.width-W*scale)/2)/scale,sy=(event.clientY-rect.top-(rect.height-H*scale)/2)/scale;
+                if(sx<68||sx>660||sy<18||sy>200){setHover(null);return;}
+                const index=Math.max(0,Math.min(primary.length-1,Math.round((sx-68)/590*(primary.length-1))));
+                setHover({index,y:Math.max(18,Math.min(178,sy))});
+            }}
+            onPointerLeave={()=>{setHover(null);endDrag();}}
+            onDragStart={event=>event.preventDefault()} onPointerUp={endDrag} onPointerCancel={endDrag} onLostPointerCapture={event=>{if(event.buttons===0)endDrag();}}>
             {Array.from({length:5},(_,i)=>{const v=min+i*span/4;return <g key={i}><line x1={68} x2={660} y1={y(v)} y2={y(v)} stroke="var(--line-strong)" strokeDasharray="3 4"/><text x={3} y={y(v)+4} fontSize="10" fill="var(--faint)">{mode==='return'?percent(v):Intl.NumberFormat('en-US',{notation:'compact',maximumFractionDigits:1}).format(v)}</text></g>})}
             {mode==='flows'?primary.map((v,i)=>v.value!==null&&<rect key={v.date} x={x(i)-2} y={Math.min(y(0),y(v.value))} width={Math.max(2,Math.min(8,500/primary.length))} height={Math.max(1,Math.abs(y(v.value)-y(0)))} fill={v.value>=0?'#68d6b9':'#ed7979'}/>):<path d={path(primary)} stroke="var(--brand)" strokeWidth="2.5" fill="none"/>}
             {secondary.length>0&&<path d={path(secondary)} fill="none" stroke="#a6b8ed" strokeWidth="2"/>}
-            {primary.length>0&&[0,Math.floor((primary.length-1)/2),primary.length-1].filter((v,i,all)=>all.indexOf(v)===i).map(i=><text key={i} x={x(i)} y={200} textAnchor="middle" fill="var(--faint)" fontSize="10">{primary[i].date}</text>)}
+            {primary.length>0&&[0,Math.floor((primary.length-1)/2),primary.length-1].filter((v,i,all)=>all.indexOf(v)===i).map(i=><text key={i} x={x(i)} y={200} textAnchor={i===0?'start':i===primary.length-1?'end':'middle'} fill="var(--faint)" fontSize="10">{primary[i].date}</text>)}
+            {hover&&hovered&&<g pointerEvents="none" data-performance-crosshair>
+                <line x1={x(hover.index)} x2={x(hover.index)} y1={18} y2={178} stroke="var(--muted)" strokeDasharray="4 3"/>
+                <line x1={68} x2={660} y1={hover.y} y2={hover.y} stroke="var(--muted)" strokeDasharray="4 3"/>
+                {hovered.value!==null&&<circle cx={x(hover.index)} cy={y(hovered.value)} r={3.4} fill="var(--brand)" stroke="var(--card)" strokeWidth={1}/>}
+                {hoverBenchmark?.value!=null&&<circle cx={x(hover.index)} cy={y(hoverBenchmark.value)} r={3.4} fill="#a6b8ed" stroke="var(--card)" strokeWidth={1}/>}
+                <g role="tooltip" transform={`translate(${tipX},22)`}>
+                    <rect width={176} height={mode==='return'?57:43} rx={5} fill="var(--card)" stroke="var(--line-strong)"/>
+                    <text x={8} y={13} fontSize="10" fill="var(--muted)">{hovered.date}</text>
+                    <text x={8} y={29} fontSize="11" fill="var(--brand)">{mode==='return'?'Portfolio':mode==='nav'?'NAV':'Cash flow'} {formatHover(hovered.value)}</text>
+                    {mode==='return'&&<text x={8} y={45} fontSize="11" fill="#a6b8ed">{benchmarkTicker} {percent(hoverBenchmark?.value)}</text>}
+                </g>
+            </g>}
         </svg>:<div className="h-48 grid place-items-center text-faint text-sm">Waiting for confirmed Flex history.</div>}
-        <div className="flex flex-wrap gap-1 mt-2">{([['return','Return'],['nav','NAV'],['flows','Cash flows']] as const).map(([v,label])=><button key={v} aria-pressed={mode===v} onClick={()=>setMode(v)} className={cn('btn btn-ghost px-2 text-xs',mode===v&&'bg-brand-soft text-brand-ink')}>{label}</button>)}</div>
+        {days.length>0&&<div className="flex flex-col gap-1.5 mt-1">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-faint">
+                <span aria-live="polite" data-performance-range>{days[0].date} → {days.at(-1)!.date}</span>
+                {maxOffset>0&&<button className="btn btn-ghost px-2 text-xs" disabled={offset===0} onClick={()=>changeOffset(0)}>Latest</button>}
+            </div>
+            {maxOffset>0&&<><input type="range" aria-label="Performance timeline" aria-valuetext={days[0].date+' to '+days.at(-1)!.date} className="w-full accent-[var(--brand)] cursor-ew-resize" min={0} max={maxOffset} step={1} value={maxOffset-offset} onChange={event=>changeOffset(maxOffset-Number(event.target.value))}/>
+                <span className="text-xs text-faint">Drag the chart or timeline to browse earlier report dates.</span></>}
+            {maxOffset===0&&period==='ALL'&&<span className="text-xs text-faint">All imported history is visible. Choose a shorter period to pan.</span>}
+        </div>}
+        <div className="flex flex-wrap gap-1 mt-2">{([['return','Return'],['nav','NAV'],['flows','Cash flows']] as const).map(([v,label])=><button key={v} aria-pressed={mode===v} onClick={()=>{setHover(null);setMode(v);}} className={cn('btn btn-ghost px-2 text-xs',mode===v&&'bg-brand-soft text-brand-ink')}>{label}</button>)}</div>
         {mode==='return'&&(stats.twr===null||!comparableDailyPath)&&<p className="text-xs text-faint mt-2">{broker?.twr!==null&&broker?.twr!==undefined?'IBKR official period return available; daily path is incomplete.':'TWR is unavailable until all daily returns and NAV continuity are confirmed.'} Currency: {currency}.</p>}
     </Panel>;
 }
@@ -265,18 +323,24 @@ function Attribution({context,currency}:{context:DetailContext;currency:string})
         <Panel title="Underlying P&L breakdown" sub="Realized execution P&L and latest unrealized; dividends and commissions shown separately (not additive to MTM)."><div className="overflow-x-auto"><table className="w-full text-xs"><thead className="text-faint border-b border-line"><tr>{['Underlying','Realized (imported)','Open unrealized','Dividends / tax','Commission'].map(s=><th key={s} className="p-2 text-end first:text-start">{s}</th>)}</tr></thead><tbody>{data.securityPnl.map(r=><tr key={r.symbol} className="border-b border-line"><td className="p-2 font-semibold">{r.symbol}</td>{[r.realized,r.unrealized,r.dividends,r.commission].map((n,i)=><td key={i} className={cn('p-2 text-end num',tone(n))}>{flexMoney(n,currency,true)}</td>)}</tr>)}</tbody></table></div>{!data.securityPnl.length&&<p className="text-sm text-faint py-4">No execution or position detail imported.</p>}</Panel></>;
 }
 export default function PortfolioDashboard(){
-    const [data,setData]=useState<PortfolioOverview>();const [error,setError]=useState<string>(),[busy,setBusy]=useState(false),[view,setView]=useState<View>('overview'),[period,setPeriod]=useState<PortfolioPeriod>('ALL'),[tradeDate,setTradeDate]=useState('');
+    const [data,setData]=useState<PortfolioOverview>();const [error,setError]=useState<string>(),[busy,setBusy]=useState(false),[view,setView]=useState<View>('overview'),[period,setPeriod]=useState<PortfolioPeriod>('ALL'),[historyOffset,setHistoryOffset]=useState(0),[benchmarkTicker,setBenchmarkTicker]=useState<PortfolioBenchmarkTicker>('SPY'),[tradeDate,setTradeDate]=useState('');
     const detailCache=useRef<DetailCache>(new Map()),[revision,setRevision]=useState(0);
     const context={cache:detailCache.current,revision};
+    const qqq=usePortfolioDetail<PortfolioBenchmark>(context,new URLSearchParams({view:'benchmark',ticker:'QQQ'}),!!data&&view==='overview'&&benchmarkTicker==='QQQ');
+    const benchmark=benchmarkTicker==='SPY'?data?.benchmark:qqq.data?.benchmark??undefined;
+    const benchmarkDetail={loading:benchmarkTicker==='QQQ'&&!qqq.data&&!qqq.error,unavailable:benchmarkTicker==='QQQ'&&(!!qqq.error||qqq.data?.benchmark===null),retry:qqq.retry};
     const load=async()=>{try{setData(await getOverview());}finally{detailCache.current.clear();setRevision(n=>n+1);}};
     useEffect(()=>{let dead=false;const controller=new AbortController();void getOverview(controller.signal).then(v=>{if(!dead)setData(v);}).catch(e=>{if(!dead)setError(e.message);});return()=>{dead=true;controller.abort();};},[]);
     const run=(operation:()=>Promise<void>)=>{if(busy)return;setBusy(true);setError(undefined);void operation().catch(e=>setError(String(e.message))).finally(async()=>{try{await load();}catch(e){setError(old=>old??(e instanceof Error?e.message:'storage_unavailable'));}setBusy(false);});};
-    const days=useMemo(()=>data?periodDays(data.days,period):[],[data,period]);const totals=useMemo(()=>dailyTotals(days),[days]);
+    const timeWindow=useMemo(()=>portfolioTimeWindow(data?.days??[],period,historyOffset),[data,period,historyOffset]);
+    const days=timeWindow.days;
+    const selectPeriod=(next:PortfolioPeriod)=>{setPeriod(next);setHistoryOffset(0);};
+    const totals=useMemo(()=>dailyTotals(days),[days]);
     const currency=data?.currency??'USD',latest=data?.days.at(-1),pending=data?.connected&&!data.lastSuccessDate,connected=data?.connected&&!!data.lastSuccessDate&&!data.lastError;
     const first=data?.days[0],all=data?dailyTotals(data.days):null;
     const allBroker=data?brokerPeriodSummary(data,data.days,true):null,rangeBroker=data?brokerPeriodSummary(data,days,period==='ALL'):null;
     const allPnl=allBroker?.pnl??(all?.complete?all.pnl:null),allFlows=allBroker?.flows??all?.flows??null;
-    const selectedBenchmark=benchmarkSeries(days,data?.benchmark,rangeBroker?.from).at(-1)?.value;
+    const selectedBenchmark=benchmarkSeries(days,benchmark,rangeBroker?.from).at(-1)?.value;
     const positionNav=data?.positionDate?data.days.find(d=>d.date===data.positionDate)?.nav??null:null;
     const allocationDate=data?.positionDate?data.days.find(d=>d.date===data.positionDate):undefined;
     const expiryDays=data?.settings.expiresOn?Math.ceil((Date.parse(data.settings.expiresOn)-Date.parse(today))/86400000):null;
@@ -292,10 +356,10 @@ export default function PortfolioDashboard(){
               <KPI label="Net asset value" value={flexMoney(latest?.nav,currency)} hint={latest?.date}/>
               <KPI label="Net external flow" value={flexMoney(allFlows,currency,true)} hint={'Imported since '+(first?.date??'—')}/>
               <KPI label="Net P&L" value={flexMoney(allPnl,currency,true)} color={tone(allPnl)} hint={allPnl!==null?'Imported report period; incl. fees':'Incomplete history / flows'}/>
-              <KPI label="Time-weighted return" value={percent(rangeBroker?.twr??totals.twr)} color={tone(rangeBroker?.twr??totals.twr)} hint={period+' · SPY '+percent(selectedBenchmark)}/>
+              <KPI label="Time-weighted return" value={percent(rangeBroker?.twr??totals.twr)} color={tone(rangeBroker?.twr??totals.twr)} hint={(timeWindow.offset>0?(days[0].date+' → '+days.at(-1)!.date):period)+' · '+benchmarkTicker+' '+percent(selectedBenchmark)}/>
               <KPI label="Cash" value={flexMoney(latest?.cash,currency)} hint={latest?.nav&&latest.cash!==null?(100*latest.cash/latest.nav).toFixed(1)+'% of NAV':'Report date'}/>
           </div>
-          <div className="grid gap-3 xl:grid-cols-[minmax(0,2.2fr)_minmax(0,1fr)]"><PerfChart days={days} data={data} period={period} setPeriod={setPeriod} currency={currency}/><Allocation positions={data.positions} latest={allocationDate} currency={currency}/></div>
+          <div className="grid gap-3 xl:grid-cols-[minmax(0,2.2fr)_minmax(0,1fr)]"><PerfChart days={days} data={data} period={period} setPeriod={selectPeriod} currency={currency} offset={timeWindow.offset} maxOffset={timeWindow.maxOffset} setOffset={setHistoryOffset} benchmarkTicker={benchmarkTicker} setBenchmarkTicker={setBenchmarkTicker} benchmark={benchmark} benchmarkDetail={benchmarkDetail}/><Allocation positions={data.positions} latest={allocationDate} currency={currency}/></div>
           <div className="grid gap-3 xl:grid-cols-[minmax(0,2.2fr)_minmax(0,1fr)]"><Positions positions={data.positions} date={data.positionDate} nav={positionNav} currency={currency}/><Contribution rows={data.contributions} partial={!data.contributionComplete} currency={currency} limit={8}/></div>
           <Panel title="Daily P&L calendar" sub="See every report date and drill into underlying attribution." action={<button className="btn btn-ghost text-brand-ink" onClick={()=>setView('calendar')}>Open calendar →</button>}><div className="flex flex-wrap gap-2">{data.days.slice(-7).map(d=><button key={d.date} className={cn('flex-1 min-w-24 rounded-lg border border-line p-2 text-start',d.pnl!=null&&d.pnl>0?'bg-up-soft':d.pnl!=null&&d.pnl<0?'bg-down-soft':'bg-frame')} onClick={()=>setView('calendar')}><span className="text-xs text-faint">{d.date}</span><b className={cn('num block text-sm',tone(d.pnl))}>{flexMoney(d.pnl,currency,true)}</b></button>)}</div></Panel>
        </>}
