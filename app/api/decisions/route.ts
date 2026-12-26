@@ -1,4 +1,4 @@
-import { NextRequest,NextResponse } from 'next/server';
+import { NextRequest,NextResponse,after } from 'next/server';
 import { readAuthoritativeSession } from '@/lib/better-auth/auth';
 import { isRateLimited } from '@/lib/rate-limit';
 import { decisionMutationSchema,portfolioDecisionContext } from '@/lib/investment-decision';
@@ -11,8 +11,11 @@ import { createFixedAlert } from '@/lib/services/alerts';
 import { DomainError } from '@/lib/services/errors';
 import { hasFmpCompanyData } from '@/lib/markets';
 import { z } from 'zod';
+import {confirmedExecutions,executionReview} from '@/lib/decision-executions';
+import {getCommitteeService} from '@/lib/services/decision-committee';
 export const runtime='nodejs';
 export const dynamic='force-dynamic';
+export const maxDuration=300;
 const json=(data:unknown,status=200)=>NextResponse.json(data,{status,headers:{'Cache-Control':'private, no-store','Vary':'Cookie'}});
 function safe(error:unknown){
     if(error instanceof DecisionError)return json({error:error.code,message:error.message},error.status);
@@ -44,6 +47,12 @@ export async function GET(r:NextRequest){
         if(view==='context'&&!id)return json(portfolioDecisionContext(await (await getFlexService()).snapshot(user.id)));
         if(id&&!z.uuid().safeParse(id).success)return json({error:'invalid_request'},400);
         const svc=await getDecisionService();
+        if(view==='executions'&&id){
+            const row=await svc.read(user.id,id);
+            const stock=await (await getFlexService()).stock(user.id,row.symbol);
+            return json(executionReview(row,confirmedExecutions(stock?.trades??[],row.symbol)));
+        }
+        if(view==='committee'&&id){await svc.read(user.id,id);return json(await (await getCommitteeService()).view(user.id,id));}
         if(view==='evidence'&&id){
             const row=await svc.read(user.id,id);
             const [fundamentals,signals]=await Promise.all([readFundamentalAnalyses(user.id,row.symbol),readTradeSignals(user.id,row.symbol)]);
@@ -67,6 +76,17 @@ export async function POST(r:NextRequest){
         if(input.action==='note')return json(await svc.note(user.id,input.id,input.revision,input.text));
         if(input.action==='risk-limit')return json(await svc.setRiskLimit(user.id,input.percent));
         const row=await svc.expected(user.id,input.id,input.revision);
+        if(input.action==='link-execution'){
+            const stock=await (await getFlexService()).stock(user.id,row.symbol);
+            const selected=confirmedExecutions(stock?.trades??[],row.symbol).find(x=>x.key===input.executionKey);
+            return json(await svc.linkExecution(user.id,row,input.approvalRevision,selected,input.leg,input.acknowledgeTiming));
+        }
+        if(input.action==='unlink-execution')return json(await svc.unlinkExecution(user.id,row,input.executionKey));
+        if(input.action==='committee'){
+            if(await isRateLimited('decision-committee:'+user.id,5,86400))return json({error:'committee_daily_limit'},429);
+            const service=await getCommitteeService(),job=await service.start(user.id,row);
+            after(()=>service.run(user.id,job));return json(job,202);
+        }
         const {plan,zones,approval}=getApprovedPlan(row);
         if(!hasFmpCompanyData(row.symbol))throw new DecisionError('unsupported_symbol',400);
         if(input.action==='publish'){

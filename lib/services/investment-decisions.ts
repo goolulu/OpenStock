@@ -4,20 +4,22 @@ import { toFmpSymbol } from '@/lib/fmp';
 import { connectToDatabase } from '@/database/mongoose';
 import { MAX_DECISIONS,MAX_DECISION_VERSIONS,emptyDecision,approvalIssues,revisionPending,activeApproval,decisionZones,type DecisionDraft,type DecisionRecord,type DecisionSummary,type DecisionEvent,type DecisionJournalEvent,type DecisionList,type DecisionEpsObservation } from '@/lib/investment-decision';
 
+import {decisionApprovals,eligibleExecution,type DecisionExecution,type ExecutionLeg} from '@/lib/decision-executions';
+
 type Row=Omit<DecisionRecord,'id'>&{_id:string;owner:string};
 type Settings={_id:string;riskLimit:number|null};
 export class DecisionError extends Error {constructor(readonly code:string,readonly status:number=400,message=code){super(message);}}
 const dto=({owner:_owner,_id,...rest}:Row):DecisionRecord=>({id:_id,...rest});
 // Overview does not transfer full research prose or history snapshots.
 const compact=(d:DecisionDraft):DecisionDraft=>({...d,thesis:'',invalidation:'',catalysts:'',notes:'',sources:[],evidenceRef:'',valuation:{...d.valuation,rationale:'',scenarios:d.valuation.scenarios.map(v=>({...v,basis:''}))},plan:{...d.plan,exitRule:'',entries:d.plan.entries.map(e=>({...e,condition:''}))}});
-const summary=({owner:_owner,_id,history:_history,...rest}:Row):DecisionSummary=>({...rest,id:_id,pendingRevision:revisionPending({id:_id,...rest}),draft:compact(rest.draft),approved:rest.approved?{...rest.approved,draft:compact(rest.approved.draft)}:null});
+const summary=({owner:_owner,_id,history:_history,executionLinks:_links,...rest}:Row):DecisionSummary=>({...rest,id:_id,pendingRevision:revisionPending({id:_id,...rest}),draft:compact(rest.draft),approved:rest.approved?{...rest.approved,draft:compact(rest.approved.draft)}:null});
 export function createDecisionService(db:Db,now=()=>new Date()){
     const collection=db.collection<Row>('investment_decisions'),settings=db.collection<Settings>('investment_decision_settings');
     async function indexes(){await Promise.all([collection.createIndex({owner:1,symbol:1},{unique:true}),collection.createIndex({owner:1,updatedAt:-1})]);}
     async function read(owner:string,id:string){const row=await collection.findOne({_id:id,owner});if(!row)throw new DecisionError('not_found',404);return dto(row);}
     async function list(owner:string):Promise<DecisionList>{
         const [rows,limit,journal]=await Promise.all([
-            collection.find({owner},{projection:{history:0}}).sort({updatedAt:-1}).limit(MAX_DECISIONS).toArray(),
+            collection.find({owner},{projection:{history:0,executionLinks:0}}).sort({updatedAt:-1}).limit(MAX_DECISIONS).toArray(),
             settings.findOne({_id:owner}),
             collection.aggregate<DecisionJournalEvent>([{$match:{owner}},{$unwind:'$history'},{$sort:{'history.at':-1,'history.revision':-1}},{$limit:60},{$project:{_id:0,id:'$_id',symbol:1,revision:'$history.revision',kind:'$history.kind',at:'$history.at',text:'$history.text'}}]).toArray(),
         ]);
@@ -44,7 +46,7 @@ export function createDecisionService(db:Db,now=()=>new Date()){
     async function expected(owner:string,id:string,revision:number){
         const row=await read(owner,id);if(row.revision!==revision)throw new DecisionError('revision_conflict',409);return row;
     }
-    async function append(owner:string,row:DecisionRecord,kind:DecisionEvent['kind'],text:string,patch:Partial<Pick<Row,'draft'|'approved'|'published'>>={},snapshot?:DecisionDraft){
+    async function append(owner:string,row:DecisionRecord,kind:DecisionEvent['kind'],text:string,patch:Partial<Pick<Row,'draft'|'approved'|'published'|'executionLinks'>>={},snapshot?:DecisionDraft){
         if(row.history.length>=MAX_DECISION_VERSIONS)throw new DecisionError('history_limit',409);
         const at=now().toISOString(),revision=row.revision+1;
         const event:DecisionEvent={revision,at,kind,text,...(snapshot?{snapshot}:{})};
@@ -67,7 +69,21 @@ export function createDecisionService(db:Db,now=()=>new Date()){
     async function setRiskLimit(owner:string,riskLimit:number|null){await settings.updateOne({_id:owner},{$set:{riskLimit}},{upsert:true});return {riskLimit};}
     async function published(owner:string,row:DecisionRecord,signalId:string){if(!row.approved)throw new DecisionError('approval_required',409);return append(owner,row,'chart_published','Published approved plan v'+row.approved.revision+' to stock chart',{published:{approvalRevision:row.approved.revision,signalId}});}
     async function alerted(owner:string,row:DecisionRecord,level:string){return append(owner,row,'alert_created','Created price alert for approved plan: '+level);}
-    return {create,list,read,expected,save,approve,note,setRiskLimit,published,alerted};
+    async function linkExecution(owner:string,row:DecisionRecord,approvalRevision:number,execution:DecisionExecution|undefined,leg:ExecutionLeg,acknowledgeTiming=false){
+        const approval=decisionApprovals(row).find(a=>a.revision===approvalRevision);
+        if(!execution||execution.symbol!==row.symbol||!eligibleExecution(approval,execution,leg))throw new DecisionError('execution_not_eligible',400);
+        const timing=execution.date===approval!.at.slice(0,10)?'same-day-unverified':'after-approval-date';
+        if(timing==='same-day-unverified'&&!acknowledgeTiming)throw new DecisionError('execution_timing_unverified',400,'Confirm this is the intended same-day fill; broker timezone cannot establish order.');
+        const links=row.executionLinks??[];
+        if(links.some(l=>l.execution.key===execution.key))throw new DecisionError('execution_already_linked',409);
+        if(links.length>=100)throw new DecisionError('execution_link_limit',409);
+        return append(owner,row,'execution_linked','Linked '+execution.side+' '+execution.quantity+' @ '+execution.price+' to v'+approvalRevision+' '+leg,{executionLinks:[...links,{execution,approvalRevision,leg,timing,linkedAt:now().toISOString()}]});
+    }
+    async function unlinkExecution(owner:string,row:DecisionRecord,key:string){
+        const links=row.executionLinks??[],link=links.find(l=>l.execution.key===key);if(!link)return row;
+        return append(owner,row,'execution_unlinked','Unlinked '+link.execution.side+' '+link.execution.quantity+' from v'+link.approvalRevision,{executionLinks:links.filter(l=>l.execution.key!==key)});
+    }
+    return {create,list,read,expected,save,approve,note,setRiskLimit,published,alerted,linkExecution,unlinkExecution};
 }
 export async function getDecisionService(){const db=(await connectToDatabase()).connection.db;if(!db)throw new DecisionError('storage_unavailable',503);return createDecisionService(db);}
 export function getApprovedPlan(row:DecisionRecord){

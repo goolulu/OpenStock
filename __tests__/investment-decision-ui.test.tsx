@@ -18,6 +18,8 @@ const mockFetch=vi.fn(async(input:string,init?:RequestInit)=>{
         return Response.json(record);
     }
     if(q.get('view')==='context')return Response.json(context);
+    if(q.get('view')==='executions')return Response.json({approvals:[],executions:[],links:[],reports:[]});
+    if(q.get('view')==='committee')return Response.json({enabled:false,runs:[]});
     if(q.get('view')==='evidence')return Response.json({fundamentals:[],signals:[]});
     if(q.get('id'))return Response.json(record);
     const list:DecisionList={decisions:record?[record]:[],riskLimit:3,journal:[],epsObservations:{}};return Response.json(list);

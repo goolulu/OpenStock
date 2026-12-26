@@ -1,7 +1,9 @@
 import {beforeEach,describe,expect,it,vi} from 'vitest';
 import {NextRequest} from 'next/server';
 import {emptyDecision,type DecisionRecord} from '@/lib/investment-decision';
-const mocks=vi.hoisted(()=>({session:vi.fn(),limit:vi.fn(),list:vi.fn(),read:vi.fn(),create:vi.fn(),save:vi.fn(),approve:vi.fn(),note:vi.fn(),expected:vi.fn(),setRiskLimit:vi.fn(),published:vi.fn(),alerted:vi.fn(),chart:vi.fn(),signal:vi.fn(),alert:vi.fn(),fundamental:vi.fn(),signals:vi.fn(),snapshot:vi.fn()}));
+const mocks=vi.hoisted(()=>({session:vi.fn(),limit:vi.fn(),list:vi.fn(),read:vi.fn(),create:vi.fn(),save:vi.fn(),approve:vi.fn(),note:vi.fn(),expected:vi.fn(),setRiskLimit:vi.fn(),published:vi.fn(),alerted:vi.fn(),chart:vi.fn(),signal:vi.fn(),alert:vi.fn(),fundamental:vi.fn(),signals:vi.fn(),snapshot:vi.fn(),stock:vi.fn(),linkExecution:vi.fn(),unlinkExecution:vi.fn(),committeeView:vi.fn(),committeeStart:vi.fn(),committeeRun:vi.fn(),after:vi.fn()}));
+vi.mock('next/server',async importOriginal=>({...await importOriginal<typeof import('next/server')>(),after:mocks.after}));
+vi.mock('@/lib/services/decision-committee',()=>({getCommitteeService:async()=>({view:mocks.committeeView,start:mocks.committeeStart,run:mocks.committeeRun})}));
 vi.mock('@/lib/better-auth/auth',()=>({readAuthoritativeSession:mocks.session}));
 vi.mock('@/lib/rate-limit',()=>({isRateLimited:mocks.limit}));
 vi.mock('@/lib/services/investment-decisions',async importOriginal=>({...await importOriginal<typeof import('@/lib/services/investment-decisions')>(),getDecisionService:async()=>mocks}));
@@ -35,6 +37,16 @@ describe('decision HTTP contract',()=>{
     mocks.expected.mockResolvedValueOnce({...record(),approved:null});expect((await POST(req('',{action:'publish',id,revision:2}))).status).toBe(409);
     mocks.chart.mockResolvedValueOnce({currency:'HKD',bars:[{time:'2026-12-23'}]});expect((await POST(req('',{action:'publish',id,revision:2}))).status).toBe(503);expect(mocks.signal).toHaveBeenCalledTimes(1);
     mocks.expected.mockResolvedValueOnce({...record(),published:{approvalRevision:2,signalId:'signal'}});expect((await POST(req('',{action:'publish',id,revision:2}))).status).toBe(200);expect(mocks.signal).toHaveBeenCalledTimes(1);
+ });
+ it('keeps execution reads and links owner-scoped, rechecks official fills, and runs committee only after saved revision',async()=>{
+    mocks.stock.mockResolvedValue({trades:[]});mocks.linkExecution.mockRejectedValue(new (await import('@/lib/services/investment-decisions')).DecisionError('execution_not_eligible'));mocks.unlinkExecution.mockResolvedValue(record());
+    mocks.committeeView.mockResolvedValue({enabled:true,runs:[]});mocks.committeeStart.mockResolvedValue({id:'job',status:'running'});
+    expect((await GET(req('?view=executions&id='+id))).status).toBe(200);expect(mocks.stock).toHaveBeenCalledWith('owner1','AMAT');
+    expect((await POST(req('',{action:'link-execution',id,revision:2,approvalRevision:2,executionKey:'invalid',leg:'entry0'}))).status).toBe(400);expect(mocks.linkExecution).toHaveBeenCalledWith('owner1',expect.anything(),2,undefined,'entry0',undefined);
+    expect((await POST(req('',{action:'unlink-execution',id,revision:2,executionKey:'e1'}))).status).toBe(200);
+    expect((await GET(req('?view=committee&id='+id))).status).toBe(200);expect(mocks.committeeView).toHaveBeenCalledWith('owner1',id);
+    expect((await POST(req('',{action:'committee',id,revision:2}))).status).toBe(202);expect(mocks.committeeStart).toHaveBeenCalledWith('owner1',expect.objectContaining({id}));expect(mocks.after).toHaveBeenCalledTimes(1);expect(mocks.committeeRun).not.toHaveBeenCalled();
+    await mocks.after.mock.calls[0][0]();expect(mocks.committeeRun).toHaveBeenCalledWith('owner1',{id:'job',status:'running'});
  });
  it('creates native alerts only on approved price boundaries',async()=>{expect((await POST(req('',{action:'alert',id,revision:2,level:'entry0'}))).status).toBe(200);expect(mocks.alert).toHaveBeenCalledWith('owner1',expect.objectContaining({symbol:'AMAT',targetPrice:285,condition:'BELOW'}));expect((await POST(req('',{action:'alert',id,revision:2,level:'target2'}))).status).toBe(400);expect(mocks.alert).toHaveBeenCalledTimes(1);});
 });

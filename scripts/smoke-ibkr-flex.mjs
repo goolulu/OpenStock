@@ -6,6 +6,7 @@ import { once } from 'node:events';
 import { createServer } from 'node:net';
 import { setTimeout as sleep } from 'node:timers/promises';
 import assert from 'node:assert/strict';
+import {MongoClient} from 'mongodb';
 async function freePort(){
     const listener=createServer();listener.listen(0,'127.0.0.1');await once(listener,'listening');const port=listener.address().port;listener.close();await once(listener,'close');return port;
 }
@@ -52,6 +53,17 @@ try{
     const stale=await dpost({action:'save',id:record.id,revision:record.revision,draft:record.draft});assert.equal(stale.status,409);
     const dlist=await fetch(origin+'/api/decisions',{headers:ownerHeaders});assert.equal(dlist.status,200);const decisions=await dlist.json();assert.equal(decisions.decisions.length,1);assert(!JSON.stringify(decisions).includes('Synthetic fixture thesis'));
     const risk=await fetch(origin+'/api/decisions?view=context',{headers:ownerHeaders});assert.equal(risk.status,200);const ctx=await risk.json();assert.equal(ctx.nav,10725);assert(!('trades' in ctx));
+    const committee=await fetch(origin+'/api/decisions?view=committee&id='+record.id,{headers:ownerHeaders});assert.equal(committee.status,200);assert.deepEqual(await committee.json(),{enabled:false,runs:[]});
+    assert.equal((await dpost({action:'committee',id:record.id,revision:approved.body.revision})).status,409);
+    // Backdate this synthetic approval only, to verify association with the known synthetic Flex sell.
+    const fixtureDb=new MongoClient(env.MONGODB_URI);await fixtureDb.connect();
+    try{await fixtureDb.db().collection('investment_decisions').updateOne({_id:record.id},{$set:{'approved.at':'2026-12-22T00:00:00Z','history.$[a].at':'2026-12-22T00:00:00Z'}},{arrayFilters:[{'a.kind':'approved'}]});}finally{await fixtureDb.close();}
+    const readExec=async()=>{const r=await fetch(origin+'/api/decisions?view=executions&id='+record.id,{headers:ownerHeaders});assert.equal(r.status,200);return r.json();};
+    const available=await readExec();assert.equal(available.executions.length,1);assert.equal(available.executions[0].side,'SELL');
+    const linked=await dpost({action:'link-execution',id:record.id,revision:approved.body.revision,approvalRevision:approved.body.approved.revision,executionKey:available.executions[0].key,leg:'exit'});assert.equal(linked.status,200);assert.equal((await readExec()).reports[0].exitQuantity,10);
+    assert.equal((await dpost({action:'link-execution',id:record.id,revision:linked.body.revision,approvalRevision:approved.body.approved.revision,executionKey:available.executions[0].key,leg:'exit'})).status,409);
+    const unlinked=await dpost({action:'unlink-execution',id:record.id,revision:linked.body.revision,executionKey:available.executions[0].key});assert.equal(unlinked.status,200);assert.equal((await readExec()).reports[0].exitQuantity,0);
+    console.log('PASS: phase 2 owner-scoped executions, versioned link/unlink, duplicate rejection and disabled committee without credentials.');
     const decisionPage=await fetch(origin+'/decision',{headers:ownerHeaders,redirect:'manual'});assert.equal(decisionPage.status,200);assert((await decisionPage.text()).includes('Decision workspace'));
     console.log('PASS: decision authenticated creation, draft/approved version separation, stale revision rejection, compact list, portfolio context, and decision page.');
     console.log('PASS: actual production build, signed-out rejection, isolated login, XML upload twice, cash-flow-adjusted P&L, dedup, stock cost summary, lazy view contracts and /portfolio page.');
