@@ -1,4 +1,4 @@
-import type { FlexDailyResult, PortfolioSnapshot } from '@/lib/ibkr-flex-core';
+import type { FlexDailyResult, FlexPosition, PortfolioSnapshot } from '@/lib/ibkr-flex-core';
 
 export type PortfolioPeriod='1M'|'3M'|'YTD'|'1Y'|'ALL';
 export const periods:PortfolioPeriod[]=['1M','3M','YTD','1Y','ALL'];
@@ -70,4 +70,20 @@ export function brokerPeriodSummary(data:Pick<PortfolioSnapshot,'reportPeriods'>
     const pnl=flows===null?null:selected.at(-1)!.nav!-selected[0].startingNav!-flows;
     const twr=selected.every(p=>p.twr!==null)?(selected.reduce((f,p)=>f*(1+p.twr!),1)-1)*100:null;
     return {pnl,flows,twr,from:selected[0].from,to:selected.at(-1)!.to};
+}
+
+/** Cumulative unrealized return on the absolute open cost basis, not on margin.
+ * IBKR reports market value and FIFO unrealized P&L in the same currency, so
+ * their difference is the signed remaining cost basis. This also handles
+ * short positions, option multipliers and bond price conventions without
+ * relying on the rounded displayed average price.
+ */
+export function positionUnrealizedReturn(position: Pick<FlexPosition,'valueBase'|'unrealizedBase'|'value'|'unrealized'>):number|null {
+    const {valueBase,unrealizedBase,value,unrealized}=position;
+    const [market,pnl]=valueBase!==null&&unrealizedBase!==null?[valueBase,unrealizedBase]:[value,unrealized];
+    if(market===null||pnl===null||!Number.isFinite(market)||!Number.isFinite(pnl))return null;
+    const cost=Math.abs(market-pnl);
+    if(cost===0||!Number.isFinite(cost))return null;
+    const rate=100*pnl/cost;
+    return Number.isFinite(rate)?rate:null;
 }

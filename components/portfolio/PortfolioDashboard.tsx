@@ -6,7 +6,7 @@ import { ArrowDown, ArrowLeftRight, ArrowUp, ArrowUpDown, CalendarDays, ChevronL
 import Panel from '@/components/Panel';
 import type { FlexAttribution, FlexDailyResult, FlexKind, FlexPosition } from '@/lib/ibkr-flex-core';
 import { unpackPortfolioOverview, PORTFOLIO_TRADE_PAGE_SIZE, type PortfolioOverview, type PortfolioOverviewWire, type PortfolioCalendar, type PortfolioTrades, type PortfolioAttribution, type PortfolioSettingsLog } from '@/lib/portfolio-views';
-import { addDays, benchmarkSeries, brokerPeriodSummary, calendarWeeks, dailyTotals, periodDays, periods, shiftMonth, type PortfolioPeriod } from '@/lib/portfolio-math';
+import { addDays, benchmarkSeries, brokerPeriodSummary, calendarWeeks, dailyTotals, periodDays, periods, positionUnrealizedReturn, shiftMonth, type PortfolioPeriod } from '@/lib/portfolio-math';
 import { cn } from '@/lib/utils';
 
 const errText:Record<string,string>={
@@ -115,6 +115,7 @@ const POSITION_SORT_COLUMNS = [
     {key:'markPrice',label:'Report price',hint:'Quoted in the instrument currency'},
     {key:'valueBase',label:'Market value'},
     {key:'unrealizedBase',label:'Unrealized P&L'},
+    {key:'unrealizedReturn',label:'Unrealized P&L %',hint:'Unrealized P&L ÷ absolute open cost basis; not annualized or margin return'},
     {key:'weight',label:'Weight'},
 ] as const;
 type PositionSortKey = typeof POSITION_SORT_COLUMNS[number]['key'];
@@ -122,7 +123,7 @@ type PositionSort = {key:PositionSortKey;direction:'ascending'|'descending'};
 const positionWeight=(p:FlexPosition,nav:number|null)=>nav!==null&&nav!==0&&Number.isFinite(nav)&&p.valueBase!==null
     ?100*p.valueBase/nav:null;
 const positionSortValue=(p:FlexPosition,key:PositionSortKey,nav:number|null)=>{
-    const value=key==='weight'?positionWeight(p,nav):p[key];
+    const value=key==='weight'?positionWeight(p,nav):key==='unrealizedReturn'?positionUnrealizedReturn(p):p[key];
     return typeof value==='number'&&Number.isFinite(value)?value:null;
 };
 function Positions({positions,currency,nav,date}:{positions:FlexPosition[]|null;currency:string;nav:number|null;date:string|null}){
@@ -151,7 +152,7 @@ function Positions({positions,currency,nav,date}:{positions:FlexPosition[]|null;
                 </button>
             </th>;
         })}</tr></thead><tbody>
-            {rows.map(({p,i})=><tr key={p.conid+'-'+i} className="border-b border-line last:border-0"><td className="p-2 min-w-24">{p.appSymbol?<Link className="text-brand-ink font-semibold hover:underline" href={'/stocks/'+encodeURIComponent(p.appSymbol)}>{p.symbol}</Link>:<span className="font-semibold">{p.symbol}</span>}<span className="text-faint block">{p.asset} · {p.currency}</span></td><td className="num p-2 text-end">{qty(p.quantity)}</td><td className="num p-2 text-end">{flexMoney(p.costPrice,p.currency)}</td><td className="num p-2 text-end">{flexMoney(p.markPrice,p.currency)}</td><td className="num p-2 text-end">{flexMoney(p.valueBase,currency)}</td><td className={cn('num p-2 text-end',tone(p.unrealizedBase))}>{flexMoney(p.unrealizedBase,currency,true)}</td><td className="num p-2 text-end">{positionWeight(p,nav)===null?'—':positionWeight(p,nav)!.toFixed(2)+'%'}</td></tr>)}
+            {rows.map(({p,i})=><tr key={p.conid+'-'+i} className="border-b border-line last:border-0"><td className="p-2 min-w-24">{p.appSymbol?<Link className="text-brand-ink font-semibold hover:underline" href={'/stocks/'+encodeURIComponent(p.appSymbol)}>{p.symbol}</Link>:<span className="font-semibold">{p.symbol}</span>}<span className="text-faint block">{p.asset} · {p.currency}</span></td><td className="num p-2 text-end">{qty(p.quantity)}</td><td className="num p-2 text-end">{flexMoney(p.costPrice,p.currency)}</td><td className="num p-2 text-end">{flexMoney(p.markPrice,p.currency)}</td><td className="num p-2 text-end">{flexMoney(p.valueBase,currency)}</td><td className={cn('num p-2 text-end',tone(p.unrealizedBase))}>{flexMoney(p.unrealizedBase,currency,true)}</td><td className={cn('num p-2 text-end',tone(positionUnrealizedReturn(p)))} title="Unrealized P&L / absolute remaining cost basis">{percent(positionUnrealizedReturn(p))}</td><td className="num p-2 text-end">{positionWeight(p,nav)===null?'—':positionWeight(p,nav)!.toFixed(2)+'%'}</td></tr>)}
         </tbody></table></div>{!rows.length&&<p className="text-sm text-faint py-5 text-center">{positions===null?'No complete open-position report.':'No matching positions.'}</p>}
         <p className="text-xs text-faint mt-2">Report prices and FX are not live. Options remain separate contracts; selecting an underlying opens its stock page.</p>
     </Panel>;
