@@ -70,7 +70,7 @@ if ! docker image inspect --format '{{.Id}}' "$release_image" > /dev/null 2>&1; 
     echo "Building release image on the server: $release_image"
     "${compose[@]}" build --builder "$engine_builder" openstock
 fi
-# Avoid interrupting an active asynchronous committee or chart analysis when
+# Avoid interrupting an active asynchronous committee, chart analysis or trade review when
 # switching the Worker image. The old Web and Worker keep serving while waiting.
 if docker ps --filter 'name=^/openstock-decision-worker-1$' --filter status=running --format '{{.Names}}' | grep -qx 'openstock-decision-worker-1'; then
     worker_idle=false
@@ -81,10 +81,11 @@ if docker ps --filter 'name=^/openstock-decision-worker-1$' --filter status=runn
             if(!owner||!uri)process.exit(0);
             const c=new MongoClient(uri,{serverSelectionTimeoutMS:5000});
             try{await c.connect();const db=c.db();
-                const [decisions,charts]=await Promise.all([
+                const [decisions,charts,reviews]=await Promise.all([
                     db.collection("investment_committee_runs").countDocuments({owner,status:"running",deadline:{$gt:new Date()}}),
-                    db.collection("chart_ai_jobs").countDocuments({owner,active:true,status:{$in:["queued","running"]}})
-                ]);process.exitCode=decisions+charts?3:0;
+                    db.collection("chart_ai_jobs").countDocuments({owner,active:true,status:{$in:["queued","running"]}}),
+                    db.collection("trade_review_jobs").countDocuments({owner,active:true,status:{$in:["queued","running"]}})
+                ]);process.exitCode=decisions+charts+reviews?3:0;
             }catch{process.exitCode=4;}finally{await c.close();}
         '; then
             worker_idle=true;break
