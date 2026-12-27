@@ -563,6 +563,8 @@
   "Sidebar": {
     "decision": "Decyzje",
     "portfolio": "Portfel",
+    "risk": "Ryzyko",
+    "review": "Przegląd",
     "homeAria": "OpenStock — strona główna",
     "searchStocks": "Szukaj akcji",
     "overview": "Przegląd",
@@ -586,6 +588,8 @@
     "pages": {
       "decision": "Decyzje",
       "portfolio": "Portfel",
+      "risk": "Ryzyko",
+      "review": "Przegląd",
       "overview": "Przegląd",
       "watchlist": "Obserwowane",
       "profile": "Profil"

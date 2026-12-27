@@ -4,7 +4,7 @@ import Link from "next/link";
 import Image from "next/image";
 import { usePathname, useRouter } from "next/navigation";
 import { useTranslations } from "next-intl";
-import { LayoutDashboard, Compass, Wallet, LogOut, Search, Star } from "lucide-react";
+import { LayoutDashboard, Compass, Wallet, LogOut, Search, Star, ShieldAlert, History } from "lucide-react";
 import { openSearch } from "@/components/SearchCommand";
 import LanguageSwitcher from "@/components/LanguageSwitcher";
 import { signOut } from "@/lib/actions/auth.actions";
@@ -50,6 +50,12 @@ const Sidebar = ({ user, watchlist }: SidebarProps) => {
                 </Link>
                 <Link href="/portfolio" className={cn('side-item', pathname === '/portfolio' && 'is-active')}>
                     <Wallet /> {t('portfolio')}
+                </Link>
+                <Link href="/risk" className={cn('side-item', pathname === '/risk' && 'is-active')}>
+                    <ShieldAlert /> {t('risk')}
+                </Link>
+                <Link href="/review" className={cn('side-item', pathname === '/review' && 'is-active')}>
+                    <History /> {t('review')}
                 </Link>
             </nav>
 

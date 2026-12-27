@@ -563,6 +563,8 @@
   "Sidebar": {
     "decision": "Decision",
     "portfolio": "Portfolio",
+    "risk": "Risk",
+    "review": "Review",
     "homeAria": "OpenStock dashboard",
     "searchStocks": "Search stocks",
     "overview": "Overview",
@@ -586,6 +588,8 @@
     "pages": {
       "decision": "Decision",
       "portfolio": "Portfolio",
+      "risk": "Risk",
+      "review": "Review",
       "overview": "Overview",
       "watchlist": "Watchlist",
       "profile": "Profile"
