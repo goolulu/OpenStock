@@ -3,6 +3,7 @@ import { useEffect,useMemo,useRef,useState,type ReactNode } from 'react';
 import Link from 'next/link';
 import { Compass,Plus,RefreshCw,ArrowLeft,ExternalLink,Trash2,RotateCcw } from 'lucide-react';
 import Panel from '@/components/Panel';
+import PortfolioRiskPreview from './PortfolioRiskPreview';
 import {ExecutionPanel,CommitteePanel} from './DecisionPhaseTwo';
 import {generatedDraftPatch,type DraftSelection} from '@/lib/decision-generated-draft';
 import type {CommitteeRun} from '@/lib/decision-committee';
@@ -95,6 +96,7 @@ function RiskCalculator({draft,account,symbol}:{draft:DecisionDraft;account:Deci
         {risk.tranches.map((e,i)=><div className="flex justify-between gap-2 text-xs border-b border-line pb-2" key={i}><span>{e.label} max shares after other sized tranches</span><b className="num">{e.maxShares===null?'—':fmtNum(e.maxShares)}</b></div>)}
         <p className="text-xs text-faint">Current weight {fmtPct(risk.weight)} · NAV date {risk.reportDate??'—'} · Positions date {account?.positionDate??'—'}. Share upper bounds are alternatives, not additive risk budgets. Price gaps, fees, slippage, options and margin are not included.</p>
         {risk.budget!==null&&risk.plannedLoss!==null&&risk.plannedLoss>risk.budget&&<p role="alert" className="text-sm text-down">Draft planned loss exceeds its risk budget.</p>}
+        <PortfolioRiskPreview symbol={symbol} currency={currency} amount={risk.plannedValue} eligible={risk.valid}/>
     </div></Panel>;
 }
 function AssumptionEditor({symbol,rows,onChange}:{symbol:string;rows:DecisionAssumption[];onChange:(a:DecisionAssumption[])=>void}){
