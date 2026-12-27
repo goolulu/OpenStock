@@ -1,0 +1,14 @@
+# Trade Review / Unplanned
+
+Private, account-scoped workspace: `/review`, same-origin authenticated `/api/reviews`. A review groups authoritative IBKR Activity executions only by explicit user confirmation. Multiple fills and option rolls may share a group; every contract must be independently flat for closure. An execution can belong to one group per account. No broker order, planned Decision, or Flex report is modified.
+
+A candidate may have a possible historical Decision revision. That is not evidence it belongs to that plan. Planned grouping requires the chosen approved event to precede every execution; timezone-less Flex timestamps use conservative earliest UTC bounds. Otherwise the user may explicitly record an unplanned review, with retrospective reason and timestamp. Do not infer approval after the fact. The original approved snapshot remains immutable. Editable memo history is versioned and optimistic-lock protected. Associating new fills resets confirmation and quality assessment for re-review. Unplanned execution discipline and plan risk are unknown.
+
+Closed P&L uses IBKR FIFO realized base amount, already net of applicable commissions; commissions are separately disclosed, never subtracted twice. Partial groups and stale/corrected data are not included in final statistics. Position-group balances require exact opening/closing indicators; mixed fills, incomplete ledgers and corporate-action ambiguity are not claimed as fully closed. Single-lot equity groups with explicit approved quantity, stop and same currency can calculate R and the stop-reference price scenario. Residual between broker net and simple price difference is not asserted to be a causal cost. Group metrics are distinct from Portfolio Trade Stats (which counts closed orders/executions).
+
+The separate `trade_review_jobs` database queue is claimed by the existing backend worker only for its configured owner. It uses lease heartbeats, expiration, cancellation and persisted outcomes. A retrospective reason is not a contemporaneous snapshot; AI distinguishes outcome from decision quality. The AI prompt is constrained to the original approval, actual executions, and optional provider daily bars strictly before the first execution date. Historical provider bars can be revised/adjusted, not a point-in-time valuation feed. No account ID or order ID is sent to the model. No tools or execution permissions. The draft can be edited and explicitly confirmed; it never approves a Decision automatically.
+
+Read-only service signatures for a future authorized MCP adapter (not exposed now):
+- `createReviewService(db).listReviewed(owner)` returns group summaries plus independently recalculated metrics.
+- `createReviewService(db).read(owner, reviewId)` returns owner/account-scoped group detail, snapshot and metrics.
+- The adapter must derive owner from verified authorization and not accept caller-supplied owner. No new MCP capability is registered.

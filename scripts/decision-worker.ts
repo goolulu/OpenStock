@@ -3,6 +3,7 @@ import {setTimeout as delay} from 'node:timers/promises';
 import {writeFile} from 'node:fs/promises';
 import {codexSettings} from '../lib/services/decision-codex';
 import {createCommitteeWorker} from '../lib/services/decision-committee-worker';
+import {createReviewWorker} from '../lib/services/trade-review-jobs';
 import {createChartAiWorker} from '../lib/services/chart-ai-jobs';
 
 const controller=new AbortController();
@@ -15,6 +16,7 @@ try{
     if(client)await client.connect();
     const worker=client?createCommitteeWorker(client.db(),config):undefined;
     const chartWorker=client?createChartAiWorker(client.db(),config):undefined;
+    const reviewWorker=client?createReviewWorker(client.db(),config):undefined;
     await writeFile(ready,String(Date.now()));
     timer=setInterval(()=>void writeFile(ready,String(Date.now())).catch(()=>controller.abort()),10000);
     console.log(worker?'Decision worker ready':'Decision worker disabled (configuration missing)');
@@ -25,5 +27,5 @@ try{
             await delay(2000,undefined,{signal:controller.signal}).catch(()=>{});
         }
     }
-    await Promise.all([loop('Decision',worker),loop('Chart AI',chartWorker)]);
+    await Promise.all([loop('Decision',worker),loop('Chart AI',chartWorker),loop('Trade review',reviewWorker)]);
 }finally{if(timer)clearInterval(timer);await client?.close();}
