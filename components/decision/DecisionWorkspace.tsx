@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { Compass,Plus,RefreshCw,ArrowLeft,ExternalLink,Trash2,RotateCcw } from 'lucide-react';
 import Panel from '@/components/Panel';
 import PortfolioRiskPreview from './PortfolioRiskPreview';
+import ReviewFeedback from './ReviewFeedback';
 import {ExecutionPanel,CommitteePanel} from './DecisionPhaseTwo';
 import {generatedDraftPatch,type DraftSelection} from '@/lib/decision-generated-draft';
 import type {CommitteeRun} from '@/lib/decision-committee';
@@ -213,7 +214,7 @@ function DecisionDetail({record,account,quote,onBack,onUpdated,onDeleted}:{recor
           <button className="btn btn-primary" disabled={busy||dirty||pending||!approved||!decisionZones(approved).length} onClick={()=>void mutate('publish')}>Publish approved zones to K-line</button>
           {approved&&[...approved.plan.entries.map((e,i)=>({level:'entry'+i,label:'Entry '+(i+1)+' upper boundary'})),...(approved.plan.stop!==null?[{level:'stop',label:'Invalidation'}]:[]),...approved.plan.targets.map((_,i)=>({level:'target'+i,label:'Target '+(i+1)}))].map(a=><button key={a.level} className="btn btn-ghost text-xs" disabled={busy||dirty||pending} onClick={()=>void mutate('alert',{level:a.level})}>Alert: {a.label}</button>)}
           <p className="text-xs text-faint w-full">Native alerts require realtime mode. Entry alerts indicate a price boundary, not all trade conditions. {record.published?'Chart published for approved v'+record.published.approvalRevision+'.':''}</p>
-        </div></Panel><ExecutionPanel record={record} disabled={dirty||busy} onUpdated={onUpdated}/></>}
+        </div></Panel><ExecutionPanel record={record} disabled={dirty||busy} onUpdated={onUpdated}/><ReviewFeedback key={record.id} decisionId={record.id}/></>}
       {tab==='committee'&&<CommitteePanel key={record.id} record={record} dirty={dirty} onCopy={(text,runId)=>{set({thesis:text,evidenceRef:'committee:'+runId});setTab('thesis');}} onApplyGenerated={applyGenerated}/>}
       {tab==='journal'&&<>
         <Panel title="Linked research & evidence" sub="Copy prior owner-scoped research into a draft; keep source links and existing versions." action={<button className="btn btn-ghost text-xs" onClick={()=>void loadEvidence()}>Reload evidence</button>}><div className="p-3 space-y-3">
