@@ -17,7 +17,7 @@ const snapshot=checkedSnapshot(selection,'fixture','USD',bars,new Date('2026-02-
 const valid=chartAiResult.parse({summary:'Conditional breakout',pattern:{label:'Rising',note:'Historical range',drawings:[{type:'trend_line',start:{time:bars[0].time,price:100},end:{time:bars[24].time,price:124}}]},signal:{direction:'BUY',rationale:'Breakout if confirmed',entryPrice:130,stopLoss:120,takeProfit:150}});
 describe('chart analysis isolated job',()=>{
  it('validates anchors, currency, price directions and actual bar time',()=>{
-    expect(checkedChartAi(snapshot,valid)).toEqual(valid);expect(z.toJSONSchema(chartAiResult,{target:'draft-7'})).toHaveProperty('properties');
+    expect(checkedChartAi(snapshot,valid)).toEqual(valid);expect(z.toJSONSchema(chartAiResult,{target:'draft-7'})).toHaveProperty('properties');expect(JSON.stringify(z.toJSONSchema(chartAiResult,{target:'draft-7'}))).not.toContain('oneOf');
     expect(chartAiSignalInput(snapshot,valid,'id')).toMatchObject({barTime:'2026-01-25',symbol:'V',timeframe:'1d'});
     expect(()=>checkedChartAi(snapshot,{...valid,pattern:{...valid.pattern,drawings:[{type:'candle_range',startTime:'2025-01-01',endTime:'2026-01-25'}]}})).toThrow('chart_invalid_anchors');
     expect(()=>checkedChartAi(snapshot,{...valid,signal:{...valid.signal,stopLoss:150}})).toThrow('chart_invalid_signal');

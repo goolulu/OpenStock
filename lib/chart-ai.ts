@@ -10,9 +10,19 @@ export const chartAiRequest=z.discriminatedUnion('action',[
     chartAiSelection.extend({action:z.enum(['save-pattern','save-signal']),jobId:z.uuid()})
 ]);
 const level=z.number().finite().positive().nullable();
+// The model's strict JSON schema supports anyOf but not discriminated-union
+// oneOf. Use the same shapes via an ordinary union and validate them again
+// against the native chart pattern schema before saving/previewing.
+const modelPrice=z.number().finite().positive();
+const modelPoint=z.strictObject({time:z.iso.date(),price:modelPrice});
+const modelDrawing=z.union([
+    z.strictObject({type:z.literal('trend_line'),start:modelPoint,end:modelPoint}),
+    z.strictObject({type:z.literal('price_zone'),startTime:z.iso.date(),endTime:z.iso.date(),low:modelPrice,high:modelPrice}),
+    z.strictObject({type:z.literal('candle_range'),startTime:z.iso.date(),endTime:z.iso.date()})
+]);
 export const chartAiResult=z.strictObject({
     summary:z.string().min(1).max(1600),
-    pattern:z.strictObject({label:chartPatternFields.label,note:z.string().min(1).max(1000),drawings:chartPatternFields.drawings}).nullable(),
+    pattern:z.strictObject({label:chartPatternFields.label,note:z.string().min(1).max(1000),drawings:z.array(modelDrawing).min(1).max(12)}).nullable(),
     signal:z.strictObject({direction:z.enum(['BUY','SELL','HOLD']),rationale:z.string().min(1).max(3000),entryPrice:level,stopLoss:level,takeProfit:level}).nullable(),
 });
 export type ChartAiResult=z.infer<typeof chartAiResult>;
@@ -25,7 +35,7 @@ export function checkedSnapshot(selection:ChartAiSelection,source:string,currenc
     return {...selection,source,currency,bars:[...bars].sort((a,b)=>a.time.localeCompare(b.time)).slice(-120),capturedAt:now.toISOString()};
 }
 export function checkedChartAi(snapshot:ChartAiSnapshot,data:unknown):ChartAiResult {
-    const result=chartAiResult.parse(data),bars=new Map(snapshot.bars.map(b=>[b.time,b])),min=Math.min(...snapshot.bars.map(b=>b.low)),max=Math.max(...snapshot.bars.map(b=>b.high));
+    const result=chartAiResult.parse(data);if(result.pattern)chartPatternFields.drawings.parse(result.pattern.drawings);const bars=new Map(snapshot.bars.map(b=>[b.time,b])),min=Math.min(...snapshot.bars.map(b=>b.low)),max=Math.max(...snapshot.bars.map(b=>b.high));
     for(const d of result.pattern?.drawings??[]){
         if(d.type==='trend_line'){
             for(const p of [d.start,d.end]){const b=bars.get(p.time);if(!snapshot.currency||!b||p.price<b.low||p.price>b.high)throw Error('chart_invalid_anchors');}
