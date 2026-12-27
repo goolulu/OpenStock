@@ -617,13 +617,6 @@
     "seeWhatsNew": "See what’s new",
     "fullChangelog": "Read the full changelog"
   },
-  "DonatePopup": {
-    "kicker": "Open for sponsors",
-    "title": "Keep OpenStock free",
-    "description": "Your love for OpenStock and Open Dev Society has helped us grow, and we're now hitting Vercel's free tier limits. Sponsor from $5 a month, give once, or talk with us about a partnership.",
-    "becomeSponsor": "Become a sponsor",
-    "maybeLater": "Maybe later"
-  },
   "OpenDevSocietyBranding": {
     "initiativeBy": "Initiative by"
   },

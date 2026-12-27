@@ -617,13 +617,6 @@
     "seeWhatsNew": "Zobacz, co nowego",
     "fullChangelog": "Przeczytaj pełny dziennik zmian"
   },
-  "DonatePopup": {
-    "kicker": "Szukamy sponsorów",
-    "title": "Pomóż utrzymać OpenStock za darmo",
-    "description": "Twoje wsparcie dla OpenStock i Open Dev Society pomogło nam się rozwinąć, a teraz osiągamy limity darmowego planu Vercel. Zostań sponsorem już od 5 dolarów miesięcznie, przekaż jednorazową darowiznę albo porozmawiaj z nami o partnerstwie.",
-    "becomeSponsor": "Zostań sponsorem",
-    "maybeLater": "Może później"
-  },
   "OpenDevSocietyBranding": {
     "initiativeBy": "Inicjatywa"
   },

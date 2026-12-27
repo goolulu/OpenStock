@@ -617,13 +617,6 @@
     "seeWhatsNew": "شاهد الجديد",
     "fullChangelog": "اقرأ سجل التغييرات كاملاً"
   },
-  "DonatePopup": {
-    "kicker": "الباب مفتوح للرعاة",
-    "title": "خلّ OpenStock مجانياً",
-    "description": "دعمكم لـ OpenStock و‏Open Dev Society ساعدنا على النمو، ووصلنا الآن إلى حدود الطبقة المجانية في Vercel. ارعَنا من ٥ دولارات شهرياً، أو تبرّع مرة واحدة، أو تحدّث معنا عن شراكة.",
-    "becomeSponsor": "كن راعياً",
-    "maybeLater": "لاحقاً"
-  },
   "OpenDevSocietyBranding": {
     "initiativeBy": "مبادرة من"
   },
