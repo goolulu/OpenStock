@@ -14,8 +14,8 @@ const host=process.env.SMOKE_TAILNET_IP;
 if(!host||!/^100\.(6[4-9]|[789]\d|1[01]\d|12[0-7])\.\d{1,3}\.\d{1,3}$/.test(host)){console.error('Set SMOKE_TAILNET_IP to a local Tailscale IPv4.');process.exit(2);}
 const mongo=await MongoMemoryServer.create();
 const l=createServer();l.listen(0,'127.0.0.1');await once(l,'listening');const port=l.address().port;l.close();await once(l,'close');const origin='http://127.0.0.1:'+port;
-const token=randomBytes(32).toString('hex'),threads=new Set(),turns=[];let activeAnalysts=0,peakAnalysts=0,finishedAnalysts=0;
-const ws=new WebSocketServer({host,port:0,verifyClient:info=>info.req.headers.authorization==='Bearer '+token});await once(ws,'listening');let app,tail='';
+const token=randomBytes(32).toString('hex'),threads=new Set(),turns=[];let activeAnalysts=0,peakAnalysts=0,finishedAnalysts=0,webStopped=false;
+const ws=new WebSocketServer({host,port:0,verifyClient:info=>info.req.headers.authorization==='Bearer '+token});await once(ws,'listening');let app,worker,tail='';
 const env={PATH:process.env.PATH,HOME:process.env.HOME,LANG:process.env.LANG,NODE_ENV:'production',NEXT_TELEMETRY_DISABLED:'1',MONGODB_URI:mongo.getUri('committee_http_smoke'),BETTER_AUTH_SECRET:'synthetic-smoke-only-not-a-real-secret-123456789',BETTER_AUTH_URL:origin,IBKR_FLEX_ENCRYPTION_KEY:'synthetic-flex-not-a-real-secret-123456789'};
 ws.on('connection',socket=>socket.on('message',raw=>{
  const m=JSON.parse(String(raw));try{const send=result=>socket.send(JSON.stringify({id:m.id,result}));
@@ -25,7 +25,7 @@ ws.on('connection',socket=>socket.on('message',raw=>{
  if(m.method==='turn/start'){
   const input=m.params.input[0].text;assert(input.includes('Synthetic hypothesis'));assert(!input.includes('accountId'));assert(!input.includes(token));const isChair=!!m.params.outputSchema.properties.conclusion;turns.push({threadId:m.params.threadId,isChair});
   const claim={statement:'Fixture uncertainty',kind:'unknown',evidenceIds:[]},result=isChair?{conclusion:'Fixture consensus',bias:'insufficient-evidence',claims:[claim],disagreements:[],nextChecks:['Verify'],suggestedThesis:'Fixture edited thesis'}:{summary:'Fixture independent seat',claims:[claim],risks:[],whatChangesView:[]};if(isChair)assert(input.includes('Fixture independent seat'));
-  const id=randomUUID();if(isChair)assert.equal(finishedAnalysts,3);else{activeAnalysts++;peakAnalysts=Math.max(peakAnalysts,activeAnalysts);}send({turn:{id}});setTimeout(()=>{if(!isChair){activeAnalysts--;finishedAnalysts++;}socket.send(JSON.stringify({method:'turn/completed',params:{threadId:m.params.threadId,turn:{id,status:'completed',items:[{type:'agentMessage',id:randomUUID(),phase:'final',text:JSON.stringify(result)}]}}}));},isChair?20:300);
+  const id=randomUUID();if(isChair)assert.equal(finishedAnalysts,3);else{activeAnalysts++;peakAnalysts=Math.max(peakAnalysts,activeAnalysts);}send({turn:{id}});setTimeout(()=>{if(!isChair){assert(webStopped,'Web process must be stopped before inference completes');activeAnalysts--;finishedAnalysts++;}socket.send(JSON.stringify({method:'turn/completed',params:{threadId:m.params.threadId,turn:{id,status:'completed',items:[{type:'agentMessage',id:randomUUID(),phase:'final',text:JSON.stringify(result)}]}}}));},isChair?20:1500);
  }
  }catch(e){socket.send(JSON.stringify({id:m.id,error:{code:-32603,message:String(e)}}));}
 }));
@@ -37,13 +37,17 @@ try{
  const headers={cookie,origin,'content-type':'application/json'},post=async body=>{const r=await fetch(origin+'/api/decisions',{method:'POST',headers,body:JSON.stringify(body)});return {status:r.status,data:await r.json()};};
  const d=(await post({action:'create',symbol:'AMAT'})).data;assert(d.id);
  const saved=await post({action:'save',id:d.id,revision:d.revision,draft:{...d.draft,thesis:'Synthetic hypothesis',invalidation:'Fixture invalidation'}});assert.equal(saved.status,200);
- const run=await post({action:'committee',id:d.id,revision:saved.data.revision});assert.equal(run.status,202);assert.equal(run.data.status,'running');
+ const run=await post({action:'committee',id:d.id,revision:saved.data.revision});assert.equal(run.status,202);assert.equal(run.data.status,'running');assert.equal(turns.length,0);
+ // A real separate worker consumes persisted jobs after HTTP returns.
+ worker=spawn(process.execPath,['.next/decision-worker.mjs'],{cwd:root,env:{...env,DECISION_CODEX_URL:'ws://'+host+':'+ws.address().port,DECISION_CODEX_TOKEN:token,DECISION_CODEX_CWD:'/fixture/private/work',DECISION_CODEX_OWNER_ID:owner},stdio:['ignore','pipe','pipe']});for(const stream of [worker.stdout,worker.stderr])stream.on('data',b=>tail=(tail+String(b)).slice(-3000));
+ // Stop Web process while worker is still running, then reconnect.
+ await stop();webStopped=true;await sleep(3000);await start({DECISION_CODEX_URL:'ws://'+host+':'+ws.address().port,DECISION_CODEX_TOKEN:token,DECISION_CODEX_CWD:'/fixture/private/work',DECISION_CODEX_OWNER_ID:owner});
  // Simulate leaving the page after submission; no status requests during inference.
  await sleep(1200);
  const read=()=>fetch(origin+'/api/decisions?view=committee&id='+d.id,{headers}).then(r=>r.json());
  let result;for(let i=0;i<80;i++){const view=await read();result=view.runs.find(x=>x.id===run.data.id);if(result?.status!=='running')break;await sleep(250);}
  assert.equal(result?.status,'complete',JSON.stringify(result));assert.equal(result.result.chair.conclusion,'Fixture consensus');assert.equal(threads.size,4);assert.equal(turns.length,4);assert.equal(peakAnalysts,3);assert(turns.at(-1).isChair);assert.equal(new Set(turns.map(x=>x.threadId)).size,4);
  const same=await fetch(origin+'/api/decisions?id='+d.id,{headers}).then(r=>r.json());assert.equal(same.approved,null);assert.equal(same.draft.thesis,'Synthetic hypothesis');assert.equal((await fetch(origin+'/api/decisions?view=committee&id='+d.id)).status,401);
- console.log('PASS: real Next HTTP 202 -> after() -> Mongo persisted parallel 3-seat + chair committee even with polling paused -> polling -> original draft/approval unchanged; simulated remote WS, no subscription used.');
+ console.log('PASS: real Next HTTP 202 -> separate worker -> Web process stopped/restarted -> Mongo persisted parallel 3-seat + chair committee -> polling -> original draft/approval unchanged; simulated remote WS, no subscription used.');
 }catch(e){console.error(String(e));console.error(tail.replace(/mongodb:\/\/[^\s]+/g,'mongodb://[redacted]'));process.exitCode=1;}
-finally{await stop();for(const c of ws.clients)c.terminate();await new Promise(r=>ws.close(r));await mongo.stop();}
+finally{await stop();if(worker&&worker.exitCode===null){worker.kill('SIGTERM');await Promise.race([once(worker,'exit'),sleep(3000)]);if(worker.exitCode===null)worker.kill('SIGKILL');}for(const c of ws.clients)c.terminate();await new Promise(r=>ws.close(r));await mongo.stop();}

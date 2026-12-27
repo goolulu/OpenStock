@@ -1,0 +1,2 @@
+import {build} from 'esbuild';
+await build({entryPoints:['scripts/decision-worker.ts'],outfile:'.next/decision-worker.mjs',bundle:true,platform:'node',format:'esm',packages:'external',tsconfig:'tsconfig.json',plugins:[{name:'worker-server-only',setup(build){build.onResolve({filter:/^server-only$/},()=>({path:'server-only',namespace:'worker-server-only'}));build.onLoad({filter:/.*/,namespace:'worker-server-only'},()=>({contents:'export {}'}));}}]});

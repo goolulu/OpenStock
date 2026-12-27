@@ -71,7 +71,7 @@ if ! docker image inspect --format '{{.Id}}' "$release_image" > /dev/null 2>&1; 
     "${compose[@]}" build --builder "$engine_builder" openstock
 fi
 echo "Starting OpenStock from the local image: $release_image"
-"${compose[@]}" up --detach --no-build --pull never openstock
+"${compose[@]}" up --detach --no-build --pull never openstock decision-worker
 
 ready=false
 for attempt in {1..30}; do
@@ -116,6 +116,15 @@ fi
     }
 '
 
+# Confirm the independent queue consumer started; no model request needed.
+worker_ready=false
+for attempt in {1..15}; do
+    if "${compose[@]}" exec -T decision-worker node -e 'const fs=require("fs");process.exit(Date.now()-Number(fs.readFileSync("/tmp/openstock-decision-worker-ready","utf8"))<30000?0:1);' 2>/dev/null; then
+        worker_ready=true;break
+    fi
+    sleep 2
+done
+if [[ "$worker_ready" != true ]]; then echo "Decision worker is not ready." >&2;exit 1;fi
 printf '%s\n' "$release_path" > "$deploy_path/last-successful-release"
 "${compose[@]}" ps
 echo "Deployment completed: $release_path"

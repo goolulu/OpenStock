@@ -65,12 +65,30 @@ describe('committee data and job safety',()=>{
     expect((await service.view('a',r.id)).runs[0]).toMatchObject({status:'failed',error:'codex_timeout',failedStage:'base'});expect(calls).toBe(3);
     expect((await service.start('a',r)).status).toBe('running');
  });
- it('allows every seat two minutes and keeps the lease past the former five-minute deadline',async()=>{
-    expect(COMMITTEE_SEAT_TIMEOUT_MS).toBe(120_000);expect(COMMITTEE_DEADLINE_MS).toBeGreaterThan(4*COMMITTEE_SEAT_TIMEOUT_MS);
+ it('persists completed seats independently, retries only the missing seat, and finishes the same job',async()=>{
+    const {s,r}=await approved();let failBase=true;const calls:string[]=[];
+    const seat=vi.fn(async(_cfg,prompt,schema)=>{const role=prompt.includes('角色：多头')?'bull':prompt.includes('角色：中性')?'base':prompt.includes('角色：空头')?'bear':'chair';calls.push(role);if(role==='base'&&failBase)throw Error('codex_timeout');return {value:schema.parse(role==='chair'?chair:opinion),model:'fixture'};}) as unknown as Parameters<typeof runDecisionCommittee>[3];
+    const service=createCommitteeService(db,config,(cfg,input,stage,_seat,checkpoint)=>runDecisionCommittee(cfg,input,stage,seat,checkpoint),()=>at);
+    const job=await service.start('a',r);expect(calls).toEqual([]);await service.runNext();
+    const failed=(await service.view('a',r.id)).runs[0];expect(failed).toMatchObject({status:'failed',failedStage:'base',partial:{bull:{value:opinion},bear:{value:opinion}}});expect(failed.partial?.base).toBeUndefined();
+    await expect(service.retry('b',r,job.id)).rejects.toMatchObject({code:'committee_not_configured'});
+    failBase=false;calls.length=0;const retried=await service.retry('a',r,job.id);expect(retried.id).toBe(job.id);expect(retried.attempt).toBe(2);expect(retried.input).toEqual(job.input);
+    await service.runNext();expect(calls).toEqual(['base','chair']);expect((await service.view('a',r.id)).runs[0]).toMatchObject({status:'complete',result:{chair}});expect(await s.read('a',r.id)).toEqual(r);
+ });
+ it('recovers a lost worker heartbeat without rerunning an uncertain remote turn',async()=>{
+    const {r}=await approved();let time=at;const runner=vi.fn(async()=>{throw Error('unexpected');}) as unknown as typeof runDecisionCommittee;
+    const service=createCommitteeService(db,config,runner,()=>time);const job=await service.start('a',r);
+    await db.collection('investment_committee_runs').updateOne({_id:job.id as never},{$set:{stage:'analysts:1/3',workerToken:'dead',workerLeaseUntil:new Date(at.getTime()+90_000),partial:{bull:{value:opinion,model:'fixture'}}}});
+    time=new Date(at.getTime()+91_000);expect(await service.runNext()).toBe(false);expect(runner).not.toHaveBeenCalled();
+    expect((await service.view('a',r.id)).runs[0]).toMatchObject({status:'failed',error:'run_interrupted',partial:{bull:{value:opinion}}});
+    expect((await service.retry('a',r,job.id)).status).toBe('running');
+ });
+ it('allows each seat 45 minutes and keeps the lease past 40 minutes',async()=>{
+    expect(COMMITTEE_SEAT_TIMEOUT_MS).toBe(45*60_000);expect(COMMITTEE_DEADLINE_MS).toBeGreaterThan(2*COMMITTEE_SEAT_TIMEOUT_MS);
     const {r}=await approved();let clock=at;
     const service=createCommitteeService(db,config,async()=>{throw Error('codex_timeout');},()=>clock);
     await service.start('a',r);
-    clock=new Date(at.getTime()+5*60_000+1);
+    clock=new Date(at.getTime()+40*60_000+1);
     expect((await service.view('a',r.id)).runs[0].status).toBe('running');
     await expect(service.start('a',r)).rejects.toMatchObject({code:'committee_busy'});
     clock=new Date(at.getTime()+COMMITTEE_DEADLINE_MS+1);

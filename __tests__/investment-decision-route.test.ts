@@ -1,9 +1,9 @@
 import {beforeEach,describe,expect,it,vi} from 'vitest';
 import {NextRequest} from 'next/server';
 import {emptyDecision,type DecisionRecord} from '@/lib/investment-decision';
-const mocks=vi.hoisted(()=>({session:vi.fn(),limit:vi.fn(),list:vi.fn(),read:vi.fn(),create:vi.fn(),save:vi.fn(),approve:vi.fn(),note:vi.fn(),expected:vi.fn(),setRiskLimit:vi.fn(),published:vi.fn(),alerted:vi.fn(),chart:vi.fn(),signal:vi.fn(),alert:vi.fn(),fundamental:vi.fn(),signals:vi.fn(),snapshot:vi.fn(),stock:vi.fn(),linkExecution:vi.fn(),unlinkExecution:vi.fn(),committeeView:vi.fn(),committeeStart:vi.fn(),committeeRun:vi.fn(),after:vi.fn(),remove:vi.fn(),restore:vi.fn()}));
+const mocks=vi.hoisted(()=>({session:vi.fn(),limit:vi.fn(),list:vi.fn(),read:vi.fn(),create:vi.fn(),save:vi.fn(),approve:vi.fn(),note:vi.fn(),expected:vi.fn(),setRiskLimit:vi.fn(),published:vi.fn(),alerted:vi.fn(),chart:vi.fn(),signal:vi.fn(),alert:vi.fn(),fundamental:vi.fn(),signals:vi.fn(),snapshot:vi.fn(),stock:vi.fn(),linkExecution:vi.fn(),unlinkExecution:vi.fn(),committeeView:vi.fn(),committeeStart:vi.fn(),committeeRetry:vi.fn(),committeeRun:vi.fn(),after:vi.fn(),remove:vi.fn(),restore:vi.fn()}));
 vi.mock('next/server',async importOriginal=>({...await importOriginal<typeof import('next/server')>(),after:mocks.after}));
-vi.mock('@/lib/services/decision-committee',()=>({getCommitteeService:async()=>({view:mocks.committeeView,start:mocks.committeeStart,run:mocks.committeeRun})}));
+vi.mock('@/lib/services/decision-committee',()=>({getCommitteeService:async()=>({view:mocks.committeeView,start:mocks.committeeStart,retry:mocks.committeeRetry,run:mocks.committeeRun})}));
 vi.mock('@/lib/better-auth/auth',()=>({readAuthoritativeSession:mocks.session}));
 vi.mock('@/lib/rate-limit',()=>({isRateLimited:mocks.limit}));
 vi.mock('@/lib/services/investment-decisions',async importOriginal=>({...await importOriginal<typeof import('@/lib/services/investment-decisions')>(),getDecisionService:async()=>mocks}));
@@ -45,8 +45,8 @@ describe('decision HTTP contract',()=>{
     expect((await POST(req('',{action:'link-execution',id,revision:2,approvalRevision:2,executionKey:'invalid',leg:'entry0'}))).status).toBe(400);expect(mocks.linkExecution).toHaveBeenCalledWith('owner1',expect.anything(),2,undefined,'entry0',undefined);
     expect((await POST(req('',{action:'unlink-execution',id,revision:2,executionKey:'e1'}))).status).toBe(200);
     expect((await GET(req('?view=committee&id='+id))).status).toBe(200);expect(mocks.committeeView).toHaveBeenCalledWith('owner1',id);
-    expect((await POST(req('',{action:'committee',id,revision:2}))).status).toBe(202);expect(mocks.committeeStart).toHaveBeenCalledWith('owner1',expect.objectContaining({id}));expect(mocks.after).toHaveBeenCalledTimes(1);expect(mocks.committeeRun).not.toHaveBeenCalled();
-    await mocks.after.mock.calls[0][0]();expect(mocks.committeeRun).toHaveBeenCalledWith('owner1',{id:'job',status:'running'});
+    expect((await POST(req('',{action:'committee',id,revision:2}))).status).toBe(202);expect(mocks.committeeStart).toHaveBeenCalledWith('owner1',expect.objectContaining({id}));expect(mocks.after).not.toHaveBeenCalled();expect(mocks.committeeRun).not.toHaveBeenCalled();
+    mocks.committeeRetry.mockResolvedValue({id,status:'running'});expect((await POST(req('',{action:'committee-retry',id,revision:2,jobId:id}))).status).toBe(202);expect(mocks.committeeRetry).toHaveBeenCalledWith('owner1',expect.objectContaining({id}),id);
  });
  it('scopes delete and restore to the authenticated owner and requires id and revision',async()=>{
     const deleted={id,symbol:'AMAT',revision:3,deletedAt:'2026-12-26T00:00:00Z',title:'',approvedRevision:2};mocks.remove.mockResolvedValue(deleted);mocks.restore.mockResolvedValue(record());

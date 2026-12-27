@@ -7,10 +7,8 @@ import type {DecisionRecord} from '@/lib/investment-decision';
 import {NEWS_COLLECTION,type StockNewsArticle} from '@/lib/stock-news-core';
 import {DecisionError} from './investment-decisions';
 import {codexSettings,runDecisionCommittee} from './decision-codex';
-import {COMMITTEE_DEADLINE_MS,type CommitteeInput,type CommitteeRun,type CommitteeView,type Evidence} from '@/lib/decision-committee';
-type Row=Omit<CommitteeRun,'id'>&{_id:string;owner:string;deadline:Date};
-type Lease={_id:string;jobId:string|null;until:Date};
-const DTO=({_id,owner:_owner,deadline:_deadline,...r}:Row):CommitteeRun=>({id:_id,...r});
+import {COMMITTEE_DEADLINE_MS,type CommitteeInput,type CommitteeView,type Evidence} from '@/lib/decision-committee';
+import {committeeDTO as DTO,createCommitteeWorker,type CommitteeRow as Row,type CommitteeLease as Lease} from './decision-committee-worker';
 const clean=(t:unknown,n:number)=>typeof t==='string'?t.slice(0,n):'';
 export function createCommitteeService(db:Db,config=codexSettings(),runner=runDecisionCommittee,now=()=>new Date()){
     const jobs=db.collection<Row>('investment_committee_runs'),leases=db.collection<Lease>('investment_committee_leases');
@@ -37,30 +35,30 @@ export function createCommitteeService(db:Db,config=codexSettings(),runner=runDe
         if(!config||config.owner!==owner)throw new DecisionError('committee_not_configured',409);
         if(await jobs.countDocuments({owner,decisionId:row.id})>=100)throw new DecisionError('committee_history_limit',409);
         const input=await evidence(row);const at=now(),jobId=randomUUID(),deadline=new Date(at.getTime()+COMMITTEE_DEADLINE_MS);
+        await worker.recover();
         try{await leases.updateOne({_id:'codex'},{$setOnInsert:{jobId:null,until:new Date(0)}},{upsert:true});}catch(e){if(!(e&&typeof e==='object'&&'code'in e&&e.code===11000))throw e;}
-        const lock=await leases.findOneAndUpdate({_id:'codex',until:{$lte:at}},{$set:{jobId,until:deadline}},{returnDocument:'after'});
+        const lock=await leases.findOneAndUpdate({_id:'codex',until:{$lte:at}},{$set:{jobId,until:deadline,reservedAt:at}},{returnDocument:'after'});
         if(!lock)throw new DecisionError('committee_busy',409,'A committee is already running. Check its status before starting another.');
-        const job:Row={_id:jobId,owner,decisionId:row.id,revision:row.revision,createdAt:at.toISOString(),deadline,status:'running',stage:'queued',input};
-        try{await jobs.insertOne(job);}catch(e){await leases.updateOne({_id:'codex',jobId},{$set:{jobId:null,until:new Date(0)}});throw e;}
+        const job:Row={_id:jobId,owner,decisionId:row.id,revision:row.revision,createdAt:at.toISOString(),deadline,status:'running',stage:'queued',workerVersion:1,attempt:1,partial:{},input};
+        try{await jobs.insertOne(job);}catch(e){await leases.updateOne({_id:'codex',jobId,until:deadline},{$set:{jobId:null,until:new Date(0)}});throw e;}
         return DTO(job);
     }
-    async function run(owner:string,job:CommitteeRun){
-        if(!config||config.owner!==owner)return;
-        const filter={_id:job.id,owner,status:'running' as const};
-        const lock=await leases.findOne({_id:'codex',jobId:job.id,until:{$gt:now()}});
-        if(!lock)return;
-        const claimed=await jobs.updateOne({...filter,stage:'queued',deadline:{$gt:now()}},{$set:{stage:'preparing'}});
-        if(!claimed.matchedCount)return;
-        let currentStage='preparing';
-        const stage=async(step:string)=>{const r=await jobs.updateOne({...filter,deadline:{$gt:now()}},{$set:{stage:step}});if(!r.matchedCount)throw Error('run_interrupted');currentStage=step;};
+    const worker=createCommitteeWorker(db,config,runner,now);
+    async function retry(owner:string,row:DecisionRecord,jobId:string){
+        if(!config||config.owner!==owner)throw new DecisionError('committee_not_configured',409);
+        const original=await jobs.findOne({_id:jobId,owner,decisionId:row.id,status:'failed',revision:row.revision});
+        if(!original)throw new DecisionError('committee_retry_unavailable',409,'Retry requires a failed run of the current saved revision.');
+        if((original.attempt??1)>=3)throw new DecisionError('committee_retry_limit',409);
+        const at=now(),deadline=new Date(at.getTime()+COMMITTEE_DEADLINE_MS);
+        await worker.recover();
+        try{await leases.updateOne({_id:'codex'},{$setOnInsert:{jobId:null,until:new Date(0)}},{upsert:true});}catch(e){if(!(e&&typeof e==='object'&&'code'in e&&e.code===11000))throw e;}
+        const lock=await leases.findOneAndUpdate({_id:'codex',until:{$lte:at}},{$set:{jobId,until:deadline,reservedAt:at}},{returnDocument:'after'});
+        if(!lock)throw new DecisionError('committee_busy',409);
         try{
-            const result=await runner(config,job.input,stage);
-            await jobs.updateOne(filter,{$set:{status:'complete',stage:'complete',result,finishedAt:now().toISOString()}});
-        }catch(e){
-            const error=e instanceof Error&&/^(codex_[a-z_]+|invalid_citations|run_interrupted)$/.test(e.message)?e.message:'research_failed';
-            await jobs.updateOne(filter,{$set:{status:'failed',stage:'failed',failedStage:currentStage,error,finishedAt:now().toISOString()}});
-        }finally{await leases.updateOne({_id:'codex',jobId:job.id},{$set:{jobId:null,until:new Date(0)}});}
+            const retried=await jobs.findOneAndUpdate({_id:jobId,owner,status:'failed',revision:row.revision},{$set:{status:'running',stage:'queued',deadline,workerVersion:1,attempt:(original.attempt??1)+1,partial:original.partial??{}},$unset:{error:'',failedStage:'',finishedAt:'',heartbeatAt:'',workerToken:'',workerLeaseUntil:''}},{returnDocument:'after'});
+            if(!retried)throw new DecisionError('committee_retry_unavailable',409);return DTO(retried);
+        }catch(e){await leases.updateOne({_id:'codex',jobId,until:deadline},{$set:{jobId:null,until:new Date(0)}});throw e;}
     }
-    return {view,start,run};
+    return {view,start,retry,run:worker.run,runNext:worker.runNext};
 }
 export async function getCommitteeService(){const db=(await connectToDatabase()).connection.db;if(!db)throw new DecisionError('storage_unavailable',503);return createCommitteeService(db);}

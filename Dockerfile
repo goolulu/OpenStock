@@ -26,7 +26,7 @@ ARG NEXT_PUBLIC_OPENSTOCK_DATA_MODE=cached
 ENV NEXT_PUBLIC_OPENSTOCK_DATA_MODE=$NEXT_PUBLIC_OPENSTOCK_DATA_MODE
 
 # Build the Next.js application
-RUN npm run build
+RUN npm run build && npm run build:decision-worker
 # Or if using pnpm:
 # RUN pnpm run build
 

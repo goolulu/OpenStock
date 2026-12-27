@@ -13,7 +13,9 @@
     "dev:vinext": "vite dev --port 3001",
     "build:vinext": "vite build",
     "start:vinext": "wrangler dev --config dist/server/wrangler.json",
-    "deploy:vinext": "vinext-cloudflare deploy --config dist/server/wrangler.json"
+    "deploy:vinext": "vinext-cloudflare deploy --config dist/server/wrangler.json",
+    "build:decision-worker": "node scripts/build-decision-worker.mjs",
+    "worker:decision": "node .next/decision-worker.mjs"
   },
   "dependencies": {
     "@better-auth/oauth-provider": "1.7.29",
@@ -84,7 +86,8 @@
     "vite": "^8.3.5",
     "vitest": "^4.1.0",
     "wrangler": "^4.156.2",
-    "ws": "8.22.0"
+    "ws": "8.22.0",
+    "esbuild": "0.28.2"
   },
   "type": "module"
 }

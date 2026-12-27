@@ -1,4 +1,4 @@
-import { NextRequest,NextResponse,after } from 'next/server';
+import { NextRequest,NextResponse } from 'next/server';
 import { readAuthoritativeSession } from '@/lib/better-auth/auth';
 import { isRateLimited } from '@/lib/rate-limit';
 import { decisionMutationSchema,portfolioDecisionContext } from '@/lib/investment-decision';
@@ -15,7 +15,7 @@ import {confirmedExecutions,executionReview} from '@/lib/decision-executions';
 import {getCommitteeService} from '@/lib/services/decision-committee';
 export const runtime='nodejs';
 export const dynamic='force-dynamic';
-export const maxDuration=600;
+export const maxDuration=60;
 const json=(data:unknown,status=200)=>NextResponse.json(data,{status,headers:{'Cache-Control':'private, no-store','Vary':'Cookie'}});
 function safe(error:unknown){
     if(error instanceof DecisionError)return json({error:error.code,message:error.message},error.status);
@@ -84,10 +84,10 @@ export async function POST(r:NextRequest){
             return json(await svc.linkExecution(user.id,row,input.approvalRevision,selected,input.leg,input.acknowledgeTiming));
         }
         if(input.action==='unlink-execution')return json(await svc.unlinkExecution(user.id,row,input.executionKey));
-        if(input.action==='committee'){
+        if(input.action==='committee'||input.action==='committee-retry'){
             if(await isRateLimited('decision-committee:'+user.id,5,86400))return json({error:'committee_daily_limit'},429);
-            const service=await getCommitteeService(),job=await service.start(user.id,row);
-            after(()=>service.run(user.id,job));return json(job,202);
+            const service=await getCommitteeService(),job=input.action==='committee-retry'?await service.retry(user.id,row,input.jobId):await service.start(user.id,row);
+            return json(job,202);
         }
         const {plan,zones,approval}=getApprovedPlan(row);
         if(!hasFmpCompanyData(row.symbol))throw new DecisionError('unsupported_symbol',400);

@@ -31,6 +31,13 @@ describe('Phase two panels',()=>{
     render(<CommitteePanel record={record} dirty={false} onCopy={copy}/>);await screen.findByText('Fixture conclusion');
     expect(fetchMock.mock.calls.some(c=>c[1]?.method==='POST')).toBe(false);
  });
+ it('shows saved independent results before completion and allows retry of the same failed run',async()=>{
+    const failed={...completed,result:undefined,status:'failed',stage:'failed',failedStage:'base',error:'codex_timeout',partial:{bull:{value:opinion,model:'fixture'}}};
+    fetchMock.mockImplementation(async(_path:string,init?:RequestInit)=>Response.json(init?.method==='POST'?{...failed,status:'running',stage:'queued',attempt:2}:{enabled:true,runs:[failed]}));
+    render(<CommitteePanel record={record} dirty={false} onCopy={vi.fn()}/>);await screen.findByText('Bull / 多头（已保存）');
+    fireEvent.click(screen.getByRole('button',{name:'Retry unfinished seats / 重试未完成席位'}));await waitFor(()=>expect(fetchMock.mock.calls.some(c=>c[1]?.method==='POST')).toBe(true));
+    const post=fetchMock.mock.calls.find(c=>c[1]?.method==='POST')!;expect(JSON.parse(post[1].body)).toEqual({action:'committee-retry',id,revision:3,jobId:'job'});
+ });
  it('shows the failed seat and a readable timeout, without changing the plan',async()=>{
     fetchMock.mockResolvedValue(Response.json({enabled:true,runs:[{...completed,result:undefined,status:'failed',stage:'failed',failedStage:'bear',error:'codex_timeout'}]}));
     render(<CommitteePanel record={record} dirty={false} onCopy={vi.fn()}/>);
