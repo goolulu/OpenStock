@@ -4,6 +4,8 @@ import Link from 'next/link';
 import { Compass,Plus,RefreshCw,ArrowLeft,ExternalLink,Trash2,RotateCcw } from 'lucide-react';
 import Panel from '@/components/Panel';
 import {ExecutionPanel,CommitteePanel} from './DecisionPhaseTwo';
+import {generatedDraftPatch,type DraftSelection} from '@/lib/decision-generated-draft';
+import type {CommitteeRun} from '@/lib/decision-committee';
 import { cn } from '@/lib/utils';
 import { flexMoney } from '@/lib/portfolio-format';
 import { isRealtime } from '@/lib/market-data';
@@ -154,6 +156,20 @@ function DecisionDetail({record,account,quote,onBack,onUpdated,onDeleted}:{recor
     const dirty=JSON.stringify(draft)!==JSON.stringify(record.draft),pending=revisionPending(record),issues=approvalIssues(draft);
     const set=(patch:Partial<DecisionDraft>)=>setDraft(d=>({...d,...patch}));
     const mutate=async(action:string,extra:Record<string,unknown>={})=>{if(busy)return;setBusy(true);setError('');try{const next=await api<DecisionRecord>('',{action,id:record.id,revision:record.revision,...extra});setDraft(next.draft);onUpdated(next);if(action==='note')setNote('');}catch(e){setError(e instanceof Error?e.message:'Unavailable');}finally{setBusy(false);}};
+    const generateDraft=async()=>{
+        if(busy||!draft.thesis.trim())return;
+        setBusy(true);setError('');
+        try{
+            const saved=dirty?await api<DecisionRecord>('',{action:'save',id:record.id,revision:record.revision,draft}):record;
+            if(dirty){setDraft(saved.draft);onUpdated(saved);}
+            await api<CommitteeRun>('',{action:'committee',id:saved.id,revision:saved.revision,generateDraft:true});setTab('committee');
+        }catch(e){setError(e instanceof Error?e.message:'AI draft request failed');}finally{setBusy(false);}
+    };
+    const applyGenerated=(run:CommitteeRun,selected:DraftSelection)=>{
+        if(!run.result?.decisionDraft||dirty||record.revision!==run.revision)return;
+        if(!window.confirm('Apply selected AI suggestions to the editable draft? Selected fields will replace current draft values. The approved version and original thesis stay unchanged.'))return;
+        try{set(generatedDraftPatch(record,draft,run.result.decisionDraft,run.input,account,selected,run.id));setTab(selected.valuation&&run.result.decisionDraft.valuation?'valuation':selected.plan&&run.result.decisionDraft.tradePlan?'plan':'thesis');setError('');}catch(e){setError(e instanceof Error?e.message:'Invalid AI draft');}
+    };
     const loadEvidence=async()=>{setEvidenceError('');try{setEvidence(await api('?view=evidence&id='+record.id));}catch(e){setEvidenceError(String(e));}};
     const deleteDecision=async()=>{if(busy||!window.confirm('Move '+record.symbol+' and its entire decision journal to Trash? '+(dirty?'Unsaved changes will be discarded. ':'')+'Published chart signals, price alerts and IBKR records are unchanged. You can restore the decision later.'))return;
         setBusy(true);setError('');try{onDeleted(await api<DeletedDecision>('',{action:'delete',id:record.id,revision:record.revision}));}catch(e){setError(e instanceof Error?e.message:'Unavailable');}finally{setBusy(false);}};
@@ -166,9 +182,22 @@ function DecisionDetail({record,account,quote,onBack,onUpdated,onDeleted}:{recor
       {error&&<div role="alert" className="rounded-lg border border-line text-warn text-sm p-3">{error}</div>}
       {issues.length>0&&<div className="text-xs text-faint">Approval requires: {issues.join(', ')}.</div>}
       {tab==='thesis'&&<div className="grid gap-3 xl:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]">
+        <Panel title="核心投资逻辑 · AI Decision Draft" sub="只填核心逻辑，一键生成证伪、估值与交易计划。可以继续手工填写所有字段。"><div className="p-3 space-y-3">
+            <Area label="Investment thesis" value={draft.thesis} onChange={v=>set({thesis:v})}/>
+            <div className="flex flex-wrap gap-2 text-xs"><span className="pill text-brand-ink">✓ 证伪条件</span><span className="pill text-brand-ink">✓ 估值场景</span><span className="pill text-brand-ink">✓ 交易计划</span><span className="pill text-brand-ink">✓ IBKR 持仓摘要</span></div>
+            <div className="rounded border border-line bg-frame p-2 text-xs text-faint">可选设置：投资期限 {draft.horizon||'12–24 个月（假设）'} · 目标仓位上限 {fmtPct(draft.targetWeight??5)} · 单计划风险上限 {fmtPct(draft.plan.riskPct??.5)}；组合限额若较低则进一步收紧。全部可手动修改。</div>
+            <div className="flex justify-between gap-2 flex-wrap items-center"><small className="text-faint">后台异步执行；只生成建议，不下单，不改变已批准版本。</small><button className="btn btn-primary" disabled={busy||!draft.thesis.trim()} onClick={()=>void generateDraft()}>{busy?'Submitting…':'✦ Generate decision draft'}</button></div>
+        </div></Panel>
+        <Panel title="Data context" sub="生成时从服务端抓取有日期的可用快照，不使用客户端伪造数据。"><div className="p-3 grid gap-2 text-xs">
+            <Metric label="行情预览（当前页面）" value={money(quote?.c,draft.currency)} hint="实际生成使用同币种日K收盘快照"/>
+            <Metric label="IBKR 权重" value={account?.positionsComplete&&account.currency===draft.currency?fmtPct(account.weights[record.symbol]??0):'—'} hint={account?.positionDate??'没有确认的持仓日期'}/>
+            <div className="rounded border border-line p-2"><b>分析师 EPS / 财务 / 新闻</b><p className="text-faint">生成时读取可用数据并记录来源；缺失或过期数据不填仓位或估值。</p></div>
+            <small className="text-faint">只传递当前股票的必要信息和持仓摘要；不传账户号、凭证、账户 NAV、原始报表。</small>
+        </div></Panel>
+
         <Panel title="Investment thesis" sub="Why own it? What must prove true? What invalidates it?"><div className="p-3 space-y-3">
           <div className="grid grid-cols-2 gap-2"><Text label="Company / decision title" value={draft.title} onChange={v=>set({title:v})}/><Text label="Investment style" value={draft.style} onChange={v=>set({style:v})}/><Text label="Industry" value={draft.industry} onChange={v=>set({industry:v})}/><Text label="Investment horizon" value={draft.horizon} onChange={v=>set({horizon:v})}/><Select label="Decision lifecycle" value={draft.stage} options={DECISION_STAGES.map(v=>({value:v,label:DECISION_STAGE_LABELS[v]}))} onChange={v=>set({stage:v as DecisionDraft['stage']})}/><Text label="Next review date" value={draft.nextReview} type="date" onChange={v=>set({nextReview:v})}/><Select label="Instrument" value={draft.instrument} options={[{value:'equity',label:'Equity / ETF'},{value:'other',label:'Other (research only)'}]} onChange={v=>set({instrument:v as DecisionDraft['instrument']})}/><Text label="Currency" maxLength={3} value={draft.currency} onChange={v=>set({currency:v.toUpperCase()})}/><Num label="Confidence (1–5)" value={draft.confidence} step="1" min={1} max={5} onChange={v=>set({confidence:v})}/><Num label="Target total weight %" value={draft.targetWeight} min={0} max={100} onChange={v=>set({targetWeight:v})}/></div>
-          <Area label="Investment thesis" value={draft.thesis} onChange={v=>set({thesis:v})}/><Area label="Invalidation criteria" value={draft.invalidation} onChange={v=>set({invalidation:v})}/><Area label="Catalysts / what to watch" value={draft.catalysts} onChange={v=>set({catalysts:v})}/>
+          <Area label="Invalidation criteria" value={draft.invalidation} onChange={v=>set({invalidation:v})}/><Area label="Catalysts / what to watch" value={draft.catalysts} onChange={v=>set({catalysts:v})}/>
           <AssumptionEditor symbol={record.symbol} rows={draft.assumptions} onChange={v=>set({assumptions:v})}/>
           <div className="space-y-2"><div className="flex justify-between items-center"><b className="text-sm">Research sources</b><button className="btn btn-ghost text-xs text-brand-ink" disabled={draft.sources.length>=8} onClick={()=>set({sources:[...draft.sources,{label:'Source',url:''}]})}>+ Source</button></div>
           {draft.sources.map((src,i)=><div key={i} className="flex flex-wrap items-end gap-2 border border-line rounded-lg p-2"><div className="flex-1 min-w-24"><Text label={'Source '+(i+1)+' name'} value={src.label} onChange={v=>set({sources:draft.sources.map((x,j)=>i===j?{...x,label:v}:x)})}/></div><div className="flex-1 min-w-32"><Text label={'Source '+(i+1)+' URL'} value={src.url} maxLength={500} onChange={v=>set({sources:draft.sources.map((x,j)=>i===j?{...x,url:v}:x)})}/></div>{/^https?:\/\//i.test(src.url)&&<a className="btn btn-ghost text-xs text-brand-ink" href={src.url} target="_blank" rel="noreferrer">Open ↗</a>}<button className="btn btn-ghost text-xs" onClick={()=>set({sources:draft.sources.filter((_,j)=>i!==j)})}>Remove</button></div>)}</div>
@@ -183,7 +212,7 @@ function DecisionDetail({record,account,quote,onBack,onUpdated,onDeleted}:{recor
           {approved&&[...approved.plan.entries.map((e,i)=>({level:'entry'+i,label:'Entry '+(i+1)+' upper boundary'})),...(approved.plan.stop!==null?[{level:'stop',label:'Invalidation'}]:[]),...approved.plan.targets.map((_,i)=>({level:'target'+i,label:'Target '+(i+1)}))].map(a=><button key={a.level} className="btn btn-ghost text-xs" disabled={busy||dirty||pending} onClick={()=>void mutate('alert',{level:a.level})}>Alert: {a.label}</button>)}
           <p className="text-xs text-faint w-full">Native alerts require realtime mode. Entry alerts indicate a price boundary, not all trade conditions. {record.published?'Chart published for approved v'+record.published.approvalRevision+'.':''}</p>
         </div></Panel><ExecutionPanel record={record} disabled={dirty||busy} onUpdated={onUpdated}/></>}
-      {tab==='committee'&&<CommitteePanel key={record.id} record={record} dirty={dirty} onCopy={(text,runId)=>{set({thesis:text,evidenceRef:'committee:'+runId});setTab('thesis');}}/>}
+      {tab==='committee'&&<CommitteePanel key={record.id} record={record} dirty={dirty} onCopy={(text,runId)=>{set({thesis:text,evidenceRef:'committee:'+runId});setTab('thesis');}} onApplyGenerated={applyGenerated}/>}
       {tab==='journal'&&<>
         <Panel title="Linked research & evidence" sub="Copy prior owner-scoped research into a draft; keep source links and existing versions." action={<button className="btn btn-ghost text-xs" onClick={()=>void loadEvidence()}>Reload evidence</button>}><div className="p-3 space-y-3">
           {evidenceError&&<p role="alert" className="text-xs text-warn">{evidenceError}</p>}{!evidence&&!evidenceError&&<Notice message="Loading stored research…"/>}

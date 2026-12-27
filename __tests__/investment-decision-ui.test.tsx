@@ -14,6 +14,7 @@ const mockFetch=vi.fn(async(input:string,init?:RequestInit)=>{
     if(init?.method==='POST'){const body=JSON.parse(init.body as string);
         if(body.action==='create'){const draft=emptyDecision();record={id,symbol:body.symbol,revision:1,createdAt:at,updatedAt:at,draft,approved:null,history:[{revision:1,at,kind:'created',text:'Decision created',snapshot:draft}]};}
         if(body.action==='save'){record={...record!,revision:record!.revision+1,draft:body.draft,history:[...record!.history,{revision:record!.revision+1,at,kind:'saved',text:'Draft revised',snapshot:body.draft}]};}
+        if(body.action==='committee')return Response.json({id:'job',status:'running'});
         if(body.action==='delete'){archived=record;const item={id,symbol:record!.symbol,revision:record!.revision+1,deletedAt:at,title:record!.draft.title,approvedRevision:record!.approved?.revision??null};trash=[item];record=undefined;return Response.json(item);}
         if(body.action==='restore'){record={...archived!,revision:trash[0].revision+1};trash=[];return Response.json(record);}
         if(body.action==='approve'){record={...record!,revision:record!.revision+1,approved:{revision:record!.revision+1,at,draft:record!.draft},history:[...record!.history,{revision:record!.revision+1,at,kind:'approved',text:'Approved',snapshot:record!.draft}]};}
@@ -46,6 +47,13 @@ describe('Decision workspace',()=>{
     fireEvent.click(screen.getByRole('button',{name:'Opportunities'}));await screen.findByRole('button',{name:'AMAT'});
     fireEvent.click(screen.getByRole('button',{name:'Board view'}));expect(screen.getByRole('button',{name:/AMAT/})).toBeTruthy();
     fireEvent.click(screen.getByRole('button',{name:'Risk'}));await screen.findByText('Risk settings');
+ });
+ it('saves the core thesis and enqueues an AI draft without requiring other fields or approving',async()=>{
+    render(<DecisionWorkspace/>);await screen.findByText('Decision Overview');
+    fireEvent.click(screen.getByRole('button',{name:'New decision'}));fireEvent.change(screen.getByRole('textbox',{name:'Stock symbol'}),{target:{value:'V'}});fireEvent.click(screen.getByRole('button',{name:'Create / open'}));
+    await screen.findByText('V · Investment decision');fireEvent.change(screen.getByRole('textbox',{name:'Investment thesis'}),{target:{value:'Core logic'}});
+    fireEvent.click(screen.getByRole('button',{name:/Generate decision draft/}));await screen.findByText('AI Investment Committee');
+    const posts=mockFetch.mock.calls.filter(c=>c[1]?.method==='POST').map(c=>JSON.parse(c[1]!.body as string));expect(posts.map(p=>p.action)).toEqual(['create','save','committee']);expect(posts[2]).toEqual({action:'committee',id,revision:2,generateDraft:true});expect(record?.draft.thesis).toBe('Core logic');expect(record?.approved).toBeNull();
  });
  it('offers Delete in detail and the Journal, confirms the whole decision, then restores it from Trash',async()=>{
     const confirm=vi.spyOn(window,'confirm').mockReturnValue(false);

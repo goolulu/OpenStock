@@ -83,6 +83,14 @@ describe('committee data and job safety',()=>{
     expect((await service.view('a',r.id)).runs[0]).toMatchObject({status:'failed',error:'run_interrupted',partial:{bull:{value:opinion}}});
     expect((await service.retry('a',r,job.id)).status).toBe('running');
  });
+ it('queues a full decision with authoritative snapshot, generates a separate structured draft, and never updates the source plan',async()=>{
+    const {s,r}=await approved();const context={market:{price:300,currency:'USD',date:'2026-12-23',source:'FMP',bars:[{date:'2026-12-23',close:300,high:302,low:298}]},forecasts:[{periodEnd:'2027-10-31',consensus:19}],financials:[],holding:{date:'2026-12-23',currency:'USD',quantity:10,costPrice:280,weight:2},maxTargetWeight:5,maxRiskPct:.5,instrument:'equity' as const,currency:'USD',horizon:'12 months'};
+    const suggestion={invalidation:'New falsification',catalysts:'Check EPS',valuation:{scenarios:[{name:'bear',probability:25,eps:15,pe:15,basis:'Estimate'},{name:'base',probability:50,eps:19,pe:17,basis:'Estimate'},{name:'bull',probability:25,eps:21,pe:20,basis:'Estimate'}],rationale:'Model assumptions'},tradePlan:{targetWeight:4,riskPct:.5,entries:[{label:'Entry',low:270,high:280,weightPct:2,condition:'Confirm'}],stop:260,targets:[{price:323,action:'Review'}],exitRule:'Review',rationale:'Hypothesis'},limitations:[]};
+    let calls=0;const seat=vi.fn(async(_cfg,prompt,schema)=>{calls++;expect(prompt).toContain('draftContext');return {value:schema.parse(prompt.includes('你是主席')?{...chair,decisionDraft:suggestion}:opinion),model:'fixture'};}) as unknown as Parameters<typeof runDecisionCommittee>[3];
+    const service=createCommitteeService(db,config,(cfg,input,stage,_seat,checkpoint)=>runDecisionCommittee(cfg,input,stage,seat,checkpoint),()=>at,async(_db,owner,record)=>{expect(owner).toBe('a');expect(record.id).toBe(r.id);return context;});
+    const job=await service.start('a',r,true);expect(calls).toBe(0);expect(job.input.draftContext).toEqual(context);expect(job.input.evidence.map(e=>e.id)).toEqual(['M1','EF1','P1']);expect(JSON.stringify(job)).not.toContain(config.token);await service.runNext();
+    const result=(await service.view('a',r.id)).runs[0];expect(result.status).toBe('complete');expect(result.result?.decisionDraft).toMatchObject({invalidation:'New falsification',valuation:suggestion.valuation});expect(calls).toBe(4);expect(await s.read('a',r.id)).toEqual(r);
+ });
  it('allows each seat 45 minutes and keeps the lease past 40 minutes',async()=>{
     expect(COMMITTEE_SEAT_TIMEOUT_MS).toBe(45*60_000);expect(COMMITTEE_DEADLINE_MS).toBeGreaterThan(2*COMMITTEE_SEAT_TIMEOUT_MS);
     const {r}=await approved();let clock=at;

@@ -86,7 +86,7 @@ export async function POST(r:NextRequest){
         if(input.action==='unlink-execution')return json(await svc.unlinkExecution(user.id,row,input.executionKey));
         if(input.action==='committee'||input.action==='committee-retry'){
             if(await isRateLimited('decision-committee:'+user.id,5,86400))return json({error:'committee_daily_limit'},429);
-            const service=await getCommitteeService(),job=input.action==='committee-retry'?await service.retry(user.id,row,input.jobId):await service.start(user.id,row);
+            const service=await getCommitteeService(),job=input.action==='committee-retry'?await service.retry(user.id,row,input.jobId):input.generateDraft===true?await service.start(user.id,row,true):await service.start(user.id,row);
             return json(job,202);
         }
         const {plan,zones,approval}=getApprovedPlan(row);

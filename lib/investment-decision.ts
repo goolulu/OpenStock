@@ -61,7 +61,7 @@ export const decisionMutationSchema=z.discriminatedUnion('action',[
     z.strictObject({action:z.literal('alert'),id,revision:z.number().int().positive(),level:z.string().regex(/^(entry[0-3]|target[0-2]|stop)$/)}),
     z.strictObject({action:z.literal('link-execution'),id,revision:z.number().int().positive(),approvalRevision:z.number().int().positive(),executionKey:z.string().min(1).max(160),leg:z.enum(['entry0','entry1','entry2','entry3','exit']),acknowledgeTiming:z.boolean().optional()}),
     z.strictObject({action:z.literal('unlink-execution'),id,revision:z.number().int().positive(),executionKey:z.string().min(1).max(160)}),
-    z.strictObject({action:z.literal('committee'),id,revision:z.number().int().positive()}),
+    z.strictObject({action:z.literal('committee'),id,revision:z.number().int().positive(),generateDraft:z.boolean().optional()}),
     z.strictObject({action:z.literal('committee-retry'),id,revision:z.number().int().positive(),jobId:id}),
     z.strictObject({action:z.literal('delete'),id,revision:z.number().int().positive()}),
     z.strictObject({action:z.literal('restore'),id,revision:z.number().int().positive()}),

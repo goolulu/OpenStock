@@ -8,9 +8,10 @@ import {NEWS_COLLECTION,type StockNewsArticle} from '@/lib/stock-news-core';
 import {DecisionError} from './investment-decisions';
 import {codexSettings,runDecisionCommittee} from './decision-codex';
 import {COMMITTEE_DEADLINE_MS,type CommitteeInput,type CommitteeView,type Evidence} from '@/lib/decision-committee';
+import {collectDecisionDraftContext} from './decision-draft-context';
 import {committeeDTO as DTO,createCommitteeWorker,type CommitteeRow as Row,type CommitteeLease as Lease} from './decision-committee-worker';
 const clean=(t:unknown,n:number)=>typeof t==='string'?t.slice(0,n):'';
-export function createCommitteeService(db:Db,config=codexSettings(),runner=runDecisionCommittee,now=()=>new Date()){
+export function createCommitteeService(db:Db,config=codexSettings(),runner=runDecisionCommittee,now=()=>new Date(),contextReader=collectDecisionDraftContext){
     const jobs=db.collection<Row>('investment_committee_runs'),leases=db.collection<Lease>('investment_committee_leases');
     async function evidence(row:DecisionRecord):Promise<CommitteeInput>{
         const d=row.draft,ticker=toFmpSymbol(row.symbol),sources:Evidence[]=[];
@@ -31,10 +32,19 @@ export function createCommitteeService(db:Db,config=codexSettings(),runner=runDe
         const rows=await jobs.find({owner,decisionId:id}).sort({createdAt:-1}).limit(10).toArray();
         return {enabled:config?.owner===owner,runs:rows.map(DTO)};
     }
-    async function start(owner:string,row:DecisionRecord){
+    async function start(owner:string,row:DecisionRecord,generateDraft=false){
         if(!config||config.owner!==owner)throw new DecisionError('committee_not_configured',409);
         if(await jobs.countDocuments({owner,decisionId:row.id})>=100)throw new DecisionError('committee_history_limit',409);
-        const input=await evidence(row);const at=now(),jobId=randomUUID(),deadline=new Date(at.getTime()+COMMITTEE_DEADLINE_MS);
+        if(generateDraft&&!row.draft.thesis.trim())throw new DecisionError('thesis_required',400,'Enter and save the core investment thesis first.');
+        const input=await evidence(row);
+        if(generateDraft){
+            const ctx=await contextReader(db,owner,row,now());input.draftContext=ctx;
+            if(ctx.market)input.evidence.push({id:'M1',label:ctx.market.source+' daily OHLC',date:ctx.market.date,detail:'Latest observed daily bar (may be unfinished) close '+ctx.market.price+' '+ctx.market.currency+'; '+ctx.market.bars.length+' daily bars in snapshot.'});
+            for(const [i,f] of ctx.financials.entries())input.evidence.push({id:'F'+(i+1),label:'FMP fiscal financial statement',date:f.date,detail:JSON.stringify(f)});
+            for(const [i,e] of ctx.forecasts.entries())input.evidence.push({id:'EF'+(i+1),label:'FMP annual EPS consensus · '+e.periodEnd,date:input.asOf.slice(0,10),detail:'Analyst consensus '+e.consensus+' per share; not actual earnings.'});
+            if(ctx.holding)input.evidence.push({id:'P1',label:'IBKR Flex same-date reported equity holding',date:ctx.holding.date,detail:JSON.stringify(ctx.holding)});
+        }
+        const at=now(),jobId=randomUUID(),deadline=new Date(at.getTime()+COMMITTEE_DEADLINE_MS);
         await worker.recover();
         try{await leases.updateOne({_id:'codex'},{$setOnInsert:{jobId:null,until:new Date(0)}},{upsert:true});}catch(e){if(!(e&&typeof e==='object'&&'code'in e&&e.code===11000))throw e;}
         const lock=await leases.findOneAndUpdate({_id:'codex',until:{$lte:at}},{$set:{jobId,until:deadline,reservedAt:at}},{returnDocument:'after'});
