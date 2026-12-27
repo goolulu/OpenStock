@@ -70,6 +70,33 @@ if ! docker image inspect --format '{{.Id}}' "$release_image" > /dev/null 2>&1; 
     echo "Building release image on the server: $release_image"
     "${compose[@]}" build --builder "$engine_builder" openstock
 fi
+# Avoid interrupting an active asynchronous committee or chart analysis when
+# switching the Worker image. The old Web and Worker keep serving while waiting.
+if docker ps --filter 'name=^/openstock-decision-worker-1$' --filter status=running --format '{{.Names}}' | grep -qx 'openstock-decision-worker-1'; then
+    worker_idle=false
+    for attempt in {1..60}; do
+        if docker exec openstock-decision-worker-1 node --input-type=module -e '
+            import {MongoClient} from "mongodb";
+            const owner=process.env.DECISION_CODEX_OWNER_ID,uri=process.env.MONGODB_URI;
+            if(!owner||!uri)process.exit(0);
+            const c=new MongoClient(uri,{serverSelectionTimeoutMS:5000});
+            try{await c.connect();const db=c.db();
+                const [decisions,charts]=await Promise.all([
+                    db.collection("investment_committee_runs").countDocuments({owner,status:"running",deadline:{$gt:new Date()}}),
+                    db.collection("chart_ai_jobs").countDocuments({owner,active:true,status:{$in:["queued","running"]}})
+                ]);process.exitCode=decisions+charts?3:0;
+            }catch{process.exitCode=4;}finally{await c.close();}
+        '; then
+            worker_idle=true;break
+        else
+            case "$?" in
+                3) echo "Waiting for active AI research before replacing the Worker (attempt $attempt/60)."; sleep 10 ;;
+                *) echo "Could not verify the existing Worker queue. Existing service left running." >&2;exit 1 ;;
+            esac
+        fi
+    done
+    if [[ "$worker_idle" != true ]]; then echo "Active AI research has not completed; deployment deferred without restarting the Worker." >&2;exit 1;fi
+fi
 echo "Starting OpenStock from the local image: $release_image"
 "${compose[@]}" up --detach --no-build --pull never openstock decision-worker
 
