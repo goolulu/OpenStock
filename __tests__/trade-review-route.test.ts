@@ -1,0 +1,23 @@
+import {beforeEach,it,expect,vi} from 'vitest';
+import {NextRequest} from 'next/server';
+const mocks=vi.hoisted(()=>({session:vi.fn(),list:vi.fn(),read:vi.fn(),create:vi.fn(),latest:vi.fn()}));
+vi.mock('@/lib/better-auth/auth',()=>({readAuthoritativeSession:mocks.session}));
+vi.mock('@/lib/rate-limit',()=>({isRateLimited:async()=>false}));
+vi.mock('@/database/mongoose',()=>({connectToDatabase:async()=>({connection:{db:{}}})}));
+vi.mock('@/lib/services/trade-reviews',()=>({getReviewService:async()=>mocks,ReviewError:class extends Error{}}));
+vi.mock('@/lib/services/trade-review-jobs',()=>({createReviewJobs:()=>mocks}));
+vi.mock('@/lib/services/decision-codex',()=>({codexSettings:()=>({owner:'a'})}));
+vi.mock('@/lib/services/chart-history',()=>({getChartHistory:vi.fn()}));
+import {GET,POST} from '@/app/api/reviews/route';
+const request=(body?:unknown,origin='https://example.test')=>new NextRequest('https://example.test/api/reviews',{method:body?'POST':'GET',headers:{'Content-Type':'application/json',Origin:origin},...(body?{body:JSON.stringify(body)}:{})});
+beforeEach(()=>{vi.clearAllMocks();mocks.session.mockResolvedValue({user:{id:'a'}});mocks.list.mockResolvedValue({groups:[]});mocks.create.mockResolvedValue({id:'g'});});
+it('authoritative session owner only, cross-origin denied, cannot supply fabricated fills or snapshots',async()=>{
+ mocks.session.mockResolvedValueOnce(null);expect((await GET(request())).status).toBe(401);
+ expect((await GET(request())).status).toBe(200);expect(mocks.list).toHaveBeenCalledWith('a',true,0);
+ const action={action:'create',title:'demo',keys:['e1'],approval:null,retrospectiveReason:'recall',closedConfirmed:false};
+ expect((await POST(request(action,'https://evil.test'))).status).toBe(403);
+ expect((await POST(request({...action,owner:'b'}))).status).toBe(400);
+ expect((await POST(request({...action,fills:[]}))).status).toBe(400);
+ expect((await POST(request(action))).status).toBe(201);
+ expect(mocks.create).toHaveBeenCalledWith('a',action);
+});

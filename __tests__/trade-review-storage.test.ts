@@ -1,0 +1,46 @@
+import {afterAll,beforeAll,beforeEach,describe,expect,it,vi} from 'vitest';
+import {MongoMemoryServer} from 'mongodb-memory-server-core';
+import {MongoClient,type Db} from 'mongodb';
+import {createReviewService} from '@/lib/services/trade-reviews';
+import {emptyReviewMemo,reviewMetrics,validReviewFills,type ReviewAiSnapshot} from '@/lib/trade-review';
+import type {PortfolioSnapshot,FlexTrade} from '@/lib/ibkr-flex-core';
+vi.mock('server-only',()=>({}));
+vi.mock('@/lib/services/decision-codex',()=>({runCodexSeat:vi.fn()}));
+import {createReviewJobs,createReviewWorker,reviewAiPrompt} from '@/lib/services/trade-review-jobs';
+let mongo:MongoMemoryServer,client:MongoClient,db:Db;
+beforeAll(async()=>{mongo=await MongoMemoryServer.create();client=new MongoClient(mongo.getUri());await client.connect();db=client.db('trade_review_test');},30000);
+afterAll(async()=>{await client?.close();await mongo?.stop();});
+beforeEach(async()=>{await db.dropDatabase();await db.collection('ibkr_flex_configs').insertMany([{_id:'a',accountId:'demo-a'},{_id:'b',accountId:'demo-b'}] as never);});
+const fill:FlexTrade={key:'e1',date:'2026-12-03',time:'2026-12-03T12:00:00Z',conid:'1',symbol:'DEMO',underlying:'DEMO',appSymbol:'DEMO',asset:'STK',currency:'USD',exchange:'NYSE',fx:1,multiplier:1,description:'demo',side:'BUY',quantity:100,price:101.2,commission:-5,commissionCurrency:'USD',realizedBase:0,netCashBase:null,tradeID:'e1',execID:'e1',origTradeID:'',source:'activity',openClose:'open'};
+const final={...fill,key:'e2',tradeID:'e2',execID:'e2',date:'2026-12-12',side:'SELL' as const,openClose:'close' as const,price:94.8,realizedBase:-650};
+const snap={trades:[fill,final],currency:'USD',coverage:{from:'2026-12-01',to:'2026-12-12'},tradesTruncated:false} as PortfolioSnapshot;
+describe('review storage',()=>{
+ it('requires explicit unplanned confirmation and isolates owners, avoids double-counting, records a review timestamp and unlinks safely',async()=>{
+   const svc=createReviewService(db,async()=>snap,()=>new Date('2026-12-15T00:00:00Z'));
+   expect((await svc.list('a')).candidates.length).toBe(2);
+   const input={title:'Demo',keys:['e1','e2'],approval:null,retrospectiveReason:'',closedConfirmed:true};
+   await expect(svc.create('a',input)).rejects.toMatchObject({code:'retrospective_reason_required'});
+   const g=await svc.create('a',{...input,retrospectiveReason:'Remembered reason'});
+   expect(g).toMatchObject({mode:'unplanned',retrospectiveReason:'Remembered reason',createdAt:'2026-12-15T00:00:00.000Z'});
+   await expect(svc.create('a',{...input,retrospectiveReason:'again'})).rejects.toMatchObject({code:'execution_already_linked'});
+   await expect(svc.read('b',g.id)).rejects.toMatchObject({code:'not_found'});
+   expect((await svc.list('a')).candidates.length).toBe(0);
+   expect((await svc.list('b')).candidates.length).toBe(2);
+   const m={...emptyReviewMemo(),confirmed:true,discipline:'compliant' as const,disciplineEvidence:'no plan',nextRule:'Review evidence first'};
+   const saved=await svc.save('a',g.id,g.revision,m,true);expect(saved.memo.discipline).toBe('unknown');expect(saved.memoAt).toBe('2026-12-15T00:00:00.000Z');expect(saved.history.length).toBe(2);
+   await expect(svc.save('a',g.id,g.revision,m,true)).rejects.toMatchObject({code:'revision_conflict'});
+   await svc.remove('a',saved.id,saved.revision);expect((await svc.list('a')).candidates.length).toBe(2);
+ });
+ it('queues once, only configured owner worker claims, validates result without real inference',async()=>{
+   const svc=createReviewService(db,async()=>snap),g=await svc.create('a',{title:'Demo',keys:['e1','e2'],approval:null,retrospectiveReason:'Remembered reason',closedConfirmed:true});
+   const snapshot:ReviewAiSnapshot={mode:'unplanned',asOf:fill.date,fills:validReviewFills(snap.trades),approval:null,retrospectiveReason:g.retrospectiveReason,metrics:reviewMetrics(g,validReviewFills(snap.trades)),market:null};
+   const jobs=createReviewJobs(db),job=await jobs.start('a',g.id,g.revision,snapshot);
+   expect(job.status).toBe('queued');expect(await jobs.latest('b',g.id)).toBeNull();
+   expect(await jobs.start('a',g.id,g.revision,snapshot)).toEqual(job);
+   const fake=vi.fn(async()=>({model:'fixture',value:{decisionQuality:'supported',decisionBasis:'No verified source',executionReview:'Review',outcomeReview:'Outcome',unknowns:[],lessons:[],nextRules:[],suggestedTags:[]}}));
+   expect(reviewAiPrompt(snapshot)).not.toContain('e1');
+   const worker=createReviewWorker(db,{owner:'a',url:'ws://100.64.0.1:4500/',token:'demo',cwd:'/tmp'} as never,fake as never);
+   expect(await worker.runNext()).toBe(true);expect(fake).toHaveBeenCalledOnce();
+   const result=await jobs.latest('a',g.id);expect(result).toMatchObject({status:'succeeded',result:{decisionQuality:'insufficient'}});
+ });
+});
