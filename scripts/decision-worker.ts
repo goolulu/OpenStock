@@ -3,6 +3,7 @@ import {setTimeout as delay} from 'node:timers/promises';
 import {writeFile} from 'node:fs/promises';
 import {codexSettings} from '../lib/services/decision-codex';
 import {createCommitteeWorker} from '../lib/services/decision-committee-worker';
+import {createChartAiWorker} from '../lib/services/chart-ai-jobs';
 
 const controller=new AbortController();
 for(const signal of ['SIGTERM','SIGINT'] as const)process.once(signal,()=>controller.abort());
@@ -13,12 +14,16 @@ let timer:ReturnType<typeof setInterval>|undefined;
 try{
     if(client)await client.connect();
     const worker=client?createCommitteeWorker(client.db(),config):undefined;
+    const chartWorker=client?createChartAiWorker(client.db(),config):undefined;
     await writeFile(ready,String(Date.now()));
     timer=setInterval(()=>void writeFile(ready,String(Date.now())).catch(()=>controller.abort()),10000);
     console.log(worker?'Decision worker ready':'Decision worker disabled (configuration missing)');
-    while(!controller.signal.aborted){
-        try{if(worker)await worker.runNext(controller.signal);}
-        catch{console.error('Decision worker storage or execution error; will check the queue again.');}
-        await delay(2000,undefined,{signal:controller.signal}).catch(()=>{});
+    async function loop(label:string,task?:{runNext(signal:AbortSignal):Promise<unknown>}){
+        while(!controller.signal.aborted){
+            try{if(task)await task.runNext(controller.signal);}
+            catch{console.error(label+' worker storage or execution error; will check the queue again.');}
+            await delay(2000,undefined,{signal:controller.signal}).catch(()=>{});
+        }
     }
+    await Promise.all([loop('Decision',worker),loop('Chart AI',chartWorker)]);
 }finally{if(timer)clearInterval(timer);await client?.close();}

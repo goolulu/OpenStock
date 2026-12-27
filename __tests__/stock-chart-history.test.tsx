@@ -905,3 +905,36 @@ describe('Supercharts-style chart toolbar', () => {
         expect(request(fetch, fetch.mock.calls.length - 1).get('symbol')).toBe('SPY');
     });
 });
+
+it('runs chart AI from the chart toolbar and saves each preview only after explicit confirmation',async()=>{
+    const historic={...initial,bars:bars('2026-12-01',20)};
+    const selected={id:'chart-job',symbol:'V',timeframe:'1d',status:'succeeded',createdAt:'2026-12-23T00:00:00Z',snapshot:{first:'2026-12-01',last:'2026-12-20',count:20,source:'FMP',currency:'USD',capturedAt:'2026-12-23T00:00:00Z'},result:{summary:'Conditional breakout',pattern:{label:'AI Range',note:'Observe',drawings:[{type:'candle_range',startTime:'2026-12-01',endTime:'2026-12-20'}]},signal:{direction:'HOLD',rationale:'Await confirmation',entryPrice:null,stopLoss:null,takeProfit:null}}};
+    const pattern={...selected.result.pattern,id:'ai-pattern',symbol:'V',timeframe:'1d',currency:'USD',createdAt:selected.createdAt};
+    const signal={id:'ai-signal',symbol:'V',timeframe:'1d',direction:'HOLD',barTime:'2026-12-20',rationale:'Await confirmation',analyzedAt:selected.createdAt,createdAt:selected.createdAt,currency:'USD'};
+    let current:typeof selected|null=null;
+    const actions:string[]=[];
+    stubChartFetch((url,options)=>{
+        if(url.startsWith('/api/chart-ai?'))return Promise.resolve(Response.json({enabled:true,job:current}));
+        if(url==='/api/chart-ai'){
+            const {action}=JSON.parse(options?.body as string);actions.push(action);
+            if(action==='generate'){current=selected;return Promise.resolve(Response.json(selected,{status:202}));}
+            return Promise.resolve(Response.json(action==='save-pattern'?{pattern}:{signal}));
+        }
+        return Promise.resolve(Response.json({events:[]}));
+    });
+    renderChart(historic,'V');
+    await screen.findByLabelText('Chart canvas');
+    fireEvent.click(screen.getByTitle('AI K-line analysis'));
+    const panel=screen.getByRole('region',{name:'AI chart analysis'});
+    const generate=within(panel).getByRole('button',{name:'Generate'});
+    await waitFor(()=>expect(generate).not.toHaveProperty('disabled',true));
+    fireEvent.click(generate);
+    await within(panel).findByText('Conditional breakout');
+    expect(actions).toEqual(['generate']);
+    fireEvent.click(within(panel).getByRole('button',{name:'Confirm & save pattern'}));
+    await waitFor(()=>expect(actions).toEqual(['generate','save-pattern']));
+    await within(panel).findByRole('button',{name:'Saved ✓'});
+    fireEvent.click(within(panel).getByRole('button',{name:'Confirm & save signal'}));
+    await waitFor(()=>expect(actions).toEqual(['generate','save-pattern','save-signal']));
+    await waitFor(()=>expect(within(panel).getAllByRole('button',{name:'Saved ✓'})).toHaveLength(2));
+});

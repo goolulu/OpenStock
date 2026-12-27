@@ -34,6 +34,7 @@ import { DEFAULT_INDICATOR_PARAMETERS, normalizeIndicatorParameters, type Indica
 import AnalystEpsPanel from "@/components/stocks/AnalystEpsPanel";
 import ExternalStudyPanels from "@/components/stocks/ExternalStudyPanels";
 import { EXTERNAL_STUDIES } from "@/lib/chart-external-studies";
+import ChartAiAnalysisPanel from "@/components/stocks/ChartAiAnalysisPanel";
 import ChartPatternPanel from "@/components/stocks/ChartPatternPanel";
 import type { ManualChartDrawing } from "@/components/stocks/chart-drawing-primitive";
 import { encodeSavedDrawings, parseSavedDrawings } from "@/components/stocks/chart-drawing-storage";
@@ -139,7 +140,12 @@ type Props = {
 
 type HistoryResult = ChartHistory | 'unavailable' | 'failed';
 
-export default function StockChart({ symbol, tvSymbol, scriptUrl, history, signals, patterns, portfolio }: Props) {
+export default function StockChart({ symbol, tvSymbol, scriptUrl, history, signals:initialSignals, patterns:initialPatterns, portfolio }: Props) {
+    const [aiOpen,setAiOpen]=useState(false);
+    const [savedAiPatterns,setSavedAiPatterns]=useState<ChartPattern[]>([]);
+    const [savedAiSignals,setSavedAiSignals]=useState<TradeSignal[]>([]);
+    const patterns=useMemo(()=>initialPatterns===null&&!savedAiPatterns.some(p=>p.symbol===symbol)?null:[...savedAiPatterns.filter(p=>p.symbol===symbol),...(initialPatterns??[]).filter(p=>!savedAiPatterns.some(a=>a.id===p.id))],[savedAiPatterns,initialPatterns,symbol]);
+    const signals=useMemo(()=>initialSignals===null&&!savedAiSignals.some(p=>p.symbol===symbol)?null:[...savedAiSignals.filter(p=>p.symbol===symbol),...(initialSignals??[]).filter(p=>!savedAiSignals.some(a=>a.id===p.id))],[savedAiSignals,initialSignals,symbol]);
     const t = useTranslations('StockChart');
     const toolbarText = useTranslations('StockChart.toolbar');
     const pageText = useTranslations('StockPage');
@@ -707,6 +713,9 @@ export default function StockChart({ symbol, tvSymbol, scriptUrl, history, signa
                             </button>
                         </>}
                         <div className="ms-auto flex flex-wrap items-center gap-0.5">
+                            {bars && <button type="button" className="btn btn-ghost h-8 px-2.5 text-[13px]" disabled={interval!=='1d'&&interval!=='1w'}
+                                title={interval==='1d'||interval==='1w'?'AI K-line analysis':'AI analysis supports daily and weekly candles'}
+                                aria-pressed={aiOpen} onClick={()=>setAiOpen(v=>!v)}>AI ✦</button>}
                             {bars && <DropdownMenu>
                                 <DropdownMenuTrigger className="icon-btn" aria-label={toolbarText('layouts')} title={toolbarText('layouts')}>
                                     <LayoutGrid className="size-4" aria-hidden />
@@ -788,6 +797,9 @@ export default function StockChart({ symbol, tvSymbol, scriptUrl, history, signa
                             </button>}
                         </div>
                     </div>
+                    {aiOpen&&bars&&(interval==='1d'||interval==='1w')&&<ChartAiAnalysisPanel key={symbol+':'+interval} symbol={symbol} timeframe={interval}
+                        onPattern={p=>{setSavedAiPatterns(prev=>[p,...prev.filter(x=>x.id!==p.id)]);setPatternId(p.id);setPatternVisibility(true);}}
+                        onSignal={p=>{setSavedAiSignals(prev=>[p,...prev.filter(x=>x.id!==p.id)]);setShowSignals(true);setSelected(p.id);}}/>}
                     {comparisonOpen && <ChartCompare symbol={symbol} value={comparisonSymbol} container={fullscreen ? frame.current : undefined}
                         onClose={() => setComparisonOpen(false)} onApply={(value) => { setComparisonSymbol(value); setComparisonOpen(false); }} />}
                     {comparisonSymbol && <div role="status" className="shrink-0 px-2 py-1 text-xs text-faint">
