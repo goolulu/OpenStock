@@ -11,7 +11,7 @@ import {COMMITTEE_DEADLINE_MS,type CommitteeInput,type CommitteeView,type Eviden
 import {collectDecisionDraftContext} from './decision-draft-context';
 import {committeeDTO as DTO,createCommitteeWorker,type CommitteeRow as Row,type CommitteeLease as Lease} from './decision-committee-worker';
 const clean=(t:unknown,n:number)=>typeof t==='string'?t.slice(0,n):'';
-export function createCommitteeService(db:Db,config=codexSettings(),runner=runDecisionCommittee,now=()=>new Date(),contextReader=collectDecisionDraftContext){
+export function createCommitteeService(db:Db,config:Parameters<typeof runDecisionCommittee>[0]|null=codexSettings(),runner=runDecisionCommittee,now=()=>new Date(),contextReader=collectDecisionDraftContext){
     const jobs=db.collection<Row>('investment_committee_runs'),leases=db.collection<Lease>('investment_committee_leases');
     async function evidence(row:DecisionRecord):Promise<CommitteeInput>{
         const d=row.draft,ticker=toFmpSymbol(row.symbol),sources:Evidence[]=[];
@@ -37,6 +37,7 @@ export function createCommitteeService(db:Db,config=codexSettings(),runner=runDe
         if(await jobs.countDocuments({owner,decisionId:row.id})>=100)throw new DecisionError('committee_history_limit',409);
         if(generateDraft&&!row.draft.thesis.trim())throw new DecisionError('thesis_required',400,'Enter and save the core investment thesis first.');
         const input=await evidence(row);
+        if(config.activeResearch===true)input.researchEnabled=true;
         if(generateDraft){
             const ctx=await contextReader(db,owner,row,now());input.draftContext=ctx;
             if(ctx.market)input.evidence.push({id:'M1',label:ctx.market.source+' daily OHLC',date:ctx.market.date,detail:'Latest observed daily bar (may be unfinished) close '+ctx.market.price+' '+ctx.market.currency+'; '+ctx.market.bars.length+' daily bars in snapshot.'});

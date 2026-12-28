@@ -1,13 +1,13 @@
 import {randomUUID} from 'node:crypto';
 import type {Db} from 'mongodb';
 import {codexSettings,runDecisionCommittee} from './decision-codex';
-import {COMMITTEE_HEARTBEAT_MS,COMMITTEE_WORKER_LEASE_MS,type CommitteeRun,type CommitteeRole,type CommitteePartial} from '@/lib/decision-committee';
+import {COMMITTEE_HEARTBEAT_MS,COMMITTEE_WORKER_LEASE_MS,type CommitteeRun,type CommitteeRole,type CommitteePartial,type CommitteeInput} from '@/lib/decision-committee';
 
 export type CommitteeRow=Omit<CommitteeRun,'id'>&{_id:string;owner:string;deadline:Date;workerVersion?:1;workerToken?:string;workerLeaseUntil?:Date};
 export type CommitteeLease={_id:string;jobId:string|null;until:Date;reservedAt?:Date};
 export const committeeDTO=({_id,owner:_owner,deadline:_deadline,workerVersion:_version,workerToken:_token,workerLeaseUntil:_until,...r}:CommitteeRow):CommitteeRun=>({id:_id,...r});
 const errorCode=(e:unknown)=>e instanceof Error&&/^(codex_[a-z_]+|invalid_citations|run_interrupted)$/.test(e.message)?e.message:'research_failed';
-export function createCommitteeWorker(db:Db,config=codexSettings(),runner=runDecisionCommittee,now=()=>new Date()){
+export function createCommitteeWorker(db:Db,config:Parameters<typeof runDecisionCommittee>[0]|null=codexSettings(),runner=runDecisionCommittee,now=()=>new Date()){
     const jobs=db.collection<CommitteeRow>('investment_committee_runs'),leases=db.collection<CommitteeLease>('investment_committee_leases');
     const release=(jobId:string,until:Date)=>leases.updateOne({_id:'codex',jobId,until},{$set:{jobId:null,until:new Date(0)}});
     async function recover(){
@@ -43,8 +43,11 @@ export function createCommitteeWorker(db:Db,config=codexSettings(),runner=runDec
         const save=async(role:CommitteeRole,opinion:NonNullable<CommitteePartial[CommitteeRole]>)=>{
             if(controller.signal.aborted)throw Error('run_interrupted');const r=await jobs.updateOne({...owned,deadline:{$gt:now()},workerLeaseUntil:{$gt:now()}},{$set:{['partial.'+role]:opinion}});if(!r.matchedCount)throw Error('run_interrupted');
         };
+        const saveResearch=async(input:CommitteeInput)=>{
+            if(controller.signal.aborted)throw Error('run_interrupted');const r=await jobs.updateOne({...owned,deadline:{$gt:now()},workerLeaseUntil:{$gt:now()}},{$set:{input}});if(!r.matchedCount)throw Error('run_interrupted');
+        };
         try{
-            const result=await runner(config,claimed.input,stage,undefined,{saved:claimed.partial,save,signal:controller.signal});
+            const result=await runner(config,claimed.input,stage,undefined,{saved:claimed.partial,save,saveResearch,signal:controller.signal});
             if(controller.signal.aborted)throw Error('run_interrupted');
             const done=await jobs.updateOne({...owned,deadline:{$gt:now()},workerLeaseUntil:{$gt:now()}},{$set:{status:'complete',stage:'complete',result,finishedAt:now().toISOString()},$unset:{workerToken:'',workerLeaseUntil:''}});terminal=done.matchedCount===1;
         }catch(e){

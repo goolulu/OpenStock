@@ -56,6 +56,16 @@ if [[ -e "$decision_config" || -L "$decision_config" ]]; then
         exit 1
     fi
 fi
+# Optional independent read-only research MCP URL, preserved across GitHub releases.
+# The market:read-only credential lives on ThinkPad, not on the release host.
+if [[ -z "${DECISION_RESEARCH_MCP_URL:-}" && -r "$deploy_path/decision-research-mcp-url" ]]; then
+    DECISION_RESEARCH_MCP_URL="$(<"$deploy_path/decision-research-mcp-url")"
+    export DECISION_RESEARCH_MCP_URL
+fi
+if [[ -n "${DECISION_RESEARCH_MCP_URL:-}" && "$DECISION_RESEARCH_MCP_URL" != 'https://117.72.25.116/api/mcp' && "$DECISION_RESEARCH_MCP_URL" != 'https://node.hrnandyy.space:8443/api/mcp' ]]; then
+    echo "Invalid read-only public research MCP URL." >&2
+    exit 1
+fi
 compose=(docker compose --project-name openstock --env-file "$release_path/.env"
     --project-directory "$release_path" -f "$release_path/docker-compose.yml")
 
