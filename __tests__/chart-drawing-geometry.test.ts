@@ -94,3 +94,18 @@ describe('native chart drawing tools', () => {
         expect(regressionPaths(bars)[1]).toEqual(regressionPaths(bars)[2]);
     });
 });
+
+it('edits trend anchor and stroke deterministically while preserving the original drawing and storage compatibility',async()=>{
+    const {editableAnchors,editManualDrawing,validAnchorTime}=await import('@/components/stocks/chart-drawing-edit');
+    const original={type:'trend_line' as const,start:{time:'2026-01-02',price:100},end:{time:'2026-01-03',price:104}};
+    const anchors=editableAnchors(original).map(a=>a.point);
+    const style={color:'#ff0000',width:4,dash:'dashed' as const};
+    const changed=editManualDrawing(original,style,[anchors[0],{time:'2026-01-05',price:108}]);
+    expect(changed).toEqual({...original,end:{time:'2026-01-05',price:108},style});
+    expect(original.end.price).toBe(104);
+    expect(parseSavedDrawings(encodeSavedDrawings({'1d':[changed!]}))).toEqual({'1d':[changed]});
+    expect(editManualDrawing(original,style,[anchors[1],anchors[0]])).toBeUndefined();
+    expect(editManualDrawing(original,{...style,width:99},anchors)).toBeUndefined();
+    expect(validAnchorTime('2026-01-05','2026-01-03',new Set(['2026-01-06']))).toBe(false);
+    expect(validAnchorTime('2026-01-03','2026-01-03',new Set())).toBe(true);
+});

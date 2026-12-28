@@ -7,6 +7,7 @@ import type { VolumeProfile } from '@/lib/chart-volume-profile';
 
 import { geometry, hitMarks, positionHandles, type Mark, type Pixel } from './chart-drawing-geometry';
 import type { DrawingImage } from './chart-drawing-image';
+import type {DrawingStyle} from './chart-drawing-edit';
 import type { ExtendedTool } from './chart-drawing-tools';
 import { isPositionDrawing, positivePosition, type PositionHandle } from './chart-position';
 
@@ -29,7 +30,7 @@ export enum DrawingTool {
 export type DrawingPoint = { time: ChartTime; price: number; barOffset?: number };
 
 /** Drawings created in the browser for a single chart interval. */
-export type ManualChartDrawing =
+export type ManualChartDrawing = (
     | { type: 'trend_line'; start: DrawingPoint; end: DrawingPoint }
     | { type: 'horizontal_line'; price: number }
     | { type: DrawingTool.VerticalLine; time: ChartTime }
@@ -42,7 +43,7 @@ export type ManualChartDrawing =
     | { type: DrawingTool.Highlighter; points: DrawingPoint[] }
     | { type: DrawingTool.Note; point: DrawingPoint; text: string }
     | { type: 'extended'; tool: ExtendedTool; points: DrawingPoint[]; text?: string; coordinates?: 'screen'; image?: DrawingImage }
-    | { type: 'computed'; tool: 'anchoredVwap' | 'regression' | 'barsPattern'; paths: DrawingPoint[][]; point: DrawingPoint };
+    | { type: 'computed'; tool: 'anchoredVwap' | 'regression' | 'barsPattern'; paths: DrawingPoint[][]; point: DrawingPoint }) & {style?:DrawingStyle};
 
 type Drawing = ChartPattern['drawings'][number] | ManualChartDrawing;
 type Preview = { anchor?: DrawingPoint; snap?:DrawingPoint; drawing?: ManualChartDrawing; replace?: number };
@@ -95,6 +96,7 @@ export function createChartDrawingPrimitive(
     drawings: readonly Drawing[],
     manual = false,
     patternLabel?:string,
+    selectedIndex=-1,
 ): ISeriesPrimitive & { setPreview: (preview: Preview) => void; drawingIndexAt: (point: Pixel, pane: PaneSize) => number; positionHandleAt:(point:Pixel)=>{index:number;handle:PositionHandle}|undefined; targetNote: (point: Pixel | undefined, pane: PaneSize, click?: boolean) => void } {
     const scale = chart.timeScale();
     const color = manual ? '#67dbc5' : '#baa0ff';
@@ -109,6 +111,12 @@ export function createChartDrawingPrimitive(
     let openNote: Drawing | undefined;
     const imageElements = new Map<string,HTMLImageElement>();
     let refresh: (() => void) | undefined;
+    const styleFor = (drawing:Drawing):DrawingStyle|undefined => manual&&'style' in drawing?drawing.style:undefined;
+    const highlighted=(drawing:Drawing)=>manual&&selectedIndex>=0&&(drawing===drawings[selectedIndex]||drawing===preview.drawing&&preview.replace===selectedIndex);
+    const applyStyle=(context:CanvasRenderingContext2D,style:DrawingStyle|undefined,selected=false)=>{
+        if(style){context.strokeStyle=style.color;context.fillStyle=style.color;context.lineWidth=style.width;context.setLineDash(style.dash==='dashed'?[6,4]:style.dash==='dotted'?[2,4]:[]);}
+        if(selected){context.shadowColor='#82baff';context.shadowBlur=7;context.lineWidth+=1.5;}
+    };
     const visibleDrawings = () => preview.drawing
         ? [...drawings.filter((_,i) => i !== preview.replace),preview.drawing] : drawings;
 
@@ -138,7 +146,7 @@ export function createChartDrawingPrimitive(
         if (a && b && c) return positionHandles(a,b,c);
     }
 
-    function paintMarks(context: CanvasRenderingContext2D, pane: PaneSize, marks: Mark[]) {
+    function paintMarks(context: CanvasRenderingContext2D, pane: PaneSize, marks: Mark[], style?:DrawingStyle, highlighted=false) {
         for (const mark of marks) {
             context.save();
             if (mark.kind === 'label') {
@@ -163,8 +171,8 @@ export function createChartDrawingPrimitive(
                 }
             } else if (mark.points.length > 1 && mark.points.every(p => Number.isFinite(p.x) && Number.isFinite(p.y))) {
                 context.beginPath();
-                context.lineWidth = mark.wide ? 5 : 1.6;
-                if (mark.dashed) context.setLineDash([5,4]);
+                context.lineWidth = (style?.width ?? (mark.wide ? 5 : 1.6))+(highlighted?1:0);
+                if (!style && mark.dashed) context.setLineDash([5,4]);
                 if (mark.tint) {
                     context.fillStyle = mark.tint === 'up' ? '#2cbaa633' : '#ef535033';
                     context.strokeStyle = mark.tint === 'up' ? '#2cbaa6' : '#ef5350';
@@ -186,11 +194,12 @@ export function createChartDrawingPrimitive(
             return isCoordinate(y) ? path([{x,y},{x:end,y}]) : [];
         };
         return drawings.findLastIndex(drawing => {
-            if (drawing.type === 'extended' || drawing.type === 'computed') return hitMarks(point,extendedMarks(drawing,pane));
-            if (drawing.type === 'horizontal_line') return hitMarks(point,horizontal(0,drawing.price));
+            const tolerance=Math.max(7,(styleFor(drawing)?.width??2)/2+4);
+            if (drawing.type === 'extended' || drawing.type === 'computed') return hitMarks(point,extendedMarks(drawing,pane),tolerance);
+            if (drawing.type === 'horizontal_line') return hitMarks(point,horizontal(0,drawing.price),tolerance);
             if (drawing.type === DrawingTool.VerticalLine) {
                 const x = xAt(drawing.time);
-                return isCoordinate(x) && Math.abs(x-point.x) <= 7;
+                return isCoordinate(x) && Math.abs(x-point.x) <= tolerance;
             }
             if (drawing.type === DrawingTool.Note) {
                 const node = pixelAt(drawing.point,spacing);
@@ -206,19 +215,23 @@ export function createChartDrawingPrimitive(
                 const high = drawing.type === 'price_zone' ? drawing.high : drawing.profile.rows.at(-1)?.high;
                 if (low === undefined || high === undefined) return false;
                 const top = candles.priceToCoordinate(high), bottom = candles.priceToCoordinate(low);
-                return isCoordinate(top) && isCoordinate(bottom) && point.x >= left-7 && point.x <= right+7 && point.y >= top-7 && point.y <= bottom+7;
+                if(!isCoordinate(top)||!isCoordinate(bottom))return false;
+                // Only a rectangle edge is a drawing hit; the shaded interior remains pannable.
+                if(drawing.type==='price_zone')return hitMarks(point,path([{x:left,y:top},{x:right,y:top},{x:right,y:bottom},{x:left,y:bottom}],true),tolerance);
+                const inset=spacing/2,width=Math.min((right-left+spacing)*.4,pane.width*.4);
+                return point.x>=left-inset-tolerance&&point.x<=left-inset+width+tolerance&&point.y>=top-tolerance&&point.y<=bottom+tolerance;
             }
             if (drawing.type === 'candle_range') return false;
             const a = pixelAt(drawing.start,spacing), b = pixelAt(drawing.end,spacing);
             if (!a || !b) return false;
             if (drawing.type === DrawingTool.Fibonacci) return FIBONACCI_LEVELS.some(f => hitMarks(point,horizontal(Math.min(a.x,b.x),
-                drawing.end.price+(drawing.start.price-drawing.end.price)*f,Math.max(a.x,b.x))));
+                drawing.end.price+(drawing.start.price-drawing.end.price)*f,Math.max(a.x,b.x)),tolerance));
             if (drawing.type === DrawingTool.Ray) {
                 const edge = b.x >= a.x ? pane.width : 0;
                 return hitMarks(point,path([a,a.x === b.x ? {x:a.x,y:b.y >= a.y ? pane.height : 0}
-                    : {x:edge,y:a.y+(b.y-a.y)*(edge-a.x)/(b.x-a.x)}]));
+                    : {x:edge,y:a.y+(b.y-a.y)*(edge-a.x)/(b.x-a.x)}]),tolerance);
             }
-            return hitMarks(point,path([a,b]));
+            return hitMarks(point,path([a,b]),tolerance);
         });
     }
 
@@ -282,12 +295,16 @@ export function createChartDrawingPrimitive(
                         const top = candles.priceToCoordinate(drawing.high);
                         const bottom = candles.priceToCoordinate(drawing.low);
                         if (!isCoordinate(top) || !isCoordinate(bottom) || !Number.isFinite(bottom - top)) continue;
-                        context.fillStyle = manual ? 'rgba(103, 219, 197, 0.16)' : 'rgba(183, 123, 250, 0.18)';
+                        const style=styleFor(drawing);
+                        context.save();
+                        context.fillStyle = manual ? style?style.color+'29':'rgba(103, 219, 197, 0.16)' : 'rgba(183, 123, 250, 0.18)';
                         context.fillRect(left, top, width, bottom - top);
                         context.strokeStyle = manual ? color : '#b77bfa';
                         context.lineWidth = 1;
                         context.setLineDash([4, 3]);
+                        applyStyle(context,style,highlighted(drawing));
                         context.strokeRect(left, top, width, bottom - top);
+                        context.restore();
                     }
                 }
                 context.restore();
@@ -303,6 +320,10 @@ export function createChartDrawingPrimitive(
                 context.fillStyle = color;
                 context.lineWidth = 2;
                 for (const drawing of visibleDrawings()) {
+                    const style=styleFor(drawing),selected=highlighted(drawing);
+                    context.save();
+                    applyStyle(context,style,selected);
+                    try{
                     if(!manual&&patternLabel&&drawing.type==='price_zone'){
                         const x=xAt(drawing.startTime),r=xAt(drawing.endTime),top=candles.priceToCoordinate(drawing.high),bottom=candles.priceToCoordinate(drawing.low);
                         if(isCoordinate(x)&&isCoordinate(r)&&isCoordinate(top)&&isCoordinate(bottom)&&r>0&&x<mediaSize.width&&bottom>0&&top<mediaSize.height&&bottom-top>=8){
@@ -312,7 +333,7 @@ export function createChartDrawingPrimitive(
                         continue;
                     }
                     if (drawing.type === 'extended'  || drawing.type === 'computed') {
-                        paintMarks(context,mediaSize,extendedMarks(drawing,mediaSize));
+                        paintMarks(context,mediaSize,extendedMarks(drawing,mediaSize),style,selected);
                         if (manual && drawing!==preview.drawing) handlesFor(drawing)?.forEach(({x,y},i)=>{
                             context.save();
                             context.strokeStyle=i===1 ? '#2cbaa6' : i===2 ? '#ef5350' : color;
@@ -346,8 +367,8 @@ export function createChartDrawingPrimitive(
                         const spacing = chartBarSpacing(scale);
                         context.save();
                         if (drawing.type === DrawingTool.Highlighter) {
-                            context.strokeStyle = '#eac65580';
-                            context.lineWidth = 10;
+                            context.strokeStyle = (style?.color??'#eac655')+'80';
+                            context.lineWidth = (style?.width??10)+(selected?1:0);
                         }
                         context.lineCap = 'round';
                         context.lineJoin = 'round';
@@ -382,9 +403,9 @@ export function createChartDrawingPrimitive(
                         const left = Math.min(from.x, to.x);
                         const right = Math.max(from.x, to.x);
                         context.save();
-                        context.lineWidth = 1;
-                        context.strokeStyle = '#d7b67a';
-                        context.fillStyle = '#ebcb8c';
+                        context.lineWidth = (style?.width??1)+(selected?1:0);
+                        context.strokeStyle = style?.color??'#d7b67a';
+                        context.fillStyle = style?.color??'#ebcb8c';
                         context.font = '11px system-ui';
                         for (const level of FIBONACCI_LEVELS) {
                             const price = drawing.end.price + (drawing.start.price - drawing.end.price) * level;
@@ -398,7 +419,7 @@ export function createChartDrawingPrimitive(
                     }
                     if (drawing.type === DrawingTool.Measure) {
                         context.save();
-                        context.setLineDash([4, 4]);
+                        if(!style)context.setLineDash([4, 4]);
                         strokeLine(context, from, to);
                         context.restore();
                         drawLabel(context, mediaSize, drawing.label, { x: Math.min(from.x, to.x), y: Math.min(from.y, to.y) });
@@ -413,9 +434,10 @@ export function createChartDrawingPrimitive(
                     } else strokeLine(context, from, to);
                     for (const { x, y } of [from, to]) {
                         context.beginPath();
-                        context.arc(x, y, 3, 0, Math.PI * 2);
+                        context.arc(x, y, selected?5:3, 0, Math.PI * 2);
                         context.fill();
                     }
+                    }finally{context.restore();}
                 }
                 const shownNote = hoveredNote ?? openNote;
                 if (shownNote?.type === 'extended' && shownNote.tool === 'anchoredNote' && shownNote.text && shownNote.points[0]) {
