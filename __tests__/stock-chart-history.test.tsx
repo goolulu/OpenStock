@@ -959,3 +959,45 @@ it('loads multiple AI versions on chart entry, selects a historical version and 
     fireEvent.click(await screen.findByRole('menuitemcheckbox',{name:'AI 关键价位'}));
     expect(canvas.getAttribute('data-ai-levels-active')).toBe('false');
 });
+
+it('selects one native line, edits its price and stroke, deletes separately, undoes and persists without stealing blank pan',async()=>{
+    stubChartFetch(()=>Promise.resolve(Response.json({events:[]})));
+    const key='openstock:chart-drawings:NASDAQ:AAPL';
+    const lineA={type:'horizontal_line',price:105},lineB={type:'horizontal_line',price:120};
+    localStorage.setItem(key,JSON.stringify({v:1,drawings:{'1d':[lineA,lineB]}}));
+    const read=()=>JSON.parse(localStorage.getItem(key)!).drawings['1d'];
+    const view=renderChart();
+    const surface=await screen.findByLabelText('Chart canvas');
+    await waitFor(()=>expect(chart.attachPrimitive.mock.lastCall?.[0].drawingIndexAt({x:210,y:225},{width:600,height:400})).toBe(0));
+    const send=(type:string,x:number,y:number)=>{
+        const e=new MouseEvent(type,{bubbles:true,clientX:x,clientY:y,button:0});
+        Object.defineProperties(e,{isPrimary:{value:true},pointerId:{value:1},pointerType:{value:'mouse'}});
+        fireEvent(surface,e);
+    };
+    send('pointerdown',210,225);send('pointerup',210,225);
+    await screen.findByRole('button',{name:'Delete selected drawing'});
+    // Blank chart drag is sent to the normal chart pan handler; it must not move a drawing.
+    send('pointerdown',400,100);send('pointermove',490,120);send('pointerup',490,120);
+    expect(read()).toEqual([lineA,lineB]);expect(screen.getByRole('button',{name:'Delete selected drawing'})).toBeTruthy();
+    fireEvent.click(screen.getByRole('button',{name:'Drawing parameters'}));
+    fireEvent.change(screen.getByRole('spinbutton',{name:'Level price'}),{target:{value:'106'}});
+    fireEvent.change(screen.getByLabelText('Drawing color'),{target:{value:'#ff0000'}});
+    fireEvent.change(screen.getByLabelText('Drawing width'),{target:{value:'4'}});
+    fireEvent.change(screen.getByLabelText('Drawing style'),{target:{value:'dashed'}});
+    fireEvent.click(screen.getByRole('button',{name:'Save parameters'}));
+    await waitFor(()=>expect(read()).toEqual([{...lineA,price:106,style:{color:'#ff0000',width:4,dash:'dashed'}},lineB]));
+    fireEvent.click(screen.getByRole('button',{name:'Delete selected drawing'}));
+    await waitFor(()=>expect(read()).toEqual([lineB]));
+    expect(screen.queryByRole('button',{name:'Delete selected drawing'})).toBeNull();
+    fireEvent.click(screen.getByRole('button',{name:en.StockChart.toolbar.undoDrawing}));
+    await waitFor(()=>expect(read()).toHaveLength(2));
+    fireEvent.click(screen.getByRole('button',{name:en.StockChart.toolbar.redoDrawing}));
+    await waitFor(()=>expect(read()).toEqual([lineB]));
+    view.unmount();renderChart();
+    await waitFor(()=>expect(chart.attachPrimitive.mock.lastCall?.[0].drawingIndexAt({x:210,y:150},{width:600,height:400})).toBe(0));
+    const newSurface=screen.getByLabelText('Chart canvas');
+    const click=(type:string,x:number,y:number)=>{const e=new MouseEvent(type,{bubbles:true,clientX:x,clientY:y,button:0});Object.defineProperties(e,{isPrimary:{value:true},pointerId:{value:1},pointerType:{value:'mouse'}});fireEvent(newSurface,e);};
+    click('pointerdown',210,150);click('pointerup',210,150);await screen.findByRole('button',{name:'Delete selected drawing'});
+    click('pointerdown',410,100);click('pointerup',410,100);
+    expect(screen.queryByRole('button',{name:'Delete selected drawing'})).toBeNull();expect(read()).toEqual([lineB]);
+});

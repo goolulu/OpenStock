@@ -1,6 +1,7 @@
 import { CHART_INTERVALS, type ChartInterval } from '@/lib/chart-bars';
 import type { ManualChartDrawing } from './chart-drawing-primitive';
 import { isDrawingImage } from './chart-drawing-image';
+import {validDrawingStyle} from './chart-drawing-edit';
 import { isExtendedTool } from './chart-drawing-tools';
 
 type SavedDrawings = Partial<Record<ChartInterval, ManualChartDrawing[]>>;
@@ -15,7 +16,7 @@ const profile = (value: unknown) => object(value) && finite(value.peakVolume) &&
     && finite(value.valueAreaLow) && finite(value.valueAreaHigh) && Array.isArray(value.rows) && value.rows.length <= 500
     && value.rows.every(row => object(row) && [row.high,row.low,row.upVolume,row.downVolume].every(finite));
 const drawing = (value: unknown): value is ManualChartDrawing => {
-    if (!object(value)) return false;
+    if (!object(value)||value.style!==undefined&&!validDrawingStyle(value.style)) return false;
     switch (value.type) {
         case 'horizontal_line': return finite(value.price);
         case 'vertical_line': return time(value.time);

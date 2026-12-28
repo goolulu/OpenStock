@@ -7,6 +7,7 @@ import {
 } from 'lightweight-charts';
 import { adx, atr, bollingerbands, ema, macd, rsi, sma, stochastic, vwap } from 'technicalindicators';
 import { useLocale, useTranslations } from 'next-intl';
+import ChartDrawingEditor from './ChartDrawingEditor';
 import ChartDrawingToolbar, { DrawingFavoritesBar, useDrawingFavorites, isCursor, toolName, type Cursor, type MagnetMode, type Tool } from './ChartDrawingToolbar';
 import { isExtendedTool, extendedTools, textTools } from './chart-drawing-tools';
 import { adjustPosition, canAdjustPosition, defaultPosition, isPositionDrawing, isPositionTool, magneticPrice, type PositionHandle } from './chart-position';
@@ -299,6 +300,13 @@ export default function CandleHistoryChart({
     const [anchor, setAnchor] = useState<DrawingPoint>();
     const [keepDrawing, setKeepDrawing] = useState(false);
     const [drawingsHidden, setDrawingsHidden] = useState(false);
+    const selectionSequence=useRef(0);
+    const [drawingSelection,setDrawingSelection]=useState<{drawing:ManualChartDrawing;interval:ChartInterval;symbol?:string;version:number}>();
+    const selectedDrawingIndex=!drawingsHidden&&!drawingsLocked&&isCursor(tool)&&drawingSelection?.interval===interval&&drawingSelection.symbol===symbolForSnapshot?drawings.indexOf(drawingSelection.drawing):-1;
+    const selectedDrawing=selectedDrawingIndex<0?undefined:drawings[selectedDrawingIndex];
+    const chooseDrawing=useCallback((drawing:ManualChartDrawing|undefined)=>setDrawingSelection(drawing?{drawing,interval,symbol:symbolForSnapshot,version:++selectionSequence.current}:undefined),[interval,symbolForSnapshot]);
+    useEffect(()=>{if(drawingSelection&&selectedDrawingIndex<0)setDrawingSelection(undefined);},[drawingSelection,selectedDrawingIndex]);
+    const drawingTimes=useMemo(()=>bars.map(b=>b.time),[bars]);
     const [rangeWithoutVolume, setRangeWithoutVolume] = useState(false);
     const price = useMemo(() => new Intl.NumberFormat(locale, { maximumSignificantDigits: 8 }), [locale]);
     const fullVolumeNumber = useMemo(() => new Intl.NumberFormat(locale, { maximumFractionDigits: 0 }), [locale]);
@@ -349,6 +357,7 @@ export default function CandleHistoryChart({
 
     const selectTool = useCallback((next: Tool) => {
         if (drawingsLocked && !isCursor(next) && next !== 'zoom') return;
+        setDrawingSelection(undefined);
         resetImage();
         setAnchor(undefined);
         setVertices([]);
@@ -724,13 +733,14 @@ export default function CandleHistoryChart({
             return drawing;
         });
         const hasAnchoredNotes = visibleDrawings.some(d => d.type === 'extended' && d.tool === 'anchoredNote');
-        const primitive = createChartDrawingPrimitive(api, series, visibleDrawings, true);
+        const primitive = createChartDrawingPrimitive(api, series, visibleDrawings, true,undefined,selectedDrawingIndex);
         series.attachPrimitive(primitive);
         primitive.setPreview({ anchor: vertices.at(-1) ?? anchor });
         const scale = api.timeScale();
         const rangeTool = tool === 'zoom' || tool === DrawingTool.Measure;
         let dragStart: DrawingPoint | undefined;
         let down: PointerEvent | undefined;
+        let blankDown: {pointer:number;x:number;y:number}|undefined;
         let dragging: { index:number; start:{x:number;y:number}; pointer:number; handle?:PositionHandle; next?:ManualChartDrawing } | undefined;
         let stroke: { points: DrawingPoint[]; lastX: number; lastY: number } | undefined;
         const scrollOptions = api.options().handleScroll;
@@ -889,10 +899,11 @@ export default function CandleHistoryChart({
                 if (start.x < 0 || start.x >= pane().width || start.y < 0 || start.y >= pane().height) return;
                 const handle=drawingsLocked ? undefined : primitive.positionHandleAt(start);
                 const index=handle?.index ?? primitive.drawingIndexAt(start,pane());
-                if (index < 0) { if (hasAnchoredNotes) primitive.targetNote(start,pane(),true); return; }
-                if (drawingsLocked) { if (hasAnchoredNotes) primitive.targetNote(start,pane(),true); return; }
+                if (index < 0) { blankDown={pointer:event.pointerId,x:event.clientX,y:event.clientY}; if (hasAnchoredNotes) primitive.targetNote(start,pane(),true); return; }
+                if (drawingsLocked) { chooseDrawing(undefined); if (hasAnchoredNotes) primitive.targetNote(start,pane(),true); return; }
                 dragging={index,start,pointer:event.pointerId,handle:handle?.handle};
-                surface.setPointerCapture(event.pointerId);
+                surface.setPointerCapture?.(event.pointerId);
+                surface.focus({preventScroll:true});
                 event.stopPropagation();
                 return;
             }
@@ -954,6 +965,7 @@ export default function CandleHistoryChart({
             down=undefined;
             stroke=undefined;
             dragging=undefined;
+            blankDown=undefined;
             dragStart=undefined;
             primitive.setPreview({anchor:vertices.at(-1) ?? anchor});
         };
@@ -971,8 +983,14 @@ export default function CandleHistoryChart({
                 trace(event);
                 const {index,next}=dragging;
                 cancelPointer();
-                if (next) onDrawingsChange(drawings.map((drawing,i) => i === index ? next : drawing));
-                else if (hasAnchoredNotes) primitive.targetNote(position(event),pane(),true);
+                if (next) {onDrawingsChange(drawings.map((drawing,i) => i === index ? next : drawing));chooseDrawing(next);}
+                else {chooseDrawing(drawings[index]);if (hasAnchoredNotes) primitive.targetNote(position(event),pane(),true);}
+                event.stopPropagation();
+                return;
+            }
+            if(blankDown?.pointer===event.pointerId){
+                if(Math.hypot(event.clientX-blankDown.x,event.clientY-blankDown.y)<=6)chooseDrawing(undefined);
+                blankDown=undefined;
                 return;
             }
             if (!down || down.pointerId !== event.pointerId) return;
@@ -999,7 +1017,7 @@ export default function CandleHistoryChart({
             if (!point) return;
             if (tool === 'eraser') {
                 const i = primitive.drawingIndexAt(position(event),pane());
-                if (i >= 0) onDrawingsChange(drawings.filter((_,j) => j !== i));
+                if (i >= 0) {onDrawingsChange(drawings.filter((_,j) => j !== i));chooseDrawing(undefined);}
                 return;
             }
             if (tool === 'zoom') {
@@ -1093,7 +1111,7 @@ export default function CandleHistoryChart({
             else if (!isCursor(tool)) api.unsubscribeCrosshairMove(move);
         };
     }, [chartType, addDrawing, anchor, barIndices, bars, drawingImage, drawings, drawingsHidden, drawingsLocked, editText, finishPath, freehand, interval, logarithmicPriceScale, magnet,
-        onDrawingsChange, percentChange, price, snapIndicators, sticker, stopDrawing, studySeries, t, timeLabels, tool, vertices]);
+        onDrawingsChange, percentChange, price, snapIndicators, sticker, stopDrawing, studySeries, t, timeLabels, tool, vertices,selectedDrawingIndex,chooseDrawing]);
 
     useEffect(() => {
         const api = chart.current;
@@ -1238,12 +1256,12 @@ export default function CandleHistoryChart({
                     <ChartDrawingToolbar tool={tool} onTool={selectTool} sticker={sticker}
                         favorites={favoriteDrawings.favorites} onFavorite={favoriteDrawings.toggle} onToggleFavorites={favoriteDrawings.toggleVisible}
                         onSticker={value => { setSticker(value); selectTool('sticker'); }}
-                        locked={drawingsLocked} onLock={() => { onDrawingsLockChange?.(!drawingsLocked); stopDrawing(); }}
-                        hidden={drawingsHidden} onHide={() => { setDrawingsHidden(!drawingsHidden); stopDrawing(); }}
+                        locked={drawingsLocked} onLock={() => { chooseDrawing(undefined);onDrawingsLockChange?.(!drawingsLocked); stopDrawing(); }}
+                        hidden={drawingsHidden} onHide={() => { chooseDrawing(undefined);setDrawingsHidden(!drawingsHidden); stopDrawing(); }}
                         hasDrawings={!!drawings.length} sync={syncDrawings} onSync={onSyncDrawings}
                         hasIndicators={hasIndicators} indicatorsHidden={indicatorsHidden}
                         onHideIndicators={onHideIndicators} onRemoveIndicators={onRemoveIndicators}
-                        onClear={() => { if (!drawingsLocked) onDrawingsChange([]); setDrawingsHidden(false); stopDrawing(); }}
+                        onClear={() => { chooseDrawing(undefined);if (!drawingsLocked) onDrawingsChange([]); setDrawingsHidden(false); stopDrawing(); }}
                         magnet={magnet} onMagnet={setMagnet} snapIndicators={snapIndicators} onSnapIndicators={setSnapIndicators}
                         stay={keepDrawing} onStay={() => setKeepDrawing(enabled => !enabled)}
                         canVolume={canProfile} onFit={() => { chart.current?.priceScale('right',0).setAutoScale(true); chart.current?.timeScale().fitContent(); }} container={toolbarContainer} />
@@ -1272,12 +1290,18 @@ export default function CandleHistoryChart({
                             <div ref={host} data-stock-candles data-ai-version-count={aiSegments?.length??0} data-ai-levels-active={showAiLevels?"true":"false"} data-chart-pattern-active={patternDrawing?.id} data-trade-plan-active={planActive ? selectedId : undefined}
                                 tabIndex={0} aria-label="Chart canvas"
                                 onKeyDown={event => {
+                                    if(event.key==='Escape'){chooseDrawing(undefined);return;}
+                                    if(selectedDrawing&&(event.key==='Delete'||event.key==='Backspace')&&!event.altKey&&!event.ctrlKey&&!event.metaKey){event.preventDefault();onDrawingsChange(drawings.filter((_,i)=>i!==selectedDrawingIndex));chooseDrawing(undefined);return;}
                                     if (!event.altKey || event.ctrlKey || event.metaKey) return;
                                     const shortcuts: Record<string,Tool> = {t:DrawingTool.TrendLine,h:DrawingTool.HorizontalLine,v:DrawingTool.VerticalLine};
                                     const next = shortcuts[event.key.toLowerCase()];
                                     if (next) { event.preventDefault(); selectTool(next); }
                                 }}
                                 className={`absolute inset-0 z-0${freehand ? ' touch-none' : ''}${tool === 'zoom' ? ' cursor-zoom-in' : tool === 'arrowCursor' ? ' cursor-default' : ' cursor-crosshair'}`} />
+                            {selectedDrawing&&<ChartDrawingEditor key={drawingSelection?.version} drawing={selectedDrawing} times={drawingTimes} logarithmic={logarithmicPriceScale}
+                                onSave={next=>{onDrawingsChange(drawings.map((d,i)=>i===selectedDrawingIndex?next:d));chooseDrawing(next);}}
+                                onDelete={()=>{onDrawingsChange(drawings.filter((_,i)=>i!==selectedDrawingIndex));chooseDrawing(undefined);}}
+                                onClose={()=>chooseDrawing(undefined)}/>}
                             {cursorMark && (tool === 'dot' || tool === 'demo' || tool === 'magic') && (
                                 <span aria-hidden className={`pointer-events-none absolute z-[2] -translate-1/2 ${tool === 'dot' ? 'size-2 rounded-full bg-white' : tool === 'demo' ? 'size-7 rounded-full border-2 border-sky-400 bg-sky-400/20' : 'text-sky-300'}`}
                                     style={{left:cursorMark.x,top:cursorMark.y}}>{tool === 'magic' ? '✦' : ''}</span>
