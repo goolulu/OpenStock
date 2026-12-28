@@ -8,6 +8,7 @@ import type { FlexAttribution, FlexDailyResult, FlexKind, FlexPosition } from '@
 import { unpackPortfolioOverview, PORTFOLIO_TRADE_PAGE_SIZE, type PortfolioOverview, type PortfolioOverviewWire, type PortfolioCalendar, type PortfolioTrades, type PortfolioAttribution, type PortfolioSettingsLog, type PortfolioBenchmark, type PortfolioBenchmarkTicker } from '@/lib/portfolio-views';
 import { addDays, benchmarkSeries, brokerPeriodSummary, calendarWeeks, dailyTotals, portfolioTimeWindow, periods, positionUnrealizedReturn, shiftMonth, type PortfolioPeriod } from '@/lib/portfolio-math';
 import { cn } from '@/lib/utils';
+import { pnlSources, type PnlSources } from '@/lib/portfolio-pnl-sources';
 import type { TradeStatsMode, TradeStatsAsset, TradeStatsGroup, TradeStatsResult, TradeStatsMetrics } from '@/lib/portfolio-trade-stats';
 
 const errText:Record<string,string>={
@@ -224,6 +225,18 @@ function Contribution({rows,currency,partial,title='P&L contribution',limit=100}
         <p className="text-xs text-faint mt-3">Unallocated cash/FX/fees reconcile differences; no double-counting dividends already included in IBKR totals.</p>
     </Panel>;
 }
+function PnlSourceCard({title,sources,currency,action}:{title:string;sources:PnlSources;currency:string;action?:React.ReactNode}){
+    const max=Math.max(1,...sources.rows.map(r=>Math.abs(r.amount)));
+    return <Panel title={title} sub={sources.period?'IBKR period report · '+sources.period.from+' → '+sources.period.to:'Confirmed daily reports · '+sources.attributedDays+'/'+sources.totalDays+' dates with MTM'} action={action}>
+        <div className="grid grid-cols-2 gap-2 pb-3 border-b border-line text-xs"><div><span className="text-faint block">Net account P&L</span><b className={cn('num text-lg',tone(sources.pnl))}>{flexMoney(sources.pnl,currency,true)}</b></div><div><span className="text-faint block">Unexplained / FX / fees</span><b className={cn('num text-lg',tone(sources.unexplained))}>{flexMoney(sources.unexplained,currency,true)}</b></div></div>
+        {sources.basis==='daily'&&sources.attributedDays<sources.totalDays&&<p className="text-xs text-warn py-2">Partial attribution: {sources.knownDays}/{sources.totalDays} dates with confirmed account P&L; {sources.attributedDays}/{sources.totalDays} with identifiable MTM sources.</p>}
+        <h3 className="text-xs font-semibold mt-3 mb-2">Security MTM sources</h3>
+        {!sources.rows.length?<p className="text-xs text-faint">No matching IBKR MTM report data yet. Net P&L cannot be assigned to individual securities.</p>:<div className="space-y-2 max-h-64 overflow-y-auto">{sources.rows.map(r=><div key={r.kind+':'+r.symbol} className="grid grid-cols-[minmax(60px,1fr)_minmax(30px,1fr)_max-content] items-center gap-2 text-xs"><span title={r.symbol} className="truncate">{r.symbol}</span><span className="h-2 rounded-full bg-frame"><span className={cn('block h-full rounded-full',r.amount>=0?'bg-up':'bg-down')} style={{width:Math.abs(r.amount)/max*100+'%'}}/></span><span className={cn('num',tone(r.amount))}>{flexMoney(r.amount,currency,true)}</span></div>)}</div>}
+        <h3 className="text-xs font-semibold mt-3 mb-2">Cash & fee components</h3>
+        <p className="text-[10px] text-faint">Separately reported NAV components; may overlap MTM and must not be added to it. {sources.periodCash?'Cash detail from the period report.':sources.cashDays+'/'+sources.totalDays+' dates with cash detail.'}</p>
+        {sources.cash.length?sources.cash.map(c=><div key={c.label} className="flex justify-between py-1 text-xs"><span className="text-faint">{c.label}</span><span className={cn('num',tone(c.amount))}>{flexMoney(c.amount,currency,true)}</span></div>):<p className="text-xs text-faint mt-1">No confirmed cash breakdown for this selection.</p>}
+    </Panel>;
+}
 function CalendarMonthInput({month,onSelect}:{month:string;onSelect:(month:string)=>void}){
     const [draft,setDraft]=useState(month),[invalid,setInvalid]=useState(false);
     const commit=(revertInvalid:boolean)=>{
@@ -242,13 +255,14 @@ function CalendarMonthInput({month,onSelect}:{month:string;onSelect:(month:strin
         {invalid&&<span role="alert" className="text-xs font-normal text-down">Enter a valid past or current month (YYYY-MM).</span>}
     </span>;
 }
-function Calendar({summaryDays,currency,onTrades,onSync,busy,context}:{summaryDays:FlexDailyResult[];currency:string;onTrades:(date:string)=>void;onSync?:(date:string)=>void;busy:boolean;context:DetailContext}){
+function Calendar({summaryDays,currency,onTrades,onSync,onMonthSync,busy,context}:{summaryDays:FlexDailyResult[];currency:string;onTrades:(date:string)=>void;onSync?:(date:string)=>void;onMonthSync?:(from:string,to:string)=>void;busy:boolean;context:DetailContext}){
     const last=summaryDays.at(-1)?.date??today, [requestedMonth,setMonth]=useState<string>(),month=requestedMonth??last.slice(0,7),[chosen,setChosen]=useState<string>();
     const detail=usePortfolioDetail<PortfolioCalendar>(context,new URLSearchParams({view:'calendar',month}));
     const monthDays=detail.data?.days??summaryDays.filter(d=>d.date.startsWith(month));
     const selected=chosen&&chosen.startsWith(month)?chosen:monthDays.at(-1)?.date;
     const selectedDay=monthDays.find(d=>d.date===selected);const [display,setDisplay]=useState<'amount'|'return'>('amount');
     const map=new Map(monthDays.map(d=>[d.date,d]));const totals=dailyTotals(monthDays);
+    const monthStart=month+"-01",monthEnd=addDays(shiftMonth(month,1)+"-01",-1),fetchEnd=monthEnd<today?monthEnd:(monthDays.at(-1)?.date??addDays(today,-1));
     return <>
       <div className="grid grid-cols-2 gap-3">
         <KPI label="Monthly P&L" value={flexMoney(totals.pnl,currency,true)} color={tone(totals.pnl)} hint={totals.complete?'Confirmed report dates':'Available data only'}/>
@@ -283,7 +297,7 @@ function Calendar({summaryDays,currency,onTrades,onSync,busy,context}:{summaryDa
             <button onClick={()=>onTrades(selectedDay.date)} className="btn btn-ghost mt-3 w-full text-brand-ink">View trades for this date →</button>
           </>:<p className="text-sm text-faint py-4">No confirmed daily data on this date.</p>}
           {selected&&onSync&&selected<=today&&<button className="btn btn-ghost mt-2 w-full text-brand-ink" disabled={busy} onClick={()=>onSync(selected)}>Fetch this report date</button>}
-        </Panel>{selectedDay&&(detail.data?<Contribution rows={selectedDay.attribution} currency={currency} partial={!selectedDay.attribution.length} title="Daily attribution"/>:<Panel title="Daily attribution"><DetailNotice error={detail.error} retry={detail.retry} label="Loading daily attribution…"/></Panel>)}</div>
+        </Panel>{selected&&<>{detail.data?<PnlSourceCard title={'Daily P&L sources · '+selected} sources={pnlSources(selectedDay?[selectedDay]:[])} currency={currency}/>:<Panel title="Daily P&L sources"><DetailNotice error={detail.error} retry={detail.retry}/></Panel>}</>}{detail.data?<PnlSourceCard title={'Monthly P&L sources · '+month} sources={pnlSources(monthDays,detail.data.monthPeriod)} currency={currency} action={onMonthSync&&monthStart<=fetchEnd?<button className="btn btn-ghost text-xs text-brand-ink" disabled={busy} onClick={()=>onMonthSync(monthStart,fetchEnd)}>Fetch month report</button>:undefined}/>:<Panel title="Monthly P&L sources"><DetailNotice error={detail.error} retry={detail.retry}/></Panel>}</div>
       </div>
     </>;
 }
@@ -471,7 +485,7 @@ export default function PortfolioDashboard(){
           <div className="grid gap-3 xl:grid-cols-[minmax(0,2.2fr)_minmax(0,1fr)]"><Positions positions={data.positions} date={data.positionDate} nav={positionNav} currency={currency}/><Contribution rows={data.contributions} partial={!data.contributionComplete} currency={currency} limit={8}/></div>
           <Panel title="Daily P&L calendar" sub="See every report date and drill into underlying attribution." action={<button className="btn btn-ghost text-brand-ink" onClick={()=>setView('calendar')}>Open calendar →</button>}><div className="flex flex-wrap gap-2">{data.days.slice(-7).map(d=><button key={d.date} className={cn('flex-1 min-w-24 rounded-lg border border-line p-2 text-start',d.pnl!=null&&d.pnl>0?'bg-up-soft':d.pnl!=null&&d.pnl<0?'bg-down-soft':'bg-frame')} onClick={()=>setView('calendar')}><span className="text-xs text-faint">{d.date}</span><b className={cn('num block text-sm',tone(d.pnl))}>{flexMoney(d.pnl,currency,true)}</b></button>)}</div></Panel>
        </>}
-       {data&&view==='calendar'&&<Calendar summaryDays={data.days} context={context} currency={currency} busy={busy} onSync={data.connected?date=>run(async()=>{await apiPost({action:'sync',kind:'activity',from:date,to:date});}):undefined} onTrades={date=>{setTradeDate(date);setView('trades');}}/>}
+       {data&&view==='calendar'&&<Calendar summaryDays={data.days} context={context} currency={currency} busy={busy} onSync={data.connected?date=>run(async()=>{await apiPost({action:'sync',kind:'activity',from:date,to:date});}):undefined} onMonthSync={data.connected?(from,to)=>run(async()=>{await apiPost({action:'sync',kind:'activity',from,to});}):undefined} onTrades={date=>{setTradeDate(date);setView('trades');}}/>}
        {data&&view==='trades'&&<TradeTable context={context} currency={currency} date={tradeDate} setDate={setTradeDate}/>}
        {data&&view==='trade-stats'&&<TradeStats context={context} currency={currency} onSettings={()=>setView('settings')} connected={data.connected} busy={busy} coverage={data.coverage} run={run}/>}
        {data&&view==='attribution'&&<Attribution context={context} currency={currency}/>}

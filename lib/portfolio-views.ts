@@ -1,4 +1,5 @@
 import { buildTradeStats, parseTradeStatsQuery, type TradeStatsQuery, type TradeStatsResult } from './portfolio-trade-stats';
+import { matchingMonthPeriod } from './portfolio-pnl-sources';
 import type { FlexDailyResult, FlexPeriod, PortfolioSnapshot } from './ibkr-flex-core';
 
 type DayRow = [FlexDailyResult['date'], FlexDailyResult['nav'], FlexDailyResult['startingNav'], FlexDailyResult['cash'],
@@ -9,7 +10,7 @@ export type PortfolioOverview = Omit<PortfolioSnapshot, 'trades' | 'tradesTrunca
 export type PortfolioOverviewWire = Omit<PortfolioOverview, 'days' | 'reportPeriods' | 'benchmark'> & {
     days: DayRow[]; reportPeriods: PeriodRow[]; benchmark?: BenchmarkRow[];
 };
-export type PortfolioCalendar = Pick<PortfolioSnapshot, 'days'>;
+export type PortfolioCalendar = Pick<PortfolioSnapshot, 'days'> & {monthPeriod?:FlexPeriod};
 export type PortfolioTrades = Pick<PortfolioSnapshot, 'trades' | 'tradesTruncated'> & { total: number; page: number };
 export type PortfolioAttribution = Pick<PortfolioSnapshot, 'contributions' | 'contributionComplete' | 'securityPnl'>;
 export type PortfolioSettingsLog = Pick<PortfolioSnapshot, 'logs'>;
@@ -59,7 +60,7 @@ export function parsePortfolioDetailQuery(params:URLSearchParams):PortfolioDetai
 }
 export function portfolioDetail(s:PortfolioSnapshot,query:PortfolioDetailQuery):PortfolioCalendar|PortfolioTrades|PortfolioAttribution|PortfolioSettingsLog|TradeStatsResult {
     if(query.view==='trade-stats')return buildTradeStats(s,query);
-    if(query.view==='calendar')return {days:s.days.filter(d=>d.date.startsWith(query.month))};
+    if(query.view==='calendar'){const days=s.days.filter(d=>d.date.startsWith(query.month));const monthPeriod=matchingMonthPeriod(query.month,days,s.reportPeriods??[]);return monthPeriod?{days,monthPeriod}:{days};}
     if(query.view==='attribution')return {contributions:s.contributions,contributionComplete:s.contributionComplete,securityPnl:s.securityPnl};
     if(query.view==='settings')return {logs:s.logs};
     const filtered=s.trades.filter(t=>(!query.date||t.date===query.date)&&(!query.q||t.symbol.includes(query.q)||t.underlying.includes(query.q)));
