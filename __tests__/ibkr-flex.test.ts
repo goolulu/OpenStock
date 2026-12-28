@@ -44,6 +44,27 @@ describe('IBKR Flex parser and calculations',()=>{
         expect(period.days.find(d=>d.date===iso)?.attribution).toBeUndefined();
         expect(deriveDailyResults(period.days).at(-1)?.pnl).toBeNull();
     });
+    it('reconstructs dated cash-only transfers when the full official period reconciles',()=>{
+        const transfer='<Transfer assetCategory="CASH" currency="SGD" fxRateToBase="0.75371" reportDate="20261222" type="INTERNAL" direction="IN" quantity="0" positionAmount="0" cashTransfer="30"/>';
+        const report=xml().replace('fromDate="20261223"','fromDate="20261221"')
+            .replace('depositsWithdrawals="400"','depositsWithdrawals="422.6113"')
+            .replace('<EquitySummaryInBase>','<EquitySummaryInBase><EquitySummaryByReportDateInBase reportDate="20261221" total="10000"/><EquitySummaryByReportDateInBase reportDate="20261222" total="10022.6113"/>')
+            .replace('<Transfers/>','<Transfers>'+transfer+'</Transfers>');
+        const days=deriveDailyResults(parseFlexReport(report,'activity').days);
+        expect(days[0].externalFlow).toBe(0);expect(days[1].externalFlow).toBeCloseTo(22.6113);
+        expect(days[1].pnl).toBe(0);expect(days[2].externalFlow).toBe(400);
+        // Never assign zero to unreconciled, duplicated or non-cash transfer periods.
+        for(const bad of [
+            report.replace('depositsWithdrawals="422.6113"','depositsWithdrawals="400"'),
+            report.replace('assetCategory="CASH"','assetCategory="STK"'),
+            report.replace('quantity="0" positionAmount="0"','quantity="1" positionAmount="100"'),
+            report.replace('fxRateToBase="0.75371"','fxRateToBase=""'),
+            report.replace('reportDate="20261222" type="INTERNAL"','reportDate="20261220" type="INTERNAL"'),
+            report.replace(transfer,transfer+transfer),
+        ])expect(parseFlexReport(bad,'activity').days.every(d=>d.externalFlow==null)).toBe(true);
+        const withdrawal=report.replace('direction="IN"','direction="OUT"').replace('depositsWithdrawals="422.6113"','depositsWithdrawals="377.3887"');
+        expect(parseFlexReport(withdrawal,'activity').days[1].externalFlow).toBeCloseTo(-22.6113);
+    });
     it('rejects DTD, non-XML, missing NAV and multiple accounts',()=>{
         expect(()=>parseFlexReport('<!DOCTYPE a [<!ENTITY x "bad">]><a/>','activity')).toThrow('invalid_xml');
         expect(()=>parseFlexReport('CSV,not XML','activity')).toThrow('invalid_xml');

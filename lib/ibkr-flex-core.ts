@@ -195,6 +195,23 @@ function parseActions(root:XmlNode,fallback:string):FlexDay['actions'] {
         date:rowDate(n.attrs,fallback),type:str(n.attrs,'type','actionType','code'),symbol:str(n.attrs,'symbol').toUpperCase(),quantity:num(n.attrs,'quantity'),amount:num(n.attrs,'proceeds','amount','marketValue'),
     }));
 }
+// IBKR reports some cash-only account transfers in Transfers rather than CashTransactions.
+// Only accept fully dated cash records with explicit direction, positive FX and zero securities
+// quantity/value; the period's official Change in NAV must independently reconcile before use.
+function datedCashTransfers(rows:XmlNode[],base:string,from:string,to:string):Map<string,number>|null {
+    const result=new Map<string,number>();
+    for(const {attrs:a} of rows){
+        const date=dateFrom(a,'reportDate','date','dateTime'), direction=str(a,'direction').toUpperCase();
+        const currency=currencyCode(str(a,'currency')), fx=num(a,'fxRateToBase')??(currency===base?1:null);
+        const cash=num(a,'cashTransfer');
+        if(str(a,'assetCategory').toUpperCase()!=='CASH'||!date||date<from||date>to||!currency||
+            fx===null||fx<=0||cash===null||!['IN','OUT'].includes(direction)||
+            (direction==='IN'&&cash<0)||num(a,'quantity')!==0||num(a,'positionAmount')!==0)return null;
+        const signed=(direction==='IN'?1:-1)*Math.abs(cash)*fx;
+        result.set(date,(result.get(date)??0)+signed);
+    }
+    return result;
+}
 function changeNavFlow(a:Attr):Money {
     const cash=num(a,'depositsWithdrawals','depositsAndWithdrawals');
     if(cash===null)return null;
@@ -278,10 +295,16 @@ export function parseFlexReport(xml:string,kind:FlexKind,knownCurrency?:string):
         const observedCashFlow=cash!==undefined?sumNullable(cash.filter(c=>depositType(c.type)).map(c=>c.baseAmount)):null;
         const periodCashReconciles=brokerPeriodFlow!==null&&observedCashFlow!==null&&Math.abs(brokerPeriodFlow-observedCashFlow)<0.02
             &&(num(periodChange??{},'assetTransfers')??0)===0&&(num(periodChange??{},'internalCashTransfers')??0)===0;
-        if(!daily&&cash!==undefined&&!transferRows.length&&(transferSection||periodCashReconciles)){
+        const cashTransfers=transferRows.length?datedCashTransfers(transferRows,currency,from,to):null;
+        const cashTransfersReconcile=cashTransfers!==null&&brokerPeriodFlow!==null&&observedCashFlow!==null&&
+            num(periodChange??{},'assetTransfers')===0&&
+            Math.abs(brokerPeriodFlow-observedCashFlow-[...cashTransfers.values()].reduce((a,b)=>a+b,0))<0.02&&
+            [...cashTransfers.keys(),...cashByDate.keys()].every(date=>date>=from&&date<=to&&days.get(date)?.nav!=null);
+        if(!daily&&cash!==undefined&&(!transferRows.length&&(transferSection||periodCashReconciles)||cashTransfersReconcile)){
             for(const d of days.values())if(d.date>=from&&d.date<=to&&d.nav!==undefined){
                 d.cashTransactions??=[];
-                d.externalFlow??=sumNullable((cashByDate.get(d.date)??[]).filter(c=>depositType(c.type)).map(c=>c.baseAmount));
+                const cashFlow=sumNullable((cashByDate.get(d.date)??[]).filter(c=>depositType(c.type)).map(c=>c.baseAmount));
+                d.externalFlow??=cashFlow===null?null:cashFlow+(cashTransfersReconcile?cashTransfers!.get(d.date)??0:0);
             }
         }
         if(daily){
