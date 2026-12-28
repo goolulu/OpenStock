@@ -17,7 +17,6 @@ export function createResearchJobs(db:Db,now=()=>new Date()){
  async function latest(owner:string,id:string){await ready();await expire(owner);const j=await jobs.findOne({owner,researchId:id},{sort:{createdAt:-1}});return j?view(j):null;}
  async function list(owner:string){await ready();await expire(owner);return (await jobs.find({owner},{projection:{lease:0,'discovery.evidence':0,'discovery.unverifiedSources':0}}).sort({createdAt:-1}).limit(50).toArray()).map(j=>({...view(j),chapters:{},completed:RESEARCH_SECTIONS.filter(k=>!!j.chapters[k]).length}));}
  async function start(owner:string,row:ResearchRecord){await ready();await expire(owner);const prior=await jobs.findOne({owner,active:true});if(prior){if(prior.researchId===row.id&&prior.revision===row.revision)return view(prior);throw new ResearchError('research_busy',409);}
-  if(await jobs.countDocuments({owner,researchId:row.id})>=40)throw new ResearchError('job_history_limit',409);
   const at=now().toISOString(),j:Job={owner,id:randomUUID(),researchId:row.id,symbol:row.symbol,revision:row.revision,asOf:at.slice(0,10),status:'queued',active:true,createdAt:at,updatedAt:at,attempt:1,chapters:{},models:{},workflowVersion:3};
   try{await jobs.insertOne(j);return view(j);}catch(e){if((e as {code?:number}).code===11000)throw new ResearchError('research_busy',409);throw e;}
  }

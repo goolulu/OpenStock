@@ -566,6 +566,7 @@
     "risk": "Risk",
     "review": "Review",
     "research": "Research",
+    "monitoring": "Monitoring",
     "homeAria": "OpenStock dashboard",
     "searchStocks": "Search stocks",
     "overview": "Overview",
@@ -592,6 +593,7 @@
       "risk": "Risk",
       "review": "Review",
       "research": "Research",
+      "monitoring": "Monitoring",
       "overview": "Overview",
       "watchlist": "Watchlist",
       "profile": "Profile"

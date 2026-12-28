@@ -2,7 +2,7 @@ import {beforeEach,it,expect,vi} from 'vitest';
 import {NextRequest} from 'next/server';
 const mocks=vi.hoisted(()=>({session:vi.fn(),list:vi.fn(),read:vi.fn(),create:vi.fn(),latest:vi.fn(),start:vi.fn(),history:vi.fn()}));
 vi.mock('@/lib/better-auth/auth',()=>({readAuthoritativeSession:mocks.session}));
-vi.mock('@/lib/rate-limit',()=>({isRateLimited:async()=>false}));
+vi.mock('@/lib/rate-limit',()=>({isRateLimited:async(_key:string,_limit:number,window:number)=>window>60}));
 vi.mock('@/database/mongoose',()=>({connectToDatabase:async()=>({connection:{db:{}}})}));
 vi.mock('@/lib/services/trade-reviews',()=>({getReviewService:async()=>mocks,ReviewError:class extends Error{}}));
 vi.mock('@/lib/services/trade-review-jobs',()=>({createReviewJobs:()=>mocks}));

@@ -5,6 +5,7 @@ import {codexSettings} from '../lib/services/decision-codex';
 import {createCommitteeWorker} from '../lib/services/decision-committee-worker';
 import {createReviewWorker} from '../lib/services/trade-review-jobs';
 import {createResearchWorker} from '../lib/services/research-jobs';
+import {createMonitoringWorker} from '../lib/services/investment-monitoring';
 import {createChartAiWorker} from '../lib/services/chart-ai-jobs';
 
 const controller=new AbortController();
@@ -18,6 +19,7 @@ try{
     const worker=client?createCommitteeWorker(client.db(),config):undefined;
     const chartWorker=client?createChartAiWorker(client.db(),config):undefined;
     const researchWorker=client?createResearchWorker(client.db(),config):undefined;
+    const monitorWorker=client?createMonitoringWorker(client.db(),config):undefined;
     const reviewWorker=client?createReviewWorker(client.db(),config):undefined;
     await writeFile(ready,String(Date.now()));
     timer=setInterval(()=>void writeFile(ready,String(Date.now())).catch(()=>controller.abort()),10000);
@@ -29,5 +31,5 @@ try{
             await delay(2000,undefined,{signal:controller.signal}).catch(()=>{});
         }
     }
-    await Promise.all([loop('Decision',worker),loop('Chart AI',chartWorker),loop('Trade review',reviewWorker),loop('Investment research',researchWorker)]);
+    await Promise.all([loop('Decision',worker),loop('Chart AI',chartWorker),loop('Trade review',reviewWorker),loop('Investment research',researchWorker),loop('Investment monitoring',monitorWorker)]);
 }finally{if(timer)clearInterval(timer);await client?.close();}
