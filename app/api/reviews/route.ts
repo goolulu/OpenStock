@@ -45,7 +45,6 @@ export async function POST(r:NextRequest){
  if(x.action==='link')return json(await svc.link(user.id,x.id,x.revision,x.keys,x.closedConfirmed));
  if(x.action==='remove')return json(await svc.remove(user.id,x.id,x.revision));
  if(codexSettings()?.owner!==user.id)return json({error:'ai_unavailable'},409);
- if(await isRateLimited('reviews-ai:'+user.id,8,86400))return json({error:'ai_daily_limit'},429);
  const {group,metrics}=await svc.read(user.id,x.id);if(group.revision!==x.revision)throw new ReviewError('revision_conflict',409);
  if(metrics.status==='needs-verification')throw new ReviewError('execution_unavailable',409);
  const first=[...group.fills].sort((a,b)=>a.date.localeCompare(b.date))[0],approval=group.approval?.draft;
