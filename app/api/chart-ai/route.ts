@@ -44,7 +44,7 @@ export async function POST(r:NextRequest){
         const {symbol,timeframe,action}=parsed.data,s={symbol,timeframe},svc=await service();
         if(action==='generate'){
             const latest=await svc.latest(owner,s);if(latest?.status==='queued'||latest?.status==='running')return json(latest,202);
-            if(await isRateLimited('chart-ai-generate:'+owner,8,86400))return json({error:'chart_daily_limit'},429);
+            // Codex subscription controls model quota; only the short request limiter and active-job lock remain.
             const data=await getCandles({...s,limit:120});let snapshot;
             try{snapshot=checkedSnapshot(s,data.source,data.currency,data.bars);}catch{throw new ChartAiError('chart_data_invalid');}
             return json(await svc.start(owner,snapshot),202);

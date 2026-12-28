@@ -1,9 +1,9 @@
 import {beforeEach,describe,expect,it,vi} from 'vitest';
 import {NextRequest} from 'next/server';
-const mocks=vi.hoisted(()=>({session:vi.fn(),getCandles:vi.fn(),validateAnchors:vi.fn(),latest:vi.fn(),history:vi.fn(),start:vi.fn(),read:vi.fn(),saved:vi.fn(),pattern:vi.fn(),signal:vi.fn()}));
+const mocks=vi.hoisted(()=>({session:vi.fn(),rate:vi.fn(),getCandles:vi.fn(),validateAnchors:vi.fn(),latest:vi.fn(),history:vi.fn(),start:vi.fn(),read:vi.fn(),saved:vi.fn(),pattern:vi.fn(),signal:vi.fn()}));
 vi.mock('server-only',()=>({}));
 vi.mock('@/lib/better-auth/auth',()=>({readAuthoritativeSession:mocks.session}));
-vi.mock('@/lib/rate-limit',()=>({isRateLimited:async()=>false}));
+vi.mock('@/lib/rate-limit',()=>({isRateLimited:mocks.rate}));
 vi.mock('@/database/mongoose',()=>({connectToDatabase:async()=>({connection:{db:{}}})}));
 vi.mock('@/lib/services/decision-codex',()=>({codexSettings:()=>({owner:'owner'})}));
 vi.mock('@/lib/services/chart-ai-jobs',async original=>({...await original<typeof import('@/lib/services/chart-ai-jobs')>(),createChartAiJobs:()=>mocks}));
@@ -15,7 +15,7 @@ const bars=Array.from({length:24},(_,i)=>({time:`2026-01-${String(i+1).padStart(
 const data={source:'FMP',currency:'USD',bars},selection={symbol:'V',timeframe:'1d'},id='3fd1e075-bad7-468c-a5ae-05acb91db965';
 const result={summary:'Summary',pattern:{label:'Trend',note:'Note',drawings:[{type:'candle_range',startTime:bars[0].time,endTime:bars[23].time}]},signal:{direction:'BUY',rationale:'Only if breakout',entryPrice:130,stopLoss:120,takeProfit:145}};
 const request=(body?:unknown,headers:Record<string,string>={})=>new NextRequest('https://openstock.test/api/chart-ai?symbol=V&timeframe=1d',{method:body===undefined?'GET':'POST',headers:{'Content-Type':'application/json',Origin:'https://openstock.test',...headers},...(body===undefined?{}:{body:JSON.stringify(body)})});
-beforeEach(()=>{vi.clearAllMocks();mocks.session.mockResolvedValue({user:{id:'owner'}});mocks.getCandles.mockResolvedValue(data);mocks.latest.mockResolvedValue(null);mocks.history.mockResolvedValue({versions:[],nextCursor:null});mocks.start.mockResolvedValue({id,status:'queued'});mocks.read.mockResolvedValue({snapshot:{...selection,...data,capturedAt:'2026-02-01T00:00:00.000Z'},result});mocks.pattern.mockResolvedValue({pattern:{id:'pattern'}});mocks.signal.mockResolvedValue({signal:{id:'signal'}});});
+beforeEach(()=>{vi.clearAllMocks();mocks.rate.mockResolvedValue(false);mocks.session.mockResolvedValue({user:{id:'owner'}});mocks.getCandles.mockResolvedValue(data);mocks.latest.mockResolvedValue(null);mocks.history.mockResolvedValue({versions:[],nextCursor:null});mocks.start.mockResolvedValue({id,status:'queued'});mocks.read.mockResolvedValue({snapshot:{...selection,...data,capturedAt:'2026-02-01T00:00:00.000Z'},result});mocks.pattern.mockResolvedValue({pattern:{id:'pattern'}});mocks.signal.mockResolvedValue({signal:{id:'signal'}});});
 describe('chart AI web entry',()=>{
  it('authenticated owner only, rejects external origins and supplied candles',async()=>{
     mocks.session.mockResolvedValueOnce(null);expect((await GET(request())).status).toBe(401);
@@ -41,6 +41,19 @@ describe('chart AI web entry',()=>{
     expect(mocks.signal).not.toHaveBeenCalled();
     expect((await POST(request({...selection,jobId:id,action:'save-signal'}))).status).toBe(200);
     expect(mocks.signal).toHaveBeenCalledWith('owner',expect.objectContaining({barTime:bars[23].time,entryPrice:130,idempotencyKey:'chart-ai-signal-'+id}));
+ });
+ it('does not enforce an application daily quota, while retaining request throttling and queued job reuse',async()=>{
+    // Simulate the old daily counter already exhausted, and verify it is never consulted.
+    mocks.rate.mockImplementation(async(key:string)=>key.startsWith('chart-ai-generate:'));
+    for(let n=0;n<12;n++)expect((await POST(request({...selection,action:'generate'}))).status).toBe(202);
+    expect(mocks.start).toHaveBeenCalledTimes(12);
+    expect(mocks.rate.mock.calls.every(([key,max,seconds])=>key==='chart-ai-write:owner'&&max===20&&seconds===60)).toBe(true);
+    mocks.latest.mockResolvedValueOnce({id,status:'running'});
+    expect((await POST(request({...selection,action:'generate'}))).status).toBe(202);
+    expect(mocks.start).toHaveBeenCalledTimes(12);
+    mocks.rate.mockResolvedValueOnce(true);
+    const throttled=await POST(request({...selection,action:'generate'}));
+    expect(throttled.status).toBe(429);expect(await throttled.json()).toEqual({error:'rate_limited'});
  });
  it('rejects stale new candle and unsupported frame',async()=>{
     mocks.getCandles.mockResolvedValueOnce({...data,bars:[{...bars[23],time:'2026-01-25'}]});expect((await POST(request({...selection,jobId:id,action:'save-signal'}))).status).toBe(409);
