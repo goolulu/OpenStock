@@ -262,7 +262,11 @@ function Calendar({summaryDays,currency,onTrades,onSync,onMonthSync,busy,context
     const selected=chosen&&chosen.startsWith(month)?chosen:monthDays.at(-1)?.date;
     const selectedDay=monthDays.find(d=>d.date===selected);const [display,setDisplay]=useState<'amount'|'return'>('amount');
     const map=new Map(monthDays.map(d=>[d.date,d]));const totals=dailyTotals(monthDays);
-    const monthStart=month+"-01",monthEnd=addDays(shiftMonth(month,1)+"-01",-1),fetchEnd=monthEnd<today?monthEnd:(monthDays.at(-1)?.date??addDays(today,-1));
+    const monthStart=month+"-01",monthEnd=addDays(shiftMonth(month,1)+"-01",-1);
+    // Flex rejects a reporting range ending on a weekend. Historical months still
+    // request through the final weekday, rather than silently stopping at stale cached data.
+    let fetchEnd=monthEnd<today?monthEnd:(monthDays.at(-1)?.date??addDays(today,-1));
+    while([0,6].includes(new Date(fetchEnd+'T00:00:00Z').getUTCDay()))fetchEnd=addDays(fetchEnd,-1);
     return <>
       <div className="grid grid-cols-2 gap-3">
         <KPI label="Monthly P&L" value={flexMoney(totals.pnl,currency,true)} color={tone(totals.pnl)} hint={totals.complete?'Confirmed report dates':'Available data only'}/>
@@ -272,7 +276,7 @@ function Calendar({summaryDays,currency,onTrades,onSync,onMonthSync,busy,context
         <KPI label="Worst day" value={flexMoney(totals.worst?.pnl,currency,true)} color="text-down" hint={totals.worst?.date}/>
       </div>
       <div className="rounded-lg border border-line bg-brand-soft/30 p-3 text-xs text-muted-foreground">Daily P&L = ending NAV − starting NAV − external cash flow. Deposits and withdrawals are not gains. Dates follow IBKR reporting, not browser time.</div>
-      <div className="grid gap-3 xl:grid-cols-[minmax(0,1fr)_minmax(290px,360px)]">
+      <div className="min-w-0" data-calendar-main>
         <Panel title={<span className="flex flex-wrap items-center gap-1.5">Daily P&L · <CalendarMonthInput key={month} month={month} onSelect={next=>{setMonth(next);setChosen(undefined);}}/></span>} sub="Select a day to inspect P&L attribution and trades." action={<div className="flex flex-wrap gap-1 items-center"><button className="icon-btn" aria-label="Previous month" onClick={()=>setMonth(shiftMonth(month,-1))}><ChevronLeft/></button><button className="btn btn-ghost px-2 text-xs" onClick={()=>{setMonth(last.slice(0,7));setChosen(undefined);}}>Latest</button><button className="icon-btn" aria-label="Next month" disabled={month>=today.slice(0,7)} onClick={()=>setMonth(shiftMonth(month,1))}><ChevronRight/></button><button className="btn btn-ghost px-2 text-xs" onClick={()=>setDisplay(v=>v==='amount'?'return':'amount')}>{display==='amount'?'Amount':'Return'}</button></div>}>
           <div className="overflow-x-auto"><div className="min-w-[620px] grid grid-cols-[repeat(7,minmax(0,1fr))_minmax(72px,0.75fr)] gap-1.5">
             {['Mon','Tue','Wed','Thu','Fri','Sat','Sun','Week'].map(d=><span key={d} className="text-xs text-center text-faint py-1">{d}</span>)}
@@ -290,14 +294,19 @@ function Calendar({summaryDays,currency,onTrades,onSync,onMonthSync,busy,context
             })}
           </div></div><p className="mt-3 text-xs text-faint">Green/red = reported profit/loss; missing or unreconciled dates are not zero. Week/month amounts include confirmed days only.</p>
         </Panel>
-        <div className="space-y-3"><Panel title={selected??'Select a report date'} sub="Daily account reconciliation">
-          {selectedDay?<><div className="pb-3 border-b border-line"><p className="text-xs text-faint">Net P&L</p><strong className={cn('num text-3xl',tone(selectedDay.pnl))}>{flexMoney(selectedDay.pnl,currency,true)}</strong><p className={cn('text-xs',tone(selectedDay.dailyReturn))}>{percent(selectedDay.dailyReturn===null?null:selectedDay.dailyReturn*100)}</p></div>
-            {[['Starting NAV',selectedDay.startingNav],['Ending NAV',selectedDay.nav],['External flow',selectedDay.externalFlow]].map(([label,value])=><div key={String(label)} className="flex justify-between border-b border-line py-3 text-sm"><span className="text-faint">{label}</span><span className="num">{flexMoney(value as number|null,currency)}</span></div>)}
-            {!!selectedDay.cashBreakdown?.length&&<div className="mt-3"><h3 className="text-xs font-semibold mb-1">Cash & fee components</h3><p className="text-[10px] text-faint">Included in account P&L; may also be included in MTM attribution.</p>{selectedDay.cashBreakdown.filter(c=>c.amount!==0).map(c=><div key={c.label} className="flex justify-between py-1 text-xs"><span className="text-faint">{c.label}</span><span className={cn('num',tone(c.amount))}>{flexMoney(c.amount,currency,true)}</span></div>)}</div>}
-            <button onClick={()=>onTrades(selectedDay.date)} className="btn btn-ghost mt-3 w-full text-brand-ink">View trades for this date →</button>
-          </>:<p className="text-sm text-faint py-4">No confirmed daily data on this date.</p>}
-          {selected&&onSync&&selected<=today&&<button className="btn btn-ghost mt-2 w-full text-brand-ink" disabled={busy} onClick={()=>onSync(selected)}>Fetch this report date</button>}
-        </Panel>{selected&&<>{detail.data?<PnlSourceCard title={'Daily P&L sources · '+selected} sources={pnlSources(selectedDay?[selectedDay]:[])} currency={currency}/>:<Panel title="Daily P&L sources"><DetailNotice error={detail.error} retry={detail.retry}/></Panel>}</>}{detail.data?<PnlSourceCard title={'Monthly P&L sources · '+month} sources={pnlSources(monthDays,detail.data.monthPeriod)} currency={currency} action={onMonthSync&&monthStart<=fetchEnd?<button className="btn btn-ghost text-xs text-brand-ink" disabled={busy} onClick={()=>onMonthSync(monthStart,fetchEnd)}>Fetch month report</button>:undefined}/>:<Panel title="Monthly P&L sources"><DetailNotice error={detail.error} retry={detail.retry}/></Panel>}</div>
+      </div>
+      <div data-calendar-reconciliation><Panel title={selected??'Select a report date'} sub="Daily account reconciliation" action={<div className="flex flex-wrap gap-2">
+        {selectedDay&&<button onClick={()=>onTrades(selectedDay.date)} className="btn btn-ghost text-brand-ink">View trades for this date →</button>}
+        {selected&&onSync&&selected<=today&&<button className="btn btn-ghost text-brand-ink" disabled={busy} onClick={()=>onSync(selected)}>Fetch this report date</button>}
+      </div>}>
+        {selectedDay?<div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+          <div className="rounded-md border border-line bg-frame p-3"><p className="text-xs text-faint">Net P&L</p><strong className={cn('num text-xl',tone(selectedDay.pnl))}>{flexMoney(selectedDay.pnl,currency,true)}</strong><p className={cn('text-xs',tone(selectedDay.dailyReturn))}>{percent(selectedDay.dailyReturn===null?null:selectedDay.dailyReturn*100)}</p></div>
+          {[['Starting NAV',selectedDay.startingNav],['Ending NAV',selectedDay.nav],['External flow',selectedDay.externalFlow]].map(([label,value])=><div key={String(label)} className="rounded-md border border-line bg-frame p-3"><p className="text-xs text-faint mb-1">{label}</p><strong className="num text-lg">{flexMoney(value as number|null,currency)}</strong></div>)}
+        </div>:<p className="text-sm text-faint py-4">No confirmed daily data on this date.</p>}
+      </Panel></div>
+      <div className="grid grid-cols-1 xl:grid-cols-2 gap-3 items-start" data-calendar-sources>
+        {selected&&<>{detail.data?<PnlSourceCard title={'Daily P&L sources · '+selected} sources={pnlSources(selectedDay?[selectedDay]:[])} currency={currency}/>:<Panel title="Daily P&L sources"><DetailNotice error={detail.error} retry={detail.retry}/></Panel>}</>}
+        {detail.data?<PnlSourceCard title={'Monthly P&L sources · '+month} sources={pnlSources(monthDays,detail.data.monthPeriod)} currency={currency} action={onMonthSync&&monthStart<=fetchEnd?<button className="btn btn-ghost text-xs text-brand-ink" disabled={busy} onClick={()=>onMonthSync(monthStart,fetchEnd)}>Fetch month report</button>:undefined}/>:<Panel title="Monthly P&L sources"><DetailNotice error={detail.error} retry={detail.retry}/></Panel>}
       </div>
     </>;
 }

@@ -42,13 +42,21 @@ describe('Portfolio UI and stock-detail extension',()=>{
         await screen.findByText('Daily P&L sources · 2026-12-23');
         await screen.findByText('Monthly P&L sources · 2026-12');
         expect(screen.getAllByText('Security MTM sources')).toHaveLength(2);
+        const calendar=document.querySelector('[data-calendar-main]')!;
+        const reconciliation=document.querySelector('[data-calendar-reconciliation]')!;
+        const sources=document.querySelector('[data-calendar-sources]')!;
+        expect(calendar.nextElementSibling).toBe(reconciliation);
+        expect(reconciliation.nextElementSibling).toBe(sources);
+        expect(sources.classList.contains('xl:grid-cols-2')).toBe(true);
+        expect(within(sources as HTMLElement).getByText('Daily P&L sources · 2026-12-23')).toBeTruthy();
+        expect(within(sources as HTMLElement).getByText('Monthly P&L sources · 2026-12')).toBeTruthy();
         const input=screen.getByRole('textbox',{name:'Calendar month'});
         fireEvent.change(input,{target:{value:'2026-10'}});
         fireEvent.keyDown(input,{key:'Enter'});
         await screen.findByText('Monthly P&L sources · 2026-10');
         const button=await screen.findByRole('button',{name:'Fetch month report'});
         fireEvent.click(button);
-        await waitFor(()=>expect(mockFetch.mock.calls.some(([,init])=>init?.method==='POST'&&JSON.parse(String(init.body)).from==='2026-10-01'&&JSON.parse(String(init.body)).to==='2026-10-31')).toBe(true));
+        await waitFor(()=>expect(mockFetch.mock.calls.some(([,init])=>init?.method==='POST'&&JSON.parse(String(init.body)).from==='2026-10-01'&&JSON.parse(String(init.body)).to==='2026-10-30')).toBe(true));
     });
     it('lays out the five KPI tiles two per row without inheriting bento column spans',async()=>{
         render(<PortfolioDashboard/>);
