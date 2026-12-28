@@ -2,7 +2,8 @@ import {beforeEach,it,expect,vi} from 'vitest';
 import {NextRequest} from 'next/server';
 const m=vi.hoisted(()=>({session:vi.fn(),list:vi.fn(),read:vi.fn(),create:vi.fn(),latest:vi.fn(),start:vi.fn(),expected:vi.fn(),version:vi.fn()}));
 vi.mock('@/lib/better-auth/auth',()=>({readAuthoritativeSession:m.session}));
-vi.mock('@/lib/rate-limit',()=>({isRateLimited:async()=>false}));
+const rate=vi.hoisted(()=>vi.fn(async(_key:string,_limit:number,_window:number)=>false));
+vi.mock('@/lib/rate-limit',()=>({isRateLimited:rate}));
 vi.mock('@/database/mongoose',()=>({connectToDatabase:async()=>({connection:{db:{}}})}));
 vi.mock('@/lib/services/investment-research',()=>({createResearchService:()=>m,ResearchError:class extends Error{}}));
 vi.mock('@/lib/services/research-jobs',()=>({createResearchJobs:()=>m}));
@@ -24,4 +25,10 @@ it('authoritative session, same origin, strict body, version read and async job 
  m.expected.mockResolvedValue({id,revision:2});m.start.mockResolvedValue({status:'queued'});
  expect((await POST(req({action:'generate',id,revision:2}))).status).toBe(202);
  expect(m.start).toHaveBeenCalledWith('a',{id,revision:2});
+});
+
+it('does not impose a Research daily quota; keeps short-period request throttling',async()=>{
+ const id='3fd1e075-bad7-468c-a5ae-05acb91db965';m.expected.mockResolvedValue({id,revision:2});m.start.mockResolvedValue({status:'queued'});
+ for(let i=0;i<6;i++)expect((await POST(req({action:'generate',id,revision:2}))).status).toBe(202);
+ expect(rate.mock.calls.every(([key,,window])=>key!=='research-ai:a'&&window===60)).toBe(true);
 });

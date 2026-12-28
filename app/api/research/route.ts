@@ -36,7 +36,6 @@ export async function POST(r:NextRequest){
  if(x.action==='cancel'){await svc.read(user.id,x.id);return json(await jobs.cancel(user.id,x.id,x.jobId));}
  if(x.action==='apply'){const row=await svc.expected(user.id,x.id,x.revision);return json(await svc.apply(user.id,x.id,x.revision,await jobs.proposal(user.id,row,x.jobId)));}
  if(!enabled(user.id))return json({error:'ai_unavailable'},409);
- if(await isRateLimited('research-ai:'+user.id,5,86400))return json({error:'ai_daily_limit'},429);
  if(x.action==='retry')return json(await jobs.retry(user.id,await svc.read(user.id,x.id),x.jobId),202);
  return json(await jobs.start(user.id,await svc.expected(user.id,x.id,x.revision)),202);
  }catch(e){return safe(e);}
