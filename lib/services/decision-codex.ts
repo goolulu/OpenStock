@@ -1,7 +1,7 @@
 import 'server-only';
 import {WebSocket} from 'undici';
 import {z} from 'zod';
-import {collectResearch,publicResearchSchema,researchPrompt,publicUrl,PUBLIC_RESEARCH_TIMEOUT_MS,type ResearchTrace} from '@/lib/decision-public-research';
+import {collectResearch,publicResearchSchema,researchPrompt,captureWebSearch,PUBLIC_RESEARCH_TIMEOUT_MS,type ResearchTrace} from '@/lib/decision-public-research';
 import {validateGeneratedDraft} from '@/lib/decision-generated-draft';
 import {COMMITTEE_SEAT_TIMEOUT_MS,COMMITTEE_ROLES,type CommitteePartial,type CommitteeRole,analystSchema,chairSchema,fullChairSchema,checkedOpinion,type CommitteeInput,type CommitteeResult} from '@/lib/decision-committee';
 
@@ -24,20 +24,14 @@ const closedConfig={mcp_servers:{},features:{plugins:false,apps:false,shell_tool
 // Each seat receives a new ephemeral thread; no other seat's conclusion until the chair sees them.
 export async function runCodexSeat<T>(config:Config,prompt:string,schema:z.ZodType<T>,timeout=COMMITTEE_SEAT_TIMEOUT_MS,signal?:AbortSignal,publicResearch=false,companyResearch=false):Promise<{value:T;model:string;trace?:ResearchTrace}>{
     const trace:ResearchTrace={webUrls:[],openedWebUrls:[],webCalls:0,mcpEvidence:[]};
-    const seenCalls=new Set<string>();
+    const seenCalls=new Set<string>(),webStarted=new Map<string,Record<string,unknown>>();
     const mcpEnabled=publicResearch&&!!config.researchMcpUrl;
     const allowedTools=companyResearch?['get_candles','get_company_research_data']:['get_candles'];
     const researchConfig=publicResearch?{...closedConfig,web_search:'live',mcp_servers:mcpEnabled?{openstock_public:{url:config.researchMcpUrl,bearer_token_env_var:'OPENSTOCK_RESEARCH_MCP_TOKEN',enabled_tools:allowedTools,startup_timeout_sec:15,tool_timeout_sec:30}}:{}}:closedConfig;
     function inspectItem(it:Rpc,completed:boolean){
         const type=String(it.type);
         if(type==='webSearch'&&publicResearch){
-            if(completed&&!seenCalls.has(String(it.id))){
-                seenCalls.add(String(it.id));trace.webCalls++;
-                const action=object(it.action);
-                if(action.type==='openPage'||action.type==='findInPage'){const url=publicUrl(action.url);if(url){if(!trace.webUrls.includes(url))trace.webUrls.push(url);if(!trace.openedWebUrls!.includes(url))trace.openedWebUrls!.push(url);}}
-                // Structured public search result links are also directly observed, not model-generated.
-                if(Array.isArray(it.results))for(const result of it.results){const url=publicUrl(object(result).url);if(url&&!trace.webUrls.includes(url))trace.webUrls.push(url);}
-            }
+            captureWebSearch(trace,it,completed,seenCalls,webStarted);
             return true;
         }
         if(type==='mcpToolCall'&&mcpEnabled&&it.server==='openstock_public'&&allowedTools.includes(String(it.tool))){

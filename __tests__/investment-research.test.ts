@@ -5,7 +5,7 @@ import {MongoMemoryServer} from 'mongodb-memory-server-core';
 import {createResearchService} from '@/lib/services/investment-research';
 import {createResearchJobs,createResearchWorker} from '@/lib/services/research-jobs';
 import {createDecisionService} from '@/lib/services/investment-decisions';
-import {checkedResearchChapter,researchChapterPrompt,collectDiscovery,researchDiscoveryPrompt,checkedResearchSynthesis,synthesisSchema} from '@/lib/research-ai';
+import {checkedResearchChapter,researchChapterPrompt,collectDiscovery,researchDiscoveryPrompt,checkedResearchSynthesis,synthesisSchema,shouldSupplementDiscovery,mergeDiscoveries} from '@/lib/research-ai';
 import {RESEARCH_SECTIONS,emptyResearch,researchMutationSchema} from '@/lib/investment-research';
 const now=()=>new Date('2026-12-28T06:00:00Z');
 const source={id:'W1',title:'Fictional annual filing',url:'https://example.com/annual',publishedOn:'2026-12-01',period:'FY26',finding:'Public fictional evidence'};
@@ -45,9 +45,9 @@ describe('research service and durable queue',()=>{
  const j=await jobs.start('alice',row);expect(j.status).toBe('queued');
  const seat=vi.fn().mockRejectedValueOnce(Error('codex_timeout'));
  const worker=createResearchWorker(db,config,seat as never,now);await worker.runNext();expect((await jobs.latest('alice',row.id))?.status).toBe('failed');
- await jobs.retry('alice',row,j.id);seat.mockReset();seat.mockResolvedValueOnce({value:discovered,model:'fixture',trace}).mockResolvedValueOnce({value:synth,model:'fixture'}).mockRejectedValueOnce(Error('codex_timeout'));
+ await jobs.retry('alice',row,j.id);seat.mockReset();seat.mockResolvedValueOnce({value:discovered,model:'fixture',trace}).mockResolvedValueOnce({value:discovered,model:'fixture',trace}).mockResolvedValueOnce({value:synth,model:'fixture'}).mockRejectedValueOnce(Error('codex_timeout'));
  await worker.runNext();const failed=await jobs.latest('alice',row.id);expect(failed?.chapters.business).toBeDefined();expect(failed?.chapters.moat).toBeUndefined();expect(failed?.discovery?.diagnostics.acceptedWeb).toBe(1);
- expect(seat.mock.calls[0][5]).toBe(true);expect(seat.mock.calls[1][5]).toBeUndefined();
+ expect(seat.mock.calls[0][5]).toBe(true);expect(seat.mock.calls[1][5]).toBe(true);expect(seat.mock.calls[2][5]).toBeUndefined();expect(failed?.discoverySupplemented).toBe(true);
  expect(seat.mock.calls[0][1]).not.toContain('Visa private notes');
  await jobs.retry('alice',row,j.id);seat.mockReset();seat.mockResolvedValue({value:synth,model:'fixture'});await worker.runNext();
  expect(seat).toHaveBeenCalledTimes(5);expect(seat.mock.calls.every((args:unknown[])=>typeof args[1]==='string'&&args[1].includes('V')&&!args[1].includes('Visa private notes')&&!args[1].includes('alice')&&args[5]===undefined)).toBe(true);
@@ -78,6 +78,7 @@ it('prevalidates sources before synthesis and retains independent grounded concl
  const undated={...discovered.sources[0],publishedOn:null};
  const company=(symbol:string)=>({id:'',label:'OpenStock MCP · get_company_research_data',date:'',detail:JSON.stringify({symbol,retrievedAt:now().toISOString(),profile:{company:symbol},financials:[],news:[]}),origin:'mcp' as const});
  const pool=collectDiscovery({...discovered,sources:[...discovered.sources,bad,future,undated]},{...trace,mcpEvidence:[company('MA'),company('V')]},'V','2026-12-28',now().toISOString(),'fixture');
+ expect(shouldSupplementDiscovery(pool)).toBe(true);expect(mergeDiscoveries(pool,pool).evidence).toHaveLength(3);
  expect(pool.diagnostics).toMatchObject({acceptedWeb:1,rejected:{unopened:1,future:1,undated:1},acceptedMcp:2});
  expect(pool.evidence.map(x=>[x.id,x.subject])).toEqual([['W1','V'],['M1','V'],['M2','MA']]);
  expect(researchDiscoveryPrompt('V','2026-12-28')).toContain('竞争对手');

@@ -7,7 +7,7 @@ export const publicResearchSchema=z.strictObject({
     gaps:z.array(z.string().min(1).max(300)).max(8)
 });
 export type PublicResearchAnswer=z.infer<typeof publicResearchSchema>;
-export type ResearchTrace={webUrls:string[];openedWebUrls?:string[];webCalls:number;mcpEvidence:Evidence[]};
+export type ResearchTrace={webUrls:string[];openedWebUrls?:string[];webCalls:number;mcpEvidence:Evidence[];webActionCounts?:Record<string,number>};
 export type PublicResearchSnapshot={status:'complete'|'partial'|'unavailable';searchedAt:string;webCalls:number;mcpCalls:number;gaps:string[]};
 export function publicUrl(value:unknown):string|null{
     if(typeof value!=='string'||value.length>800)return null;
@@ -50,4 +50,20 @@ export function collectResearch(answer:PublicResearchAnswer,trace:ResearchTrace,
     const evidence=[...sources,...trace.mcpEvidence.map((e,i)=>({...e,id:'R'+(i+1),origin:'mcp' as const,retrievedAt:searchedAt}))];
     const research:PublicResearchSnapshot={status:!evidence.length?'unavailable':gaps.length?'partial':'complete',searchedAt,webCalls:trace.webCalls,mcpCalls:trace.mcpEvidence.length,gaps:gaps.length?gaps:!evidence.length?['没有取得可核对的公开证据。']:[]};
     return {...input,evidence:[...input.evidence,...evidence],research};
+}
+
+// App Server may deliver a started/completed item and repeat it in the final
+// turn snapshot. Count each completed ID once, but keep richer URL metadata
+// from later representations. An open action is only accepted when its item
+// completes; search-result URLs alone are not evidence of an opened page.
+export function captureWebSearch(trace:ResearchTrace,item:Record<string,unknown>,completed:boolean,seen:Set<string>,started:Map<string,Record<string,unknown>>){
+ const id=typeof item.id==='string'&&item.id?item.id:null;if(!id)return;
+ const action=item.action&&typeof item.action==='object'&&!Array.isArray(item.action)?item.action as Record<string,unknown>:{};
+ if(!completed){if(action.type==='openPage'||action.type==='findInPage')started.set(id,action);return;}
+ const previous=started.get(id);const received=typeof action.type==='string'?action.type:typeof previous?.type==='string'?previous.type:'unknown';const kind=['search','openPage','findInPage','other'].includes(received)?received:'unknown';
+ if(!seen.has(id)){seen.add(id);trace.webCalls++;trace.webActionCounts??={};trace.webActionCounts[kind]=(trace.webActionCounts[kind]??0)+1;}
+ for(const candidate of [action,...(!action.type||action.type===previous?.type?[previous]:[])])if(candidate&&(candidate.type==='openPage'||candidate.type==='findInPage')){
+   const url=publicUrl(candidate.url);if(url){trace.openedWebUrls??=[];if(!trace.webUrls.includes(url))trace.webUrls.push(url);if(!trace.openedWebUrls.includes(url))trace.openedWebUrls.push(url);}
+ }
+ if(Array.isArray(item.results))for(const result of item.results){if(result&&typeof result==='object'){const url=publicUrl((result as Record<string,unknown>).url);if(url&&!trace.webUrls.includes(url))trace.webUrls.push(url);}}
 }
