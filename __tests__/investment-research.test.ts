@@ -5,12 +5,14 @@ import {MongoMemoryServer} from 'mongodb-memory-server-core';
 import {createResearchService} from '@/lib/services/investment-research';
 import {createResearchJobs,createResearchWorker} from '@/lib/services/research-jobs';
 import {createDecisionService} from '@/lib/services/investment-decisions';
-import {checkedResearchChapter,researchChapterPrompt} from '@/lib/research-ai';
+import {checkedResearchChapter,researchChapterPrompt,collectDiscovery,researchDiscoveryPrompt,checkedResearchSynthesis,synthesisSchema} from '@/lib/research-ai';
 import {RESEARCH_SECTIONS,emptyResearch,researchMutationSchema} from '@/lib/investment-research';
 const now=()=>new Date('2026-12-28T06:00:00Z');
 const source={id:'W1',title:'Fictional annual filing',url:'https://example.com/annual',publishedOn:'2026-12-01',period:'FY26',finding:'Public fictional evidence'};
 const result={summary:'Untrusted summary',claims:[{kind:'evidence',statement:'A supported claim',evidenceIds:['W1']}],sources:[source],gaps:[],checks:['Verify future filing']};
 const trace={openedWebUrls:[source.url],webUrls:[source.url],webCalls:1,mcpEvidence:[]};
+const discovered={questions:[{question:'Could a payment alternative erode pricing power?',why:'Competitive pressure'}],sources:[{title:source.title,url:source.url,publishedOn:source.publishedOn,period:source.period,finding:source.finding,subject:'V',topics:['business','moat','industry','financials','growth','risks']}],gaps:[]};
+const synth={summary:'Model summary',claims:[{kind:'evidence',statement:'A supported claim',evidenceIds:['W1']}],gaps:[],checks:['Verify future filing']};
 const config={owner:'alice',url:'ws://100.64.0.1:4500/',token:'a'.repeat(24),cwd:'/tmp',activeResearch:true};
 let mongo:MongoMemoryServer,client:MongoClient,db:Db;
 beforeAll(async()=>{mongo=await MongoMemoryServer.create();client=new MongoClient(mongo.getUri());await client.connect();db=client.db('research-test');},90000);
@@ -41,12 +43,14 @@ describe('research service and durable queue',()=>{
  it('sequentially checkpoints six themes and retries only unfinished chapters; proposal requires explicit apply',async()=>{
  const svc=createResearchService(db,now),jobs=createResearchJobs(db,now),row=await svc.create('alice','V','Visa private notes','Payments');
  const j=await jobs.start('alice',row);expect(j.status).toBe('queued');
- const seat=vi.fn(async()=>({value:result,model:'fixture',trace})).mockRejectedValueOnce(Error('codex_timeout'));
- const worker=createResearchWorker(db,config,seat as never);await worker.runNext();expect((await jobs.latest('alice',row.id))?.status).toBe('failed');
- await jobs.retry('alice',row,j.id);seat.mockReset();seat.mockResolvedValueOnce({value:result,model:'fixture',trace}).mockRejectedValueOnce(Error('codex_timeout'));
- await worker.runNext();const failed=await jobs.latest('alice',row.id);expect(failed?.chapters.business).toBeDefined();expect(failed?.chapters.moat).toBeUndefined();
- await jobs.retry('alice',row,j.id);seat.mockReset();seat.mockResolvedValue({value:result,model:'fixture',trace});await worker.runNext();
- expect(seat).toHaveBeenCalledTimes(5);expect(seat.mock.calls.every((args:unknown[])=>typeof args[1]==='string'&&args[1].includes('V')&&!args[1].includes('Visa private notes')&&!args[1].includes('alice'))).toBe(true);
+ const seat=vi.fn().mockRejectedValueOnce(Error('codex_timeout'));
+ const worker=createResearchWorker(db,config,seat as never,now);await worker.runNext();expect((await jobs.latest('alice',row.id))?.status).toBe('failed');
+ await jobs.retry('alice',row,j.id);seat.mockReset();seat.mockResolvedValueOnce({value:discovered,model:'fixture',trace}).mockResolvedValueOnce({value:synth,model:'fixture'}).mockRejectedValueOnce(Error('codex_timeout'));
+ await worker.runNext();const failed=await jobs.latest('alice',row.id);expect(failed?.chapters.business).toBeDefined();expect(failed?.chapters.moat).toBeUndefined();expect(failed?.discovery?.diagnostics.acceptedWeb).toBe(1);
+ expect(seat.mock.calls[0][5]).toBe(true);expect(seat.mock.calls[1][5]).toBeUndefined();
+ expect(seat.mock.calls[0][1]).not.toContain('Visa private notes');
+ await jobs.retry('alice',row,j.id);seat.mockReset();seat.mockResolvedValue({value:synth,model:'fixture'});await worker.runNext();
+ expect(seat).toHaveBeenCalledTimes(5);expect(seat.mock.calls.every((args:unknown[])=>typeof args[1]==='string'&&args[1].includes('V')&&!args[1].includes('Visa private notes')&&!args[1].includes('alice')&&args[5]===undefined)).toBe(true);
  const final=await jobs.latest('alice',row.id);expect(final?.status).toBe('complete');expect(Object.keys(final!.chapters)).toHaveLength(6);
  expect((await svc.read('alice',row.id)).draft.chapters.business.summary).toBe('');
  const applied=await svc.apply('alice',row.id,row.revision,await jobs.proposal('alice',row,j.id));
@@ -57,7 +61,7 @@ describe('research service and durable queue',()=>{
  const svc=createResearchService(db,now),jobs=createResearchJobs(db,now),a=await svc.create('alice','V','','');
  const j=await jobs.start('alice',a);await expect(jobs.cancel('bob',a.id,j.id)).rejects.toThrow('job_not_running');
  expect((await jobs.cancel('alice',a.id,j.id)).status).toBe('cancelled');
- expect(await createResearchWorker(db,config).runNext()).toBe(false);
+ expect(await createResearchWorker(db,config,undefined,now).runNext()).toBe(false);
  });
 });
 it('rejects invented/unopened/future URLs, preserves verified source distinctions and public-only query',()=>{
@@ -66,4 +70,21 @@ it('rejects invented/unopened/future URLs, preserves verified source distinction
  expect(researchChapterPrompt('V','2026-12-28','financials')).toContain('get_company_research_data');
  expect(researchMutationSchema.safeParse({action:'create',symbol:'V',company:'',industry:'',owner:'bob'}).success).toBe(false);
  expect(RESEARCH_SECTIONS).toHaveLength(6);
+});
+
+it('prevalidates sources before synthesis and retains independent grounded conclusions alongside unknowns',()=>{
+ const bad={...discovered.sources[0],url:'https://example.com/unopened'};
+ const future={...discovered.sources[0],publishedOn:'2027-01-01'};
+ const undated={...discovered.sources[0],publishedOn:null};
+ const company=(symbol:string)=>({id:'',label:'OpenStock MCP · get_company_research_data',date:'',detail:JSON.stringify({symbol,retrievedAt:now().toISOString(),profile:{company:symbol},financials:[],news:[]}),origin:'mcp' as const});
+ const pool=collectDiscovery({...discovered,sources:[...discovered.sources,bad,future,undated]},{...trace,mcpEvidence:[company('MA'),company('V')]},'V','2026-12-28',now().toISOString(),'fixture');
+ expect(pool.diagnostics).toMatchObject({acceptedWeb:1,rejected:{unopened:1,future:1,undated:1},acceptedMcp:2});
+ expect(pool.evidence.map(x=>[x.id,x.subject])).toEqual([['W1','V'],['M1','V'],['M2','MA']]);
+ expect(researchDiscoveryPrompt('V','2026-12-28')).toContain('竞争对手');
+ const output={...synth,claims:[{kind:'evidence',statement:'Verified standalone fact',evidenceIds:['W1']},{kind:'inference',statement:'Comparative hypothesis',evidenceIds:['M1','M2']},{kind:'evidence',statement:'Unverifiable',evidenceIds:[]}]};
+ const final=checkedResearchSynthesis(output,pool.evidence);
+ expect(final.claims.map(c=>c.kind)).toEqual(['evidence','inference','unknown']);
+ expect(final.summary).toContain('Verified standalone fact');expect(final.summary).toContain('【推断】Comparative hypothesis');
+ expect(final.summary).not.toContain('Unverifiable');
+ expect(synthesisSchema(pool.evidence).safeParse({...synth,claims:[{kind:'evidence',statement:'Bad reference',evidenceIds:['W99']}]}).success).toBe(false);
 });

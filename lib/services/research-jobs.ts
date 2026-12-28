@@ -1,7 +1,7 @@
 import {randomUUID} from 'node:crypto';
 import type {Db} from 'mongodb';
 import {RESEARCH_SECTIONS,type ResearchJobView,type ResearchDraft,type ResearchRecord} from '@/lib/investment-research';
-import {checkedResearchChapter,researchChapterPrompt,researchAiSchema} from '@/lib/research-ai';
+import {checkedResearchChapter,researchChapterPrompt,researchAiSchema,collectDiscovery,discoverySchema,researchDiscoveryPrompt,researchAnalysisEvidence,researchSynthesisPrompt,synthesisSchema,checkedResearchSynthesis,emptyResearchTrace} from '@/lib/research-ai';
 import {runCodexSeat,type codexSettings} from '@/lib/services/decision-codex';
 import {ResearchError,createResearchService} from './investment-research';
 type Config=NonNullable<ReturnType<typeof codexSettings>>;
@@ -13,10 +13,10 @@ export function createResearchJobs(db:Db,now=()=>new Date()){
  const ready=()=>indexed??=(Promise.all([jobs.createIndex({owner:1,active:1},{unique:true,partialFilterExpression:{active:true}}),jobs.createIndex({owner:1,researchId:1,createdAt:-1}),jobs.createIndex({owner:1,id:1},{unique:true})]).catch(e=>{indexed=undefined;throw e;}));
  const expire=async(owner:string)=>{const at=now();await jobs.updateMany({owner,active:true,status:'running',leaseUntil:{$lte:at}},{$set:{status:'failed',active:false,error:'worker_interrupted',updatedAt:at.toISOString()},$unset:{lease:'',leaseUntil:''}});await jobs.updateMany({owner,active:true,status:'queued',updatedAt:{$lte:new Date(at.getTime()-3600000).toISOString()}},{$set:{status:'failed',active:false,error:'queue_expired',updatedAt:at.toISOString()}});};
  async function latest(owner:string,id:string){await ready();await expire(owner);const j=await jobs.findOne({owner,researchId:id},{sort:{createdAt:-1}});return j?view(j):null;}
- async function list(owner:string){await ready();await expire(owner);return (await jobs.find({owner},{projection:{lease:0}}).sort({createdAt:-1}).limit(50).toArray()).map(j=>({...view(j),chapters:{},completed:RESEARCH_SECTIONS.filter(k=>!!j.chapters[k]).length}));}
+ async function list(owner:string){await ready();await expire(owner);return (await jobs.find({owner},{projection:{lease:0,'discovery.evidence':0}}).sort({createdAt:-1}).limit(50).toArray()).map(j=>({...view(j),chapters:{},completed:RESEARCH_SECTIONS.filter(k=>!!j.chapters[k]).length}));}
  async function start(owner:string,row:ResearchRecord){await ready();await expire(owner);const prior=await jobs.findOne({owner,active:true});if(prior){if(prior.researchId===row.id&&prior.revision===row.revision)return view(prior);throw new ResearchError('research_busy',409);}
   if(await jobs.countDocuments({owner,researchId:row.id})>=40)throw new ResearchError('job_history_limit',409);
-  const at=now().toISOString(),j:Job={owner,id:randomUUID(),researchId:row.id,symbol:row.symbol,revision:row.revision,asOf:at.slice(0,10),status:'queued',active:true,createdAt:at,updatedAt:at,attempt:1,chapters:{},models:{}};
+  const at=now().toISOString(),j:Job={owner,id:randomUUID(),researchId:row.id,symbol:row.symbol,revision:row.revision,asOf:at.slice(0,10),status:'queued',active:true,createdAt:at,updatedAt:at,attempt:1,chapters:{},models:{},workflowVersion:2};
   try{await jobs.insertOne(j);return view(j);}catch(e){if((e as {code?:number}).code===11000)throw new ResearchError('research_busy',409);throw e;}
  }
  async function retry(owner:string,row:ResearchRecord,id:string){await ready();await expire(owner);const old=await jobs.findOne({owner,id,researchId:row.id,revision:row.revision,status:'failed'});if(!old||old.attempt>=3)throw new ResearchError('retry_unavailable',409);try{const j=await jobs.findOneAndUpdate({owner,id,status:'failed',attempt:old.attempt},{$set:{active:true,status:'queued',updatedAt:now().toISOString(),attempt:old.attempt+1},$unset:{error:'',lease:'',leaseUntil:''}},{returnDocument:'after'});if(!j)throw new ResearchError('retry_unavailable',409);return view(j);}catch(e){if((e as {code?:number}).code===11000)throw new ResearchError('research_busy',409);throw e;}}
@@ -26,26 +26,49 @@ export function createResearchJobs(db:Db,now=()=>new Date()){
  }
  return {jobs,ready,expire,latest,list,start,retry,cancel,proposal};
 }
-export function createResearchWorker(db:Db,config:Config|null,seat=runCodexSeat){
- const svc=createResearchJobs(db),records=createResearchService(db);
+export function createResearchWorker(db:Db,config:Config|null,seat=runCodexSeat,now=()=>new Date()){
+ const svc=createResearchJobs(db,now),records=createResearchService(db,now);
  return {async runNext(signal?:AbortSignal){
    if(!config?.activeResearch||signal?.aborted)return false;await svc.ready();await svc.expire(config.owner);
-   const lease=randomUUID(),job=await svc.jobs.findOneAndUpdate({owner:config.owner,active:true,status:'queued'},{$set:{status:'running',lease,leaseUntil:new Date(Date.now()+LEASE),updatedAt:new Date().toISOString()}},{sort:{createdAt:1},returnDocument:'after'});
+   const lease=randomUUID(),job=await svc.jobs.findOneAndUpdate({owner:config.owner,active:true,status:'queued'},{$set:{status:'running',lease,leaseUntil:new Date(now().getTime()+LEASE),updatedAt:now().toISOString()}},{sort:{createdAt:1},returnDocument:'after'});
    if(!job)return false;
    const where={owner:config.owner,id:job.id,lease,status:'running' as const};
    const ctrl=new AbortController(),stop=()=>ctrl.abort();signal?.addEventListener('abort',stop,{once:true});if(signal?.aborted)stop();
-   const beat=setInterval(()=>{void svc.jobs.updateOne(where,{$set:{leaseUntil:new Date(Date.now()+LEASE)}}).then(r=>{if(!r.matchedCount)stop();}).catch(stop);},15000);
+   const beat=setInterval(()=>{void svc.jobs.updateOne(where,{$set:{leaseUntil:new Date(now().getTime()+LEASE)}}).then(r=>{if(!r.matchedCount)stop();}).catch(stop);},15000);
    try{
      const record=await records.read(config.owner,job.researchId);if(record.symbol!==job.symbol)throw Error('symbol_mismatch');
-     for(const key of RESEARCH_SECTIONS){if(job.chapters[key])continue;if(ctrl.signal.aborted)throw Error('run_interrupted');
-       const held=await svc.jobs.updateOne(where,{$set:{current:key,updatedAt:new Date().toISOString()}});if(!held.matchedCount)throw Error('run_interrupted');
-       const output=await seat(config,researchChapterPrompt(job.symbol,job.asOf,key),researchAiSchema,30*60000,ctrl.signal,true,true);
-       const chapter=checkedResearchChapter(output.value,output.trace??{webCalls:0,webUrls:[],mcpEvidence:[]},job.symbol,job.asOf,new Date().toISOString());
-       if(ctrl.signal.aborted)throw Error('run_interrupted');
-       const saved=await svc.jobs.updateOne(where,{$set:{['chapters.'+key]:chapter,['models.'+key]:output.model,updatedAt:new Date().toISOString()}});if(!saved.matchedCount)throw Error('run_interrupted');
+     let discovery=job.discovery;
+     if(job.workflowVersion===2&&!discovery){
+       const held=await svc.jobs.updateOne(where,{$set:{phase:'discovery',updatedAt:now().toISOString()},$unset:{current:''}});
+       if(!held.matchedCount||ctrl.signal.aborted)throw Error('run_interrupted');
+       // Autonomous exploratory agent is network/tool enabled but receives only public ticker/cutoff.
+       const found=await seat(config,researchDiscoveryPrompt(job.symbol,job.asOf),discoverySchema,35*60000,ctrl.signal,true,true);
+       discovery=collectDiscovery(found.value,found.trace??emptyResearchTrace(),job.symbol,job.asOf,now().toISOString(),found.model);
+       const saved=await svc.jobs.updateOne(where,{$set:{phase:'analysis',discovery,updatedAt:now().toISOString()}});
+       if(!saved.matchedCount||ctrl.signal.aborted)throw Error('run_interrupted');
      }
-     await svc.jobs.updateOne(where,{$set:{status:'complete',active:false,updatedAt:new Date().toISOString()},$unset:{lease:'',leaseUntil:'',current:''}});
-   }catch(e){const code=e instanceof Error?e.message:'';await svc.jobs.updateOne(where,{$set:{status:'failed',active:false,error:/^(codex_[a-z_]+|run_interrupted|symbol_mismatch)$/.test(code)?code:'research_failed',updatedAt:new Date().toISOString()},$unset:{lease:'',leaseUntil:''}});}
+     for(const key of RESEARCH_SECTIONS){if(job.chapters[key])continue;if(ctrl.signal.aborted)throw Error('run_interrupted');
+       const held=await svc.jobs.updateOne(where,{$set:{current:key,...(job.workflowVersion===2?{phase:'analysis'}:{}),updatedAt:now().toISOString()}});if(!held.matchedCount)throw Error('run_interrupted');
+       let chapter,model;
+       if(discovery&&job.workflowVersion===2){
+         const pool=researchAnalysisEvidence(discovery,key);
+         if(pool.length){
+           // Synthesis uses only verified IDs (schema-enforced). No tools, raw user notes, or private account context.
+           const output=await seat(config,researchSynthesisPrompt(job.symbol,job.asOf,key,discovery,pool),synthesisSchema(pool),20*60000,ctrl.signal);
+           chapter=checkedResearchSynthesis(output.value,pool,key,job.symbol);model=output.model;
+         }else{
+           chapter={summary:'证据不足：本次主动研究没有取得可核验的公开证据。',claims:[],evidence:[],gaps:[...discovery.gaps].slice(0,10),checks:discovery.questions.map(q=>q.question).slice(0,8)};model=discovery.model;
+         }
+       }else{
+         // Previously queued/failed v1 jobs retain their original workflow and checkpoints.
+         const output=await seat(config,researchChapterPrompt(job.symbol,job.asOf,key),researchAiSchema,30*60000,ctrl.signal,true,true);
+         chapter=checkedResearchChapter(output.value,output.trace??emptyResearchTrace(),job.symbol,job.asOf,now().toISOString());model=output.model;
+       }
+       if(ctrl.signal.aborted)throw Error('run_interrupted');
+       const saved=await svc.jobs.updateOne(where,{$set:{['chapters.'+key]:chapter,['models.'+key]:model,updatedAt:now().toISOString()}});if(!saved.matchedCount)throw Error('run_interrupted');
+     }
+     await svc.jobs.updateOne(where,{$set:{status:'complete',active:false,updatedAt:now().toISOString()},$unset:{lease:'',leaseUntil:'',current:''}});
+   }catch(e){const code=e instanceof Error?e.message:'';await svc.jobs.updateOne(where,{$set:{status:'failed',active:false,error:/^(codex_[a-z_]+|run_interrupted|symbol_mismatch)$/.test(code)?code:'research_failed',updatedAt:now().toISOString()},$unset:{lease:'',leaseUntil:''}});}
    finally{clearInterval(beat);signal?.removeEventListener('abort',stop);}return true;
  }};
 }

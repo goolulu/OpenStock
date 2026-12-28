@@ -98,7 +98,7 @@ export async function runCodexSeat<T>(config:Config,prompt:string,schema:z.ZodTy
         const items=Array.isArray(turn.items)?turn.items.map(object):[];
         if(items.some(i=>!inspectItem(i,true)))throw Error('codex_unexpected_tool');
         const final=items.filter(i=>i.type==='agentMessage'&&i.phase!=='commentary'&&typeof i.text==='string').at(-1)?.text??[...messages.values()].at(-1);
-        if(typeof final!=='string'||final.length>25000)throw Error('codex_invalid_response');
+        if(typeof final!=='string'||final.length>(companyResearch?45000:25000))throw Error('codex_invalid_response');
         let value:T;try{value=schema.parse(JSON.parse(final));}catch{throw Error('codex_invalid_response');}return {value,model:String(start.model??'unknown'),...(publicResearch?{trace}: {})};
     }catch(e){cancel();throw e;}finally{clearTimeout(timer);clearTimeout(connectionTimer);signal?.removeEventListener('abort',stop);closed=true;socket.close();}
 }
