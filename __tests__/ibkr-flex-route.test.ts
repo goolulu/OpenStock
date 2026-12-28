@@ -29,13 +29,27 @@ describe('private IBKR Flex endpoint contract',()=>{
     });
     it('returns owner-scoped on-demand trade statistics and skips benchmark calls',async()=>{
         mocks.snapshot.mockResolvedValue({currency:'USD',coverage:{from:'2026-12-23',to:'2026-12-23'},trades:[],tradesTruncated:false});
-        const r=await GET(new NextRequest('https://openstock.test/api/ibkr-flex?view=trade-stats&period=ALL'));
+        const r=await GET(new NextRequest('https://openstock.test/api/ibkr-flex?view=trade-stats&period=ALL&asset=all&symbol=&group=asset&mode=auto&detail=&page=0'));
         expect(r.status).toBe(200);
         expect(await r.json()).toMatchObject({mode:'executions',summary:{count:0,netPnl:null},breakdown:[]});
         expect(mocks.snapshot).toHaveBeenCalledWith('owner1');expect(mocks.benchmark).not.toHaveBeenCalled();
         expect((await GET(new NextRequest('https://openstock.test/api/ibkr-flex?view=trade-stats&mode=unknown'))).status).toBe(400);
         mocks.session.mockResolvedValue(null);
         expect((await GET(new NextRequest('https://openstock.test/api/ibkr-flex?view=trade-stats'))).status).toBe(401);
+    });
+    it('treats symbol as a filter only for Trade Stats and leaves stock detail routing unchanged',async()=>{
+        const trade=(symbol:string,pnl:number)=>({symbol,underlying:symbol,asset:'STK',side:'SELL',source:'activity',execID:symbol,tradeID:symbol,orderId:'order-'+symbol,date:'2026-12-23',time:'10:00:00',conid:symbol,openClose:'close',realizedBase:pnl});
+        mocks.snapshot.mockResolvedValue({currency:'USD',coverage:{from:'2026-12-23',to:'2026-12-23'},trades:[trade('AMAT',100),trade('V',-20)],tradesTruncated:false});
+        const r=await GET(new NextRequest('https://openstock.test/api/ibkr-flex?view=trade-stats&period=ALL&asset=all&symbol=amat&group=symbol&mode=auto&detail=AMAT&page=0'));
+        expect(r.status).toBe(200);
+        expect(await r.json()).toMatchObject({mode:'orders',summary:{count:1,netPnl:100},detail:{total:1,rows:[{symbol:'AMAT',pnl:100}]}});
+        expect(mocks.snapshot).toHaveBeenCalledWith('owner1');
+        expect(mocks.stock).not.toHaveBeenCalled();
+        expect(mocks.benchmark).not.toHaveBeenCalled();
+        expect((await GET(new NextRequest('https://openstock.test/api/ibkr-flex?view=overview&symbol=AMAT'))).status).toBe(400);
+        expect((await GET(new NextRequest('https://openstock.test/api/ibkr-flex?view=trade-stats&symbol=%00'))).status).toBe(400);
+        expect((await GET(new NextRequest('https://openstock.test/api/ibkr-flex?symbol=amat'))).status).toBe(200);
+        expect(mocks.stock).toHaveBeenCalledWith('owner1','AMAT');
     });
     it('returns only the allow-listed on-demand benchmark and preserves owner scope',async()=>{
         const series=[{date:'2026-12-23',adjustedClose:500}];

@@ -16,7 +16,7 @@ const errText:Record<string,string>={
     account_mismatch:'This report belongs to a different IBKR account or base currency. Existing history was preserved.',
     unsupported_account:'Use a Flex Query for exactly one account.', report_not_ready:'IBKR is still generating the report. Try again later.',
     upstream_error:'IBKR reporting service is temporarily unavailable.', busy:'A sync is already in progress or running too quickly. Try again shortly.',
-    invalid_range:'Enter a valid historical date range.', storage_unavailable:'Portfolio data is temporarily unavailable.', rate_limited:'Please wait before retrying.',
+    invalid_range:'Enter a valid historical date range.', invalid_view:'Invalid portfolio filters. Reload OpenStock and retry.', storage_unavailable:'Portfolio data is temporarily unavailable.', rate_limited:'Please wait before retrying.',
     not_connected:'Configure the Flex Web Service and query ID first.', forbidden:'Request rejected. Reload OpenStock and retry.',
 };
 import { flexMoney } from '@/lib/portfolio-format';

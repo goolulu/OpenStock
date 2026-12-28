@@ -39,13 +39,15 @@ export async function GET(request:NextRequest){
     try{
         if(await isRateLimited('ibkr-flex-read:'+user.id,60,60))return json({error:'rate_limited'},429);
         const params=request.nextUrl.searchParams,raw=params.get('symbol'),view=params.get('view');
-        if(raw!==null&&view!==null)return json({error:'invalid_view'},400);
+        // Trade Stats uses symbol as an optional filter, whereas the legacy stock detail endpoint
+        // uses symbol without a view. Reject ambiguous combinations for all other views.
+        if(raw!==null&&view!==null&&view!=='trade-stats')return json({error:'invalid_view'},400);
         const ticker=params.get('ticker');
         if(view==='benchmark'&&ticker!=='SPY'&&ticker!=='QQQ')return json({error:'invalid_view'},400);
         const detail=view!==null&&view!=='overview'&&view!=='benchmark'?parsePortfolioDetailQuery(params):null;
         if(view!==null&&view!=='overview'&&view!=='benchmark'&&!detail)return json({error:'invalid_view'},400);
         const svc=await getFlexService();
-        if(raw!==null){const symbol=normalizeSymbol(raw);if(!symbol)return json({error:'invalid_symbol'},400);return json(await svc.stock(user.id,symbol));}
+        if(raw!==null&&view===null){const symbol=normalizeSymbol(raw);if(!symbol)return json({error:'invalid_symbol'},400);return json(await svc.stock(user.id,symbol));}
         const snapshot=await svc.snapshot(user.id);
         if(detail)return json(portfolioDetail(snapshot,detail));
         if(view==='benchmark'&&(ticker==='SPY'||ticker==='QQQ'))return json({ticker,benchmark:await getPortfolioBenchmark(snapshot,ticker)??null});
