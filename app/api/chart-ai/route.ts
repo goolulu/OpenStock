@@ -1,3 +1,4 @@
+import {z} from 'zod';
 import {NextRequest,NextResponse} from 'next/server';
 import {readAuthoritativeSession} from '@/lib/better-auth/auth';
 import {isRateLimited} from '@/lib/rate-limit';
@@ -27,7 +28,11 @@ export async function GET(r:NextRequest){
     if(codexSettings()?.owner!==owner)return json({enabled:false,job:null});
     try{if(await isRateLimited('chart-ai-read:'+owner,90,60))return json({error:'rate_limited'},429);
         const parsed=chartAiSelection.safeParse({symbol:r.nextUrl.searchParams.get('symbol'),timeframe:r.nextUrl.searchParams.get('timeframe')});if(!parsed.success)return json({error:'invalid_request'},400);
-        return json({enabled:true,job:await (await service()).latest(owner,parsed.data)});
+        const history=r.nextUrl.searchParams.get('history'),before=r.nextUrl.searchParams.get('before');
+        if(history!==null&&history!=='1'||before!==null&&(history!=='1'||!z.uuid().safeParse(before).success))return json({error:'invalid_request'},400);
+        const svc=await service(),job=await svc.latest(owner,parsed.data);
+        if(history==='1')return json({enabled:true,job,...await svc.history(owner,parsed.data,before??undefined)});
+        return json({enabled:true,job});
     }catch(e){return safe(e);}
 }
 export async function POST(r:NextRequest){

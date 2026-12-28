@@ -94,6 +94,7 @@ export function createChartDrawingPrimitive(
     candles: Pick<ISeriesApi<'Candlestick'>, 'priceToCoordinate' | 'priceFormatter'>,
     drawings: readonly Drawing[],
     manual = false,
+    patternLabel?:string,
 ): ISeriesPrimitive & { setPreview: (preview: Preview) => void; drawingIndexAt: (point: Pixel, pane: PaneSize) => number; positionHandleAt:(point:Pixel)=>{index:number;handle:PositionHandle}|undefined; targetNote: (point: Pixel | undefined, pane: PaneSize, click?: boolean) => void } {
     const scale = chart.timeScale();
     const color = manual ? '#67dbc5' : '#baa0ff';
@@ -302,7 +303,15 @@ export function createChartDrawingPrimitive(
                 context.fillStyle = color;
                 context.lineWidth = 2;
                 for (const drawing of visibleDrawings()) {
-                    if (drawing.type === 'extended' || drawing.type === 'computed') {
+                    if(!manual&&patternLabel&&drawing.type==='price_zone'){
+                        const x=xAt(drawing.startTime),r=xAt(drawing.endTime),top=candles.priceToCoordinate(drawing.high),bottom=candles.priceToCoordinate(drawing.low);
+                        if(isCoordinate(x)&&isCoordinate(r)&&isCoordinate(top)&&isCoordinate(bottom)&&r>0&&x<mediaSize.width&&bottom>0&&top<mediaSize.height&&bottom-top>=8){
+                            { const label=patternLabel+' · '+candles.priceFormatter().format(drawing.low)+'–'+candles.priceFormatter().format(drawing.high);
+                                drawLabel(context,mediaSize,label,{x:Math.max(0,x),y:Math.max(0,top)+27}); }
+                        }
+                        continue;
+                    }
+                    if (drawing.type === 'extended'  || drawing.type === 'computed') {
                         paintMarks(context,mediaSize,extendedMarks(drawing,mediaSize));
                         if (manual && drawing!==preview.drawing) handlesFor(drawing)?.forEach(({x,y},i)=>{
                             context.save();

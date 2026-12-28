@@ -1,6 +1,6 @@
 import {beforeEach,describe,expect,it,vi} from 'vitest';
 import {NextRequest} from 'next/server';
-const mocks=vi.hoisted(()=>({session:vi.fn(),getCandles:vi.fn(),validateAnchors:vi.fn(),latest:vi.fn(),start:vi.fn(),read:vi.fn(),saved:vi.fn(),pattern:vi.fn(),signal:vi.fn()}));
+const mocks=vi.hoisted(()=>({session:vi.fn(),getCandles:vi.fn(),validateAnchors:vi.fn(),latest:vi.fn(),history:vi.fn(),start:vi.fn(),read:vi.fn(),saved:vi.fn(),pattern:vi.fn(),signal:vi.fn()}));
 vi.mock('server-only',()=>({}));
 vi.mock('@/lib/better-auth/auth',()=>({readAuthoritativeSession:mocks.session}));
 vi.mock('@/lib/rate-limit',()=>({isRateLimited:async()=>false}));
@@ -15,7 +15,7 @@ const bars=Array.from({length:24},(_,i)=>({time:`2026-01-${String(i+1).padStart(
 const data={source:'FMP',currency:'USD',bars},selection={symbol:'V',timeframe:'1d'},id='3fd1e075-bad7-468c-a5ae-05acb91db965';
 const result={summary:'Summary',pattern:{label:'Trend',note:'Note',drawings:[{type:'candle_range',startTime:bars[0].time,endTime:bars[23].time}]},signal:{direction:'BUY',rationale:'Only if breakout',entryPrice:130,stopLoss:120,takeProfit:145}};
 const request=(body?:unknown,headers:Record<string,string>={})=>new NextRequest('https://openstock.test/api/chart-ai?symbol=V&timeframe=1d',{method:body===undefined?'GET':'POST',headers:{'Content-Type':'application/json',Origin:'https://openstock.test',...headers},...(body===undefined?{}:{body:JSON.stringify(body)})});
-beforeEach(()=>{vi.clearAllMocks();mocks.session.mockResolvedValue({user:{id:'owner'}});mocks.getCandles.mockResolvedValue(data);mocks.latest.mockResolvedValue(null);mocks.start.mockResolvedValue({id,status:'queued'});mocks.read.mockResolvedValue({snapshot:{...selection,...data,capturedAt:'2026-02-01T00:00:00.000Z'},result});mocks.pattern.mockResolvedValue({pattern:{id:'pattern'}});mocks.signal.mockResolvedValue({signal:{id:'signal'}});});
+beforeEach(()=>{vi.clearAllMocks();mocks.session.mockResolvedValue({user:{id:'owner'}});mocks.getCandles.mockResolvedValue(data);mocks.latest.mockResolvedValue(null);mocks.history.mockResolvedValue({versions:[],nextCursor:null});mocks.start.mockResolvedValue({id,status:'queued'});mocks.read.mockResolvedValue({snapshot:{...selection,...data,capturedAt:'2026-02-01T00:00:00.000Z'},result});mocks.pattern.mockResolvedValue({pattern:{id:'pattern'}});mocks.signal.mockResolvedValue({signal:{id:'signal'}});});
 describe('chart AI web entry',()=>{
  it('authenticated owner only, rejects external origins and supplied candles',async()=>{
     mocks.session.mockResolvedValueOnce(null);expect((await GET(request())).status).toBe(401);
@@ -23,6 +23,14 @@ describe('chart AI web entry',()=>{
     expect((await POST(request({...selection,action:'generate'},{Origin:'https://bad.test'}))).status).toBe(403);
     expect((await POST(request({...selection,action:'generate',bars}))).status).toBe(400);
     expect(mocks.start).not.toHaveBeenCalled();
+ });
+ it('lists scoped historical versions and rejects malformed cursors',async()=>{
+    const url='https://openstock.test/api/chart-ai?symbol=V&timeframe=1d&history=1';
+    expect(await (await GET(new NextRequest(url))).json()).toEqual({enabled:true,job:null,versions:[],nextCursor:null});
+    expect(mocks.history).toHaveBeenCalledWith('owner',selection,undefined);
+    expect((await GET(new NextRequest(url+'&before=bad'))).status).toBe(400);
+    expect((await GET(new NextRequest(url+'&before='+id))).status).toBe(200);
+    expect(mocks.history).toHaveBeenCalledWith('owner',selection,id);
  });
  it('generate persists real snapshot; each save is explicit and uses stored result',async()=>{
     expect((await POST(request({...selection,action:'generate'}))).status).toBe(202);

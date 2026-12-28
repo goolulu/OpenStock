@@ -17,6 +17,8 @@ import type { ChartBar, ChartInterval, ChartTime } from '@/lib/chart-bars';
 import { SIGNAL_STYLES, type ChartSignalGroup } from '@/lib/chart-signals';
 import { displaySignalPlan } from './trade-plan-display';
 import { createTradePlanPrimitive } from './trade-plan-primitive';
+import {createAiOverlayPrimitive,type PatternFill} from './chart-ai-overlay-primitive';
+import {patternWithBands,type AiOverlaySegment} from '@/lib/chart-ai-overlays';
 import { TradeSignalDetails } from '@/components/stocks/TradeSignalPanel';
 import { FundamentalEventPreview, useFundamentals } from '@/components/stocks/FundamentalResearch';
 import EarningsTimeline from './EarningsTimeline';
@@ -73,7 +75,12 @@ type Props = {
     eventGroups: ChartEventGroup[];
     earningsGroups?: ChartEarningsGroup[];
     corporateActionGroups?: ChartCorporateActionGroup[];
-    patternDrawing?: Pick<ChartPattern, 'id' | 'drawings'>;
+    patternDrawing?: Pick<ChartPattern, 'id' | 'drawings'> & {label?:string};
+    aiSegments?:readonly AiOverlaySegment[];
+    showAiPatterns?:boolean;
+    showAiLevels?:boolean;
+    showAiSignals?:boolean;
+    aiOpacity?:number;
     drawings: readonly ManualChartDrawing[];
     onDrawingsChange: (drawings: ManualChartDrawing[]) => void;
     onLoadOlder?: () => void;
@@ -249,7 +256,7 @@ function addStudies(chart: IChartApi, bars: ChartBar<ChartTime>[], studies: Stud
 
 export default function CandleHistoryChart({
     bars, interval, timeZone, studies, indicatorParameters, volumeVisible = true, logarithmicPriceScale, hollowCandles, signalGroups, selectedId, onSelectSignal, currency, portfolioMarkers, portfolioCost, portfolioFocus, eventGroups, earningsGroups, corporateActionGroups,
-    patternDrawing, drawings, onDrawingsChange, onLoadOlder, historyComplete = false, historyNotice, onOpenIntraday, snapshotRef, symbolForSnapshot, toolbarContainer, chartType = 'candles', comparisonPoints, comparisonSymbol, drawingsLocked = false, onDrawingsLockChange,
+    patternDrawing, aiSegments, showAiPatterns, showAiLevels, showAiSignals, aiOpacity=.17, drawings, onDrawingsChange, onLoadOlder, historyComplete = false, historyNotice, onOpenIntraday, snapshotRef, symbolForSnapshot, toolbarContainer, chartType = 'candles', comparisonPoints, comparisonSymbol, drawingsLocked = false, onDrawingsLockChange,
     syncDrawings = false, onSyncDrawings, hasIndicators = false, indicatorsHidden = false, onHideIndicators, onRemoveIndicators,
 }: Props) {
     const locale = useLocale();
@@ -635,12 +642,50 @@ export default function CandleHistoryChart({
         const api = chart.current;
         const series = priceSeries.current;
         if (!api || !series || !patternDrawing) return;
-        const primitive = createChartDrawingPrimitive(api, series, patternDrawing.drawings);
+        const primitive = createChartDrawingPrimitive(api, series, patternWithBands(patternDrawing.drawings),false,patternDrawing.label);
         series.attachPrimitive(primitive);
         return () => {
             if (chart.current === api) series.detachPrimitive(primitive);
         };
     }, [chartType, patternDrawing, bars, hasVolume, locale, price, timeLabels]);
+
+    const aiRoomFor=useRef('');
+    useEffect(()=>{
+        const latest=aiSegments?.find(s=>s.end===null&&s.start>=bars.length-1);
+        if(!latest||!(showAiLevels&&latest.levels.length||showAiSignals&&latest.signal))return;
+        if(aiRoomFor.current===latest.version.id)return;
+        const frame=requestAnimationFrame(()=>{
+            const scale=chart.current?.timeScale(),range=scale?.getVisibleLogicalRange();
+            if(!scale||!range||range.to<bars.length-3)return;
+            aiRoomFor.current=latest.version.id;
+            const space=Math.max(14,Math.ceil((range.to-range.from)*.30));
+            if(range.to<bars.length+space)scale.setVisibleLogicalRange({from:range.from,to:bars.length+space});
+        });
+        return()=>cancelAnimationFrame(frame);
+    },[aiSegments,bars.length,showAiLevels,showAiSignals,chartType]);
+    useEffect(()=>{
+        const api=chart.current,series=priceSeries.current;
+        if(!api||!series||!aiSegments?.length)return;
+        const primitives:import("lightweight-charts").ISeriesPrimitive[]=[];
+        const patternFills:PatternFill[]=[];
+        const rememberFills=(drawings:readonly ChartPattern['drawings'][number][])=>{
+            for(const d of drawings)if(d.type==='price_zone'){
+                const start=barIndices.get(d.startTime),end=barIndices.get(d.endTime);
+                if(start!==undefined&&end!==undefined)patternFills.push({start:start-.5,end:end+.5,low:d.low,high:d.high});
+            }
+        };
+        if(patternDrawing)rememberFills(patternWithBands(patternDrawing.drawings));
+        if(showAiPatterns)for(const seg of aiSegments){
+            if(!seg.drawings.length)continue;
+            // Existing manually/MCP-published identical geometry takes precedence.
+            const seen=new Set((patternDrawing?.drawings??[]).map(d=>JSON.stringify(d)));
+            const drawings=seg.drawings.filter(d=>!seen.has(JSON.stringify(d)));
+            if(drawings.length){const shaded=patternWithBands(drawings);rememberFills(shaded);primitives.push(createChartDrawingPrimitive(api,series,shaded,false,'AI '+(seg.version.finishedAt??seg.version.createdAt).slice(0,10)+' · '+(seg.version.result?.pattern?.label??'形态')));}
+        }
+        if(showAiLevels||showAiSignals)primitives.push(createAiOverlayPrimitive(api,series,aiSegments,!!showAiLevels,!!showAiSignals,aiOpacity,planActive?planZones:[],patternFills));
+        primitives.forEach(p=>series.attachPrimitive(p));
+        return ()=>{if(chart.current===api)primitives.forEach(p=>series.detachPrimitive(p));};
+    },[chartType,hasVolume,locale,price,timeLabels,aiSegments,showAiPatterns,showAiLevels,showAiSignals,aiOpacity,patternDrawing,planActive,planZones,barIndices]);
 
     useEffect(() => {
         const api = chart.current;
@@ -1224,7 +1269,7 @@ export default function CandleHistoryChart({
                             </span>
                         </div>}
                         <div className="relative min-h-0 flex-1">
-                            <div ref={host} data-stock-candles data-chart-pattern-active={patternDrawing?.id} data-trade-plan-active={planActive ? selectedId : undefined}
+                            <div ref={host} data-stock-candles data-ai-version-count={aiSegments?.length??0} data-ai-levels-active={showAiLevels?"true":"false"} data-chart-pattern-active={patternDrawing?.id} data-trade-plan-active={planActive ? selectedId : undefined}
                                 tabIndex={0} aria-label="Chart canvas"
                                 onKeyDown={event => {
                                     if (!event.altKey || event.ctrlKey || event.metaKey) return;

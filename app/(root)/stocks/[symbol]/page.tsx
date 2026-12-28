@@ -7,6 +7,7 @@ import StockSentimentCard from "@/components/stocks/StockSentimentCard";
 import StockNewsCard from "@/components/stocks/StockNewsCard";
 import AlphaiNewsCard from "@/components/stocks/AlphaiNewsCard";
 import StockChart from "@/components/stocks/StockChart";
+import {codexSettings} from "@/lib/services/decision-codex";
 import { getChartHistory } from "@/lib/services/chart-history";
 import { headers } from "next/headers";
 import { readAuthoritativeSession, requireUserIdForRead } from "@/lib/better-auth/auth";
@@ -94,7 +95,7 @@ async function StockPriceChart({ symbol, tvSymbol, portfolio }: { symbol: string
         readChartPatterns(userId, symbol).catch(() => null),
     ]);
     return <StockChart key={symbol} symbol={symbol} tvSymbol={tvSymbol} scriptUrl={`${scriptUrl}advanced-chart.js`}
-        history={history ?? undefined} signals={signals} patterns={patterns} portfolio={portfolio} />;
+        history={history ?? undefined} signals={signals} patterns={patterns} portfolio={portfolio} aiEnabled={codexSettings()?.owner===userId} />;
 }
 
 export default async function StockDetails({ params }: StockDetailsPageProps) {

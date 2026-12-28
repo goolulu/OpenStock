@@ -116,10 +116,10 @@ function stubChartFetch(fetch: (url: string, options?: RequestInit) => unknown) 
         : fetch(url, options));
 }
 
-function renderChart(history = initial, symbol = 'AAPL', signals: TradeSignal[] = [], patterns: ChartPattern[] = [], portfolio?: StockPortfolio) {
+function renderChart(history = initial, symbol = 'AAPL', signals: TradeSignal[] = [], patterns: ChartPattern[] = [], portfolio?: StockPortfolio,aiEnabled=false) {
     return render(<StrictMode><NextIntlClientProvider locale="en" messages={en} timeZone="UTC">
         <FundamentalResearch analyses={[]}>
-            <StockChart symbol={symbol} tvSymbol={`NASDAQ:${symbol}`} scriptUrl="" history={history} signals={signals} patterns={patterns} portfolio={portfolio} />
+            <StockChart symbol={symbol} tvSymbol={`NASDAQ:${symbol}`} scriptUrl="" history={history} signals={signals} patterns={patterns} portfolio={portfolio} aiEnabled={aiEnabled} />
         </FundamentalResearch>
     </NextIntlClientProvider></StrictMode>);
 }
@@ -154,7 +154,8 @@ it('shows the historical trade plan with semantic range labels, hides old patter
     expect(screen.getByText('跌破失效')).toBeTruthy();
     const nativePlan = chart.attachPrimitive.mock.calls.map(call=>call[0]).find(primitive=>primitive.paneViews?.()[0]?.zOrder?.() === 'bottom');
     expect(nativePlan?.paneViews().map((view:{zOrder:()=>string})=>view.zOrder())).toEqual(['bottom','top']);
-    fireEvent.click(screen.getByRole('button',{name:en.ChartPatterns.toggle}));
+    fireEvent.keyDown(screen.getByRole('button',{name:/Chart overlays/}),{key:'Enter'});
+    fireEvent.click(await screen.findByRole('menuitemcheckbox',{name:/Show chart patterns/}));
     expect(canvas.getAttribute('data-chart-pattern-active')).toBe('older');
     fireEvent.click(screen.getByRole('button',{name:en.TradeSignals.show}));
     expect(canvas.hasAttribute('data-trade-plan-active')).toBe(false);
@@ -937,4 +938,24 @@ it('runs chart AI from the chart toolbar and saves each preview only after expli
     fireEvent.click(within(panel).getByRole('button',{name:'Confirm & save signal'}));
     await waitFor(()=>expect(actions).toEqual(['generate','save-pattern','save-signal']));
     await waitFor(()=>expect(within(panel).getAllByRole('button',{name:'Saved ✓'})).toHaveLength(2));
+});
+
+it('loads multiple AI versions on chart entry, selects a historical version and independently toggles overlays',async()=>{
+    const historic={...initial,bars:bars('2026-11-01',60)};
+    const make=(id:string,day:string,last:string,label:string)=>({id,symbol:'MP',timeframe:'1d',status:'succeeded',createdAt:day+'T00:00:00Z',finishedAt:day+'T00:05:00Z',snapshot:{first:'2026-11-01',last,count:20,source:'fixture',currency:'USD',capturedAt:day+'T00:00:00Z'},result:{summary:label,pattern:null,signal:{direction:'HOLD',rationale:'wait',entryPrice:null,stopLoss:null,takeProfit:null},keyLevels:[{kind:'support',label,low:99,high:100,reason:'Observed'}]}});
+    const older=make('older-ai','2026-11-10','2026-11-09','Old Support'),latest=make('latest-ai','2026-12-20','2026-12-19','New Support');
+    stubChartFetch(url=>Promise.resolve(Response.json(url.startsWith('/api/chart-ai?')?{enabled:true,job:latest,versions:[latest,older],nextCursor:null}:{events:[]})));
+    renderChart(historic,'MP',[],[],undefined,true);
+    const canvas=await screen.findByLabelText('Chart canvas');await waitFor(()=>expect(canvas.getAttribute('data-ai-version-count')).toBe('1'));
+    fireEvent.click(screen.getByTitle('AI K-line analysis'));
+    const panel=screen.getByRole('region',{name:'AI chart analysis'});
+    await within(panel).findByText('New Support',{selector:'p'});
+    fireEvent.change(within(panel).getByRole('combobox',{name:'分析版本'}),{target:{value:'history'}});
+    await waitFor(()=>expect(canvas.getAttribute('data-ai-version-count')).toBe('2'));
+    fireEvent.change(within(panel).getByRole('combobox',{name:'分析版本'}),{target:{value:'specified'}});
+    fireEvent.change(within(panel).getByRole('combobox',{name:'指定分析版本'}),{target:{value:'older-ai'}});
+    await within(panel).findByText('Old Support',{selector:'p'});expect(canvas.getAttribute('data-ai-version-count')).toBe('1');
+    fireEvent.keyDown(screen.getByRole('button',{name:/Chart overlays/}),{key:'Enter'});
+    fireEvent.click(await screen.findByRole('menuitemcheckbox',{name:'AI 关键价位'}));
+    expect(canvas.getAttribute('data-ai-levels-active')).toBe('false');
 });

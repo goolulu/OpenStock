@@ -35,6 +35,9 @@ import AnalystEpsPanel from "@/components/stocks/AnalystEpsPanel";
 import ExternalStudyPanels from "@/components/stocks/ExternalStudyPanels";
 import { EXTERNAL_STUDIES } from "@/lib/chart-external-studies";
 import ChartAiAnalysisPanel from "@/components/stocks/ChartAiAnalysisPanel";
+import {useChartAiHistory} from "@/components/stocks/use-chart-ai-history";
+import {buildAiOverlaySegments} from "@/lib/chart-ai-overlays";
+import type {ChartAiVersionMode} from "@/lib/chart-ai";
 import ChartPatternPanel from "@/components/stocks/ChartPatternPanel";
 import type { ManualChartDrawing } from "@/components/stocks/chart-drawing-primitive";
 import { encodeSavedDrawings, parseSavedDrawings } from "@/components/stocks/chart-drawing-storage";
@@ -136,11 +139,12 @@ type Props = {
     signals: TradeSignal[] | null;
     patterns: ChartPattern[] | null;
     portfolio?: StockPortfolio | null;
+    aiEnabled?:boolean;
 };
 
 type HistoryResult = ChartHistory | 'unavailable' | 'failed';
 
-export default function StockChart({ symbol, tvSymbol, scriptUrl, history, signals:initialSignals, patterns:initialPatterns, portfolio }: Props) {
+export default function StockChart({ symbol, tvSymbol, scriptUrl, history, signals:initialSignals, patterns:initialPatterns, portfolio,aiEnabled=false }: Props) {
     const [aiOpen,setAiOpen]=useState(false);
     const [savedAiPatterns,setSavedAiPatterns]=useState<ChartPattern[]>([]);
     const [savedAiSignals,setSavedAiSignals]=useState<TradeSignal[]>([]);
@@ -222,6 +226,16 @@ export default function StockChart({ symbol, tvSymbol, scriptUrl, history, signa
     const [intradayDate, setIntradayDate] = useState<string | null>(null);
     const intradayTrigger = useRef<HTMLButtonElement>(null);
     const [interval, setInterval] = useState<ChartInterval>('1d');
+    const aiHistory=useChartAiHistory(symbol,interval,(aiEnabled||aiOpen)&&(interval==='1d'||interval==='1w'));
+    const aiKey=symbol+':'+interval;
+    const [versionChoice,setVersionChoice]=useState<{key:string;mode:ChartAiVersionMode;id:string}>({key:aiKey,mode:'latest',id:''});
+    const aiMode=versionChoice.key===aiKey?versionChoice.mode:'latest';
+    const aiVersion=aiMode==='specified'?aiHistory.data.versions.find(v=>v.id===versionChoice.id)??aiHistory.data.versions[0]:aiHistory.data.versions[0];
+    const [showAiLevels,setShowAiLevels]=useState(true);
+    const [hiddenAiLevels,setHiddenAiLevels]=useState<string[]>([]);
+    const [aiOpacity,setAiOpacity]=useState(17);
+    const changeAiMode=(mode:ChartAiVersionMode,id?:string)=>setVersionChoice({key:aiKey,mode,id:id??aiVersion?.id??''});
+
     const [extraHistory, setExtraHistory] = useState<Partial<Record<ExtraChartInterval, HistoryResult>>>({});
     const [drawingHistory, setDrawingHistory] = useState<Partial<Record<ChartInterval, DrawingHistory>>>({});
     const drawingSyncKey = `openstock:chart-drawings:${tvSymbol}`;
@@ -448,6 +462,7 @@ export default function StockChart({ symbol, tvSymbol, scriptUrl, history, signa
         } else if (dailyStatus !== ChartHistoryStatus.Loading) setLocateNotice('This fill has no matching candle in available history.');
     }, [focusTrade, daily, interval, dailyStatus, loadOlderDaily]);
 
+    const aiSegments=useMemo(()=>buildAiOverlaySegments(aiHistory.data.versions,aiMode,aiVersion?.id??'',bars??[],chartCurrency).map(seg=>({...seg,levels:seg.levels.filter((_,i)=>!hiddenAiLevels.includes(seg.version.id+':'+i))})),[aiHistory.data.versions,aiMode,aiVersion?.id,bars,chartCurrency,hiddenAiLevels]);
     const currencyMatches = !!chartCurrency && selectedPattern?.currency === chartCurrency;
     const matchingDrawings = useMemo(() => {
         if (!selectedPattern || !bars) return [];
@@ -457,10 +472,10 @@ export default function StockChart({ symbol, tvSymbol, scriptUrl, history, signa
             : times.has(drawing.startTime) && times.has(drawing.endTime));
     }, [bars, selectedPattern]);
     const patternDrawing = useMemo(() => {
-        if (!selectedPattern || !showPatterns) return undefined;
+        if (!selectedPattern || !showPatterns || aiSegments.some(s=>s.version.savedPattern?.id===selectedPattern.id)) return undefined;
         const drawings = matchingDrawings.filter(({ type }) => type === 'candle_range' || currencyMatches);
-        return drawings.length ? { id: selectedPattern.id, drawings } : undefined;
-    }, [selectedPattern, showPatterns, matchingDrawings, currencyMatches]);
+        return drawings.length ? { id: selectedPattern.id, drawings, label:selectedPattern.label } : undefined;
+    }, [selectedPattern, showPatterns, matchingDrawings, currencyMatches, aiSegments]);
 
     const selectInterval = (value: ChartInterval) => {
         if (interval === value) return;
@@ -735,15 +750,22 @@ export default function StockChart({ symbol, tvSymbol, scriptUrl, history, signa
                                     ))}
                                 </DropdownMenuContent>
                             </DropdownMenu>}
-                            {!extraInterval && plotted.length > 0 && <button type="button" aria-pressed={showSignals}
+                            {!extraInterval && (plotted.length > 0||aiSegments.some(s=>s.signal)) && <button type="button" aria-pressed={showSignals}
                                 className={`btn btn-ghost h-8 px-2.5 text-[13px] ${showSignals ? 'is-on' : ''}`}
                                 onClick={() => setShowSignals((enabled) => !enabled)}>{signalText('show')}</button>}
                             {!extraInterval && bars && events.length > 0 && <button type="button" aria-pressed={showEvents}
                                 className={`btn btn-ghost h-8 px-2.5 text-[13px] ${showEvents ? 'is-on' : ''}`}
                                 onClick={() => setShowEvents((enabled) => !enabled)}>{fundamentalText('toggleEvents')}</button>}
-                            {!extraInterval && bars && !!patterns?.length && <button type="button" aria-pressed={showPatterns}
-                                className={`btn btn-ghost h-8 px-2.5 text-[13px] ${showPatterns ? 'is-on' : ''}`}
-                                onClick={() => setPatternVisibility(!showPatterns)}>{patternText('toggle')}</button>}
+                            {!extraInterval && bars && (!!patterns?.length||aiHistory.data.enabled) && <DropdownMenu>
+                                <DropdownMenuTrigger asChild><button type="button" className="btn btn-ghost h-8 px-2.5 text-[13px]">▧ Chart overlays {Number(showPatterns)+Number(showAiLevels&&aiHistory.data.enabled)} ▾</button></DropdownMenuTrigger>
+                                <DropdownMenuContent align="end" container={fullscreen ? frame.current : undefined}>
+                                    <DropdownMenuLabel>图表标注</DropdownMenuLabel>
+                                    <DropdownMenuCheckboxItem checked={showPatterns} onCheckedChange={setPatternVisibility}>{patternText('toggle')} / K线形态</DropdownMenuCheckboxItem>
+                                    {aiHistory.data.enabled&&<><DropdownMenuCheckboxItem checked={showAiLevels} onCheckedChange={setShowAiLevels}>AI 关键价位</DropdownMenuCheckboxItem>
+                                    <DropdownMenuSeparator/><div className="p-2 text-xs">色块透明度 <input aria-label="AI level opacity" type="range" min="10" max="35" value={aiOpacity} onChange={e=>setAiOpacity(Number(e.target.value))}/></div>
+                                    <DropdownMenuItem onSelect={()=>{setHiddenAiLevels([]);setAiOpacity(17);setShowAiLevels(true);setPatternVisibility(true);}}>重置图层</DropdownMenuItem></>}
+                                </DropdownMenuContent>
+                            </DropdownMenu>}
                             {bars && (
                                 <DropdownMenu>
                                     <DropdownMenuTrigger className="icon-btn" aria-label={t('chartSettings')} title={t('chartSettings')}>
@@ -797,7 +819,7 @@ export default function StockChart({ symbol, tvSymbol, scriptUrl, history, signa
                             </button>}
                         </div>
                     </div>
-                    {aiOpen&&bars&&(interval==='1d'||interval==='1w')&&<ChartAiAnalysisPanel key={symbol+':'+interval} symbol={symbol} timeframe={interval}
+                    {aiOpen&&bars&&(interval==='1d'||interval==='1w')&&<ChartAiAnalysisPanel key={symbol+':'+interval} symbol={symbol} timeframe={interval} history={aiHistory} version={aiVersion??null} mode={aiMode} onMode={changeAiMode} visibleLevels={hiddenAiLevels} onToggleLevel={key=>setHiddenAiLevels(prev=>prev.includes(key)?prev.filter(k=>k!==key):[...prev,key])}
                         onPattern={p=>{setSavedAiPatterns(prev=>[p,...prev.filter(x=>x.id!==p.id)]);setPatternId(p.id);setPatternVisibility(true);}}
                         onSignal={p=>{setSavedAiSignals(prev=>[p,...prev.filter(x=>x.id!==p.id)]);setShowSignals(true);setSelected(p.id);}}/>}
                     {comparisonOpen && <ChartCompare symbol={symbol} value={comparisonSymbol} container={fullscreen ? frame.current : undefined}
@@ -833,7 +855,7 @@ export default function StockChart({ symbol, tvSymbol, scriptUrl, history, signa
                             }}
                             logarithmicPriceScale={effectivePriceScale === 'logarithmic'} hollowCandles={candleStyle === 'hollow'}
                             currency={chartCurrency} portfolioMarkers={stockMarkers} portfolioCost={ibkrCost} portfolioFocus={interval==='1d'?focusTrade:undefined} signalGroups={showSignals ? activeGroups : noSignalGroups}
-                            selectedId={selectedId} onSelectSignal={setSelected} eventGroups={chartEvents} earningsGroups={earningsGroups} corporateActionGroups={corporateActionGroups} patternDrawing={patternDrawing}
+                            selectedId={selectedId} onSelectSignal={setSelected} eventGroups={chartEvents} earningsGroups={earningsGroups} corporateActionGroups={corporateActionGroups} patternDrawing={patternDrawing} aiSegments={aiSegments} showAiPatterns={showPatterns} showAiLevels={showAiLevels} showAiSignals={showSignals} aiOpacity={aiOpacity/100}
                             drawings={displayedDrawings.current} onDrawingsChange={updateDrawings}
                             drawingsLocked={drawingsLocked} onDrawingsLockChange={onDrawingsLockChange}
                             syncDrawings={syncDrawings} onSyncDrawings={toggleDrawingSync}
