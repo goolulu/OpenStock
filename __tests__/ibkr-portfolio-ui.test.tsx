@@ -35,6 +35,21 @@ describe('Portfolio UI and stock-detail extension',()=>{
         expect(screen.getAllByText('+$325.00').length).toBeGreaterThan(0);
         expect(screen.getByRole('button',{name:'Fetch this report date'})).toBeTruthy();
     });
+    it('shows selected-day and visible-month sources and fetches only the requested month',async()=>{
+        render(<PortfolioDashboard/>);
+        await screen.findByText('Net asset value');
+        fireEvent.click(screen.getByRole('button',{name:'Daily P&L'}));
+        await screen.findByText('Daily P&L sources · 2026-12-23');
+        await screen.findByText('Monthly P&L sources · 2026-12');
+        expect(screen.getAllByText('Security MTM sources')).toHaveLength(2);
+        const input=screen.getByRole('textbox',{name:'Calendar month'});
+        fireEvent.change(input,{target:{value:'2026-10'}});
+        fireEvent.keyDown(input,{key:'Enter'});
+        await screen.findByText('Monthly P&L sources · 2026-10');
+        const button=await screen.findByRole('button',{name:'Fetch month report'});
+        fireEvent.click(button);
+        await waitFor(()=>expect(mockFetch.mock.calls.some(([,init])=>init?.method==='POST'&&JSON.parse(String(init.body)).from==='2026-10-01'&&JSON.parse(String(init.body)).to==='2026-10-31')).toBe(true));
+    });
     it('lays out the five KPI tiles two per row without inheriting bento column spans',async()=>{
         render(<PortfolioDashboard/>);
         const assertGrid=(label:string)=>{
@@ -195,7 +210,7 @@ describe('Portfolio UI and stock-detail extension',()=>{
         expect(await screen.findByText('1 / 2')).toBeTruthy();
         expect(requestedViews()).toEqual(['overview','trades','trades']);
         fireEvent.click(screen.getByRole('button',{name:'Daily P&L'}));
-        await screen.findByText('Daily attribution');
+        await screen.findByText('Daily P&L sources · 2026-12-23');
         await waitFor(()=>expect(requestedViews()).toContain('calendar'));
         expect(mockFetch.mock.calls.some(([url])=>url.includes('month=2026-12'))).toBe(true);
         fireEvent.click(screen.getByRole('button',{name:'Previous month'}));

@@ -20,7 +20,7 @@ export type FlexTrade = FlexInstrument & { key: string; date: string; reportDate
 export type FlexCash = { date: string; type: string; symbol: string; currency: string; amount: number; baseAmount: Money; transactionId: string };
 export type FlexAttribution = { symbol: string; amount: number; kind: 'market' | 'income' | 'fees' | 'other'; realized?: Money; unrealized?: Money };
 export type FlexDay = { date: string; nav?: Money; startingNav?: Money; cash?: Money; externalFlow?: Money; dailyReturn?: Money; positions?: FlexPosition[]; trades?: FlexTrade[]; cashTransactions?: FlexCash[]; actions?: { type: string; symbol: string; quantity: Money; amount: Money; date: string }[]; attribution?: FlexAttribution[]; performance?: FlexAttribution[]; cashBreakdown?:{label:string;amount:number}[]; warnings?: string[]; periodDaily?: boolean };
-export type FlexPeriod = { from:string; to:string; startingNav:Money; nav:Money; externalFlow:Money; twr:Money; attribution?:FlexAttribution[]; performance?:FlexAttribution[] };
+export type FlexPeriod = { from:string; to:string; startingNav:Money; nav:Money; externalFlow:Money; twr:Money; attribution?:FlexAttribution[]; performance?:FlexAttribution[]; cashBreakdown?:{label:string;amount:number}[] };
 export type FlexImport = { periods:FlexPeriod[]; accountId: string; currency: string; from: string; to: string; days: FlexDay[]; kind: FlexKind };
 export type FlexDailyResult = { date: string; nav: Money; startingNav: Money; cash: Money; externalFlow: Money; pnl: Money; dailyReturn: Money; returnSource: 'broker' | 'no-flow' | null; attribution: FlexAttribution[]; cashBreakdown?:{label:string;amount:number}[]; hasReport: boolean };
 export type FlexSettingsInput = { token?: string; activityQueryId: string; confirmationQueryId?: string; expiresOn?: string; dailyEnabled: boolean; confirmationEnabled: boolean };
@@ -223,6 +223,10 @@ function reportTwr(a:Attr):Money{
     const value=str(a,'timeWeightedRateOfReturn','twr','timeWeightedReturn');
     const n=finite(value.replace(/%$/,''));return n===null||n < -100?null:n/100;
 }
+function parseNavCashBreakdown(n:Attr){
+    const breakdown=[['Dividends','dividends'],['Interest','interest'],['Withholding tax','withholdingTax'],['Commissions','commissions'],['Other fees','otherFees'],['Client fees','clientFees'],['Advisor fees','advisorFees'],['Transaction tax','transactionTax'],['FX translation','forexTranslation'],['Dividend accruals','changeInDividendAccruals'],['Interest accruals','changeInInterestAccruals']];
+    return breakdown.flatMap(([label,key])=>{const amount=num(n,key);return amount!==null?[{label,amount}]:[];});
+}
 function aggregateAttribution(rows:FlexAttribution[]|undefined,nav:Money,start:Money,flow:Money):FlexAttribution[]|undefined{
     if(!rows?.length)return undefined;
     const out=[...rows];
@@ -270,8 +274,7 @@ export function parseFlexReport(xml:string,kind:FlexKind,knownCurrency?:string):
         const navChangeRows=nodes(statement,['ChangeInNAV','ChangeInNAVRow']).filter(n=>num(n.attrs,'endingValue','endingNAV','endNAV')!==null);
         if(daily&&navChangeRows.length){const n=navChangeRows.at(-1)!.attrs;const d=read(to);d.periodDaily=true;d.startingNav=num(n,'startingValue','startingNAV','startNAV');d.nav=num(n,'endingValue','endingNAV','endNAV');d.externalFlow=changeNavFlow(n);
             const r=reportTwr(n);if(r!==null)d.dailyReturn=r;
-            const breakdown=[['Dividends','dividends'],['Interest','interest'],['Withholding tax','withholdingTax'],['Commissions','commissions'],['Other fees','otherFees'],['Client fees','clientFees'],['Advisor fees','advisorFees'],['Transaction tax','transactionTax'],['FX translation','forexTranslation'],['Dividend accruals','changeInDividendAccruals'],['Interest accruals','changeInInterestAccruals']];
-            d.cashBreakdown=breakdown.flatMap(([label,key])=>{const amount=num(n,key);return amount!==null?[{label,amount}]:[];});
+            d.cashBreakdown=parseNavCashBreakdown(n);
             const mtm=parseAttribution(statement);const components:FlexAttribution[]=[...(mtm??[])];
             // MTM total may already contain commissions/dividends. Display the difference as unallocated, never double-count them.
             if(mtm?.length)d.attribution=components;
@@ -279,7 +282,7 @@ export function parseFlexReport(xml:string,kind:FlexKind,knownCurrency?:string):
         if(navChangeRows.length){
             const n=navChangeRows.at(-1)!.attrs;
             const nav=num(n,'endingValue','endingNAV','endNAV'),startingNav=num(n,'startingValue','startingNAV','startNAV'),externalFlow=changeNavFlow(n);
-            periods.push({from,to,nav,startingNav,externalFlow,twr:reportTwr(n),attribution:aggregateAttribution(parseAttribution(statement),nav,startingNav,externalFlow),performance:parsePerformance(statement)});
+            periods.push({from,to,nav,startingNav,externalFlow,twr:reportTwr(n),attribution:aggregateAttribution(parseAttribution(statement),nav,startingNav,externalFlow),performance:parsePerformance(statement),cashBreakdown:parseNavCashBreakdown(n)});
             // Multiple-day range reports may only return period closing NAV, never treat the aggregate as daily.
             if(nav!==null&&read(to).nav===undefined)read(to).nav=nav;
             if(!daily&&days.get(from)?.nav!=null&&startingNav!==null)read(from).startingNav??=startingNav;
@@ -529,7 +532,7 @@ export function createFlexService(db:Db, options:{fetchReport?:typeof fetchFlexR
         const positionDay=d.find(x=>x.positions!==undefined);const trades=dedupTrades(d,cs);
         const days=deriveDailyResults(d),totals=new Map<string,FlexAttribution>();
         const official=d.filter(x=>x.nav!==undefined&&x.nav!==null);
-        const reportPeriods=rawPeriods.map(({from,to,startingNav,nav,externalFlow,twr,attribution,performance})=>({from,to,startingNav,nav,externalFlow,twr,attribution,performance}));
+        const reportPeriods=rawPeriods.map(({from,to,startingNav,nav,externalFlow,twr,attribution,performance,cashBreakdown})=>({from,to,startingNav,nav,externalFlow,twr,attribution,performance,cashBreakdown}));
         // Pick non-overlapping authoritative MTM periods, preferring broad coverage. Then add daily
         // details outside those periods. Overlapping partial imports are marked incomplete, never summed twice.
         const selected:FlexPeriod[]=[];for(const p of reportPeriods.filter(p=>p.attribution?.length)){if(!selected.some(x=>p.from<=x.to&&p.to>=x.from))selected.push(p);}
@@ -546,7 +549,7 @@ export function createFlexService(db:Db, options:{fetchReport?:typeof fetchFlexR
         for(const p of positionDay?.positions??[]){const v=row(p.underlying||p.symbol);v.unrealized=plus(v.unrealized,p.unrealizedBase);}
         for(const day of d)for(const cash of day.cashTransactions??[])if(cash.symbol&&/dividend|payment in lieu|withholding tax/i.test(cash.type)){const v=row(cash.symbol);v.dividends=plus(v.dividends,cash.baseAmount);}
 
-        return {connected:!!c?.sealedToken,account:maskAccount(c?.accountId),currency:c?.currency??null,settings:{activityQueryId:c?.activityQueryId??'',confirmationQueryId:c?.confirmationQueryId??'',expiresOn:c?.expiresOn??'',dailyEnabled:c?.dailyEnabled??true,confirmationEnabled:c?.confirmationEnabled??false},lastSuccess:c?.lastSuccess?.toISOString()??null,lastSuccessDate:c?.lastSuccessDate??null,lastError:c?.lastError??null,positionDate:positionDay?.date??null,positions:positionDay?.positions??null,days,trades:trades.slice(0,10000),tradesTruncated:trades.length>10000,logs:history.map(({kind,at,status,date,days,trades,error})=>({kind,at:at.toISOString(),status,date,days,trades,error})),coverage:{from:days[0]?.date??null,to:days.at(-1)?.date??null},contributions:[...totals.values()].sort((a,b)=>Math.abs(b.amount)-Math.abs(a.amount)),contributionComplete:official.length>0&&official.every(day=>covered(day)||day.attribution!==undefined),reportPeriods:reportPeriods.map(({from,to,startingNav,nav,externalFlow,twr})=>({from,to,startingNav,nav,externalFlow,twr})),securityPnl:[...securities.values()].sort((a,b)=>Math.abs((b.realized??0)+(b.unrealized??0))-Math.abs((a.realized??0)+(a.unrealized??0)))};
+        return {connected:!!c?.sealedToken,account:maskAccount(c?.accountId),currency:c?.currency??null,settings:{activityQueryId:c?.activityQueryId??'',confirmationQueryId:c?.confirmationQueryId??'',expiresOn:c?.expiresOn??'',dailyEnabled:c?.dailyEnabled??true,confirmationEnabled:c?.confirmationEnabled??false},lastSuccess:c?.lastSuccess?.toISOString()??null,lastSuccessDate:c?.lastSuccessDate??null,lastError:c?.lastError??null,positionDate:positionDay?.date??null,positions:positionDay?.positions??null,days,trades:trades.slice(0,10000),tradesTruncated:trades.length>10000,logs:history.map(({kind,at,status,date,days,trades,error})=>({kind,at:at.toISOString(),status,date,days,trades,error})),coverage:{from:days[0]?.date??null,to:days.at(-1)?.date??null},contributions:[...totals.values()].sort((a,b)=>Math.abs(b.amount)-Math.abs(a.amount)),contributionComplete:official.length>0&&official.every(day=>covered(day)||day.attribution!==undefined),reportPeriods:reportPeriods.map(({from,to,startingNav,nav,externalFlow,twr,attribution,cashBreakdown})=>({from,to,startingNav,nav,externalFlow,twr,attribution,cashBreakdown})),securityPnl:[...securities.values()].sort((a,b)=>Math.abs((b.realized??0)+(b.unrealized??0))-Math.abs((a.realized??0)+(a.unrealized??0)))};
     }
     async function stock(owner:string,symbol:string):Promise<StockPortfolio|null>{
         // Read only user's latest position snapshot and matching trades, not other accounts.
