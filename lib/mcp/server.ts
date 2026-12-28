@@ -7,6 +7,7 @@ import { saveTradeSignal } from '@/lib/services/trade-signals';
 import { saveFundamentalAnalysis } from '@/lib/services/fundamental-analyses';
 import { getCandles, validateChartAnchors } from '@/lib/services/mcp-chart-history';
 import { saveChartPattern } from '@/lib/services/chart-patterns';
+import { getCompanyResearchData } from '@/lib/services/mcp-company-research';
 import { getFlexService } from '@/lib/services/ibkr-flex';
 import { DomainError, toolFailure } from '@/lib/services/errors';
 
@@ -23,6 +24,7 @@ const descriptions: Record<McpTool, string> = {
     save_fundamental_analysis: 'Save a fundamental analysis to your private OpenStock stock page when the user asks. Include the analysis time with timezone, thesis, material metrics with units and periods in the labels or values, risks, what to verify next, and available sources. Supply event only for an analysis tied to an actual dated event; it anchors a chart marker. Reuse the same idempotencyKey and content on retry.',
     get_portfolio_snapshot: 'Read the authorized owner’s latest IBKR Flex portfolio snapshot, report date, positions and up to 90 daily P&L observations. Read only; not live and not trading. No credentials or raw broker data.',
     get_portfolio_position: 'Read the authorized owner’s report-date position and recent activity for a stock symbol. Read only; never places orders.',
+    get_company_research_data: 'Read public company profile, up to four fiscal-year FMP statements (currency, report period, filing date and selected metrics), and cached public news. No account, private notes, credentials, trading or writes. Missing values are not zero.',
     get_candles: 'Read the historical OHLCV shown on the OpenStock stock chart in daily or weekly resolution. Dates are inclusive candle keys in YYYY-MM-DD, with the latest matching bars returned oldest to newest. Volume can be absent. Use the exact returned candle dates and chart currency when drawing a pattern.',
     save_chart_pattern: 'Draw a K-line pattern on your private OpenStock stock chart when the user asks. Read the relevant candles first with get_candles. Use exact candle dates for all drawing anchors, and supply the chart currency for trend lines or price zones. Use candle ranges to highlight bars. Reuse the same idempotencyKey and arguments on retry.',
 };
@@ -88,6 +90,8 @@ async function execute(identity: McpIdentity, name: McpTool, input: unknown) {
             const stock=await (await getFlexService()).stock(userId,args.symbol);
             return { position:stock?{...stock,trades:stock.trades.slice(0,100)}:null };
         }
+        case 'get_company_research_data':
+            return getCompanyResearchData(TOOL_SCHEMAS.get_company_research_data.parse(input).symbol);
         case 'get_candles':
             return getCandles(TOOL_SCHEMAS.get_candles.parse(input));
         case 'save_chart_pattern': {

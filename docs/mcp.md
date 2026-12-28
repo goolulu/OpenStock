@@ -72,6 +72,7 @@ Keep the application's internal HTTP port behind the HTTPS proxy. Configure prox
 | `save_fundamental_analysis` | `fundamentals:create` | `{"symbol":"AAPL","analyzedAt":"2026-11-30T15:00:00+08:00","thesis":"Illustrative analysis of service revenue growth.","metrics":[{"label":"Services revenue YoY","value":"+12%"}],"risks":["Hardware demand slows"],"watchNext":["Next quarter operating cash flow"],"event":{"kind":"EARNINGS","date":"2026-10-29","title":"Quarterly earnings","summary":"Service growth supported the quarter."},"idempotencyKey":"UNIQUE_ANALYSIS_KEY"}` |
 | `get_portfolio_snapshot` | `portfolio:read` | `{}` |
 | `get_portfolio_position` | `portfolio:read` | `{"symbol":"AMAT"}` |
+| `get_company_research_data` | `market:read` | `{"symbol":"AAPL"}` |
 | `get_candles` | `market:read` | `{"symbol":"AAPL","timeframe":"1d","limit":120,"from":"2026-10-01","to":"2026-11-30"}` |
 | `save_chart_pattern` | `patterns:create` | `{"symbol":"AAPL","timeframe":"1d","label":"Rising support","note":"Illustrative trend line along two session lows.","currency":"USD","drawings":[{"type":"trend_line","start":{"time":"2026-11-23","price":200},"end":{"time":"2026-11-27","price":203}}],"idempotencyKey":"UNIQUE_PATTERN_KEY"}` |
 
@@ -127,7 +128,7 @@ The page shows the latest 20 snapshots. The tool returns `analysis`, `replayed` 
 
 ### Candles and chart patterns
 
-Enable **Read historical candles** to call `get_candles`. Use the same symbol as the stock page and select `1d` (daily) or `1w` (weekly). This tool shares the chart's historical series and aggregation. Daily candle times are exchange session keys. Weekly keys are the start of the chart week, Monday by default and Sunday for Tadawul.
+Enable **Read public market and company data** to call `get_candles`. Use the same symbol as the stock page and select `1d` (daily) or `1w` (weekly). This tool shares the chart's historical series and aggregation. Daily candle times are exchange session keys. Weekly keys are the start of the chart week, Monday by default and Sunday for Tadawul.
 
 Optional `from` and `to` are inclusive `YYYY-MM-DD` candle-key filters. The result includes `symbol`, `timeframe`, `source`, `currency`, `bars` and `hasMore`. Each bar has `time`, `open`, `high`, `low`, `close`, and `volume` when available. Currency can be null if the chart's price currency is unknown. The tool returns the most recent matching bars, ordered oldest to newest. The default limit is 120 and the maximum is 366. `hasMore` indicates older matching bars within the available history. To page backward, set `to` before the first returned key. The latest candle can still be in progress. A date filter with no matches returns an empty array. Unavailable chart history returns `NOT_FOUND`.
 

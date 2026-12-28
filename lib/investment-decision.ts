@@ -30,6 +30,7 @@ export const decisionDraftSchema=z.strictObject({
     valuation:z.strictObject({referencePrice:price,asOf:date,scenarios:z.array(scenarioSchema).length(3),rationale:long}).refine(v=>new Set(v.scenarios.map(s=>s.name)).size===3,{message:'Bear, base and bull required'}),
     plan:z.strictObject({entries:z.array(entrySchema).max(4),stop:price,targets:z.array(z.strictObject({price:z.number().finite().positive().max(1e9),action:small})).max(3),riskPct:percent,exitRule:long,status:z.enum(['planned','partial','executed','cancelled'])}),
     evidenceRef:z.string().max(80),notes:long,
+    researchRef:z.strictObject({id:z.uuid(),version:z.number().int().positive(),asOf:date,evidenceIds:z.array(z.string().max(50)).max(60)}).optional(),
 }).superRefine((v,ctx)=>{
     if(new Set(v.assumptions.map(a=>a.label.trim().toLowerCase())).size!==v.assumptions.length)ctx.addIssue({code:'custom',path:['assumptions'],message:'Assumption labels must be distinct'});
     if(v.instrument==='equity'&&v.plan.stop!==null&&v.plan.entries.some(e=>e.low!==null&&v.plan.stop!>=e.low))ctx.addIssue({code:'custom',path:['plan','stop'],message:'Long-equity stop must be below all planned entries'});

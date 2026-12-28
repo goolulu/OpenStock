@@ -102,6 +102,7 @@ export const TOOL_SCHEMAS = {
     }).refine(({ from, to }) => !from || !to || from <= to, {
         path: ['to'], message: 'The end date must be on or after the start date',
     }),
+    get_company_research_data: z.strictObject({symbol}),
     get_portfolio_snapshot: z.strictObject({}),
     get_portfolio_position: z.strictObject({ symbol }),
     save_chart_pattern: z.strictObject({ symbol, ...chartPatternFields }).refine(chartPatternCurrencyIsValid, {
@@ -118,6 +119,7 @@ export const TOOL_SCOPES: Record<McpTool, McpScope> = {
     save_trade_signal: 'signals:create',
     save_fundamental_analysis: 'fundamentals:create',
     get_candles: 'market:read',
+    get_company_research_data: 'market:read',
     save_chart_pattern: 'patterns:create',
     get_portfolio_snapshot: 'portfolio:read',
     get_portfolio_position: 'portfolio:read',

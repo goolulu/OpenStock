@@ -60,6 +60,13 @@ export function createDecisionService(db:Db,now=()=>new Date()){
     }
     async function save(owner:string,id:string,revision:number,draft:DecisionDraft){
         const row=await expected(owner,id,revision);
+        if(draft.researchRef){
+            const ref=draft.researchRef;
+            const linked=await db.collection<{_id:string;owner:string;symbol:string;versions:{version:number;draft:{asOf:string;chapters:Record<string,{evidence:{id:string}[]}>}}[]}>('investment_research').findOne({_id:ref.id,owner,symbol:row.symbol,'versions.version':ref.version},{projection:{versions:{$elemMatch:{version:ref.version}}}});
+            const v=linked?.versions[0];
+            const ids=v?Object.entries(v.draft.chapters).flatMap(([key,chapter])=>chapter.evidence.map(e=>key+':'+e.id)):[];
+            if(!v||v.draft.asOf!==ref.asOf||JSON.stringify([...ids].sort())!==JSON.stringify([...ref.evidenceIds].sort()))throw new DecisionError('research_reference_invalid',409);
+        }
         if(JSON.stringify(draft)===JSON.stringify(row.draft))return row;
         return append(owner,row,'saved','Draft revised',{draft},draft);
     }

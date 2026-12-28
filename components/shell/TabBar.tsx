@@ -4,7 +4,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useTranslations } from "next-intl";
-import { LayoutDashboard, Compass, Wallet, Menu, Plus, Star, X, ShieldAlert, History } from "lucide-react";
+import { LayoutDashboard, Compass, Wallet, Menu, Plus, Star, X, ShieldAlert, History, BookOpen } from "lucide-react";
 import { openSearch } from "@/components/SearchCommand";
 import { cn } from "@/lib/utils";
 
@@ -13,7 +13,7 @@ const STORAGE_KEY = 'openstock-tabs';
 const MAX_TABS = 12;
 
 // Message keys under TabBar.pages
-const PAGE_LABELS: Record<string, 'overview' | 'watchlist' | 'profile' | 'portfolio' | 'decision' | 'risk' | 'review'> = {
+const PAGE_LABELS: Record<string, 'overview' | 'watchlist' | 'profile' | 'portfolio' | 'decision' | 'risk' | 'review' | 'research'> = {
     '/dashboard': 'overview',
     '/watchlist': 'watchlist',
     '/profile': 'profile',
@@ -21,6 +21,7 @@ const PAGE_LABELS: Record<string, 'overview' | 'watchlist' | 'profile' | 'portfo
     '/decision': 'decision',
     '/risk': 'risk',
     '/review': 'review',
+    '/research': 'research',
 };
 
 // Pages become browser-style tabs; stock pages are labelled by their symbol.
@@ -111,6 +112,7 @@ const TabBar = ({ onMenu }: { onMenu: () => void }) => {
                                 {path === '/decision' && <Compass />}
                                 {path === '/risk' && <ShieldAlert />}
                                 {path === '/review' && <History />}
+                                {path === '/research' && <BookOpen />}
                                 <span className={cn('tab-label', isStock && 'mono text-[13px]')}>{tabLabel(path)}</span>
                             </Link>
                             {!pinned && (

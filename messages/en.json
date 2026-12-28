@@ -104,7 +104,7 @@
     "unavailable": "Registration failed. Check the server log and try again."
   },
   "McpTokens": {
-    "readCandles": "Read historical candles",
+    "readCandles": "Read public market and company data",
     "readPortfolio": "Read private IBKR portfolio",
     "saveChartPatterns": "Save chart patterns",
     "saveFundamentals": "Save fundamental analyses",
@@ -565,6 +565,7 @@
     "portfolio": "Portfolio",
     "risk": "Risk",
     "review": "Review",
+    "research": "Research",
     "homeAria": "OpenStock dashboard",
     "searchStocks": "Search stocks",
     "overview": "Overview",
@@ -590,6 +591,7 @@
       "portfolio": "Portfolio",
       "risk": "Risk",
       "review": "Review",
+      "research": "Research",
       "overview": "Overview",
       "watchlist": "Watchlist",
       "profile": "Profile"

@@ -22,11 +22,12 @@ const object=(v:unknown):Rpc=>v&&typeof v==='object'&&!Array.isArray(v)?v as Rpc
 const DENY_ITEMS=new Set(['commandExecution','fileChange','mcpToolCall','dynamicToolCall','collabAgentToolCall','subAgentActivity','webSearch','imageGeneration','imageView','functionCallOutput','hookPrompt']);
 const closedConfig={mcp_servers:{},features:{plugins:false,apps:false,shell_tool:false,multi_agent:false},web_search:'disabled'};
 // Each seat receives a new ephemeral thread; no other seat's conclusion until the chair sees them.
-export async function runCodexSeat<T>(config:Config,prompt:string,schema:z.ZodType<T>,timeout=COMMITTEE_SEAT_TIMEOUT_MS,signal?:AbortSignal,publicResearch=false):Promise<{value:T;model:string;trace?:ResearchTrace}>{
+export async function runCodexSeat<T>(config:Config,prompt:string,schema:z.ZodType<T>,timeout=COMMITTEE_SEAT_TIMEOUT_MS,signal?:AbortSignal,publicResearch=false,companyResearch=false):Promise<{value:T;model:string;trace?:ResearchTrace}>{
     const trace:ResearchTrace={webUrls:[],openedWebUrls:[],webCalls:0,mcpEvidence:[]};
     const seenCalls=new Set<string>();
     const mcpEnabled=publicResearch&&!!config.researchMcpUrl;
-    const researchConfig=publicResearch?{...closedConfig,web_search:'live',mcp_servers:mcpEnabled?{openstock_public:{url:config.researchMcpUrl,bearer_token_env_var:'OPENSTOCK_RESEARCH_MCP_TOKEN',enabled_tools:['get_candles'],startup_timeout_sec:15,tool_timeout_sec:30}}:{}}:closedConfig;
+    const allowedTools=companyResearch?['get_candles','get_company_research_data']:['get_candles'];
+    const researchConfig=publicResearch?{...closedConfig,web_search:'live',mcp_servers:mcpEnabled?{openstock_public:{url:config.researchMcpUrl,bearer_token_env_var:'OPENSTOCK_RESEARCH_MCP_TOKEN',enabled_tools:allowedTools,startup_timeout_sec:15,tool_timeout_sec:30}}:{}}:closedConfig;
     function inspectItem(it:Rpc,completed:boolean){
         const type=String(it.type);
         if(type==='webSearch'&&publicResearch){
@@ -39,12 +40,12 @@ export async function runCodexSeat<T>(config:Config,prompt:string,schema:z.ZodTy
             }
             return true;
         }
-        if(type==='mcpToolCall'&&mcpEnabled&&it.server==='openstock_public'&&it.tool==='get_candles'){
+        if(type==='mcpToolCall'&&mcpEnabled&&it.server==='openstock_public'&&allowedTools.includes(String(it.tool))){
             if(completed&&!seenCalls.has(String(it.id))){
                 seenCalls.add(String(it.id));const result=object(it.result);
                 if(it.status==='completed'&&!it.error&&trace.mcpEvidence.length<8){
                     const detail=JSON.stringify(result.structuredContent??result.content??null).slice(0,10000);
-                    if(detail!=='null')trace.mcpEvidence.push({id:'',label:'OpenStock MCP · get_candles',date:'行情日期见原始返回',detail,origin:'mcp'});
+                    if(detail!=='null')trace.mcpEvidence.push({id:'',label:'OpenStock MCP · '+String(it.tool),date:'行情日期见原始返回',detail,origin:'mcp'});
                 }
             }
             return true;
@@ -88,7 +89,7 @@ export async function runCodexSeat<T>(config:Config,prompt:string,schema:z.ZodTy
         if(mcpEnabled){
             if(inventory.data.length!==1)throw Error('codex_unsafe_mcp_inventory');
             const entry=object(inventory.data[0]),tools=object(entry.tools);
-            if(entry.name!=='openstock_public'||entry.httpUrl!==config.researchMcpUrl||entry.toolsError||Object.keys(tools).length!==1||!Object.hasOwn(tools,'get_candles')||object(object(tools.get_candles).annotations).readOnlyHint!==true||(Array.isArray(entry.resources)&&entry.resources.length)||(Array.isArray(entry.resourceTemplates)&&entry.resourceTemplates.length))throw Error('codex_unsafe_mcp_inventory');
+            if(entry.name!=='openstock_public'||entry.httpUrl!==config.researchMcpUrl||entry.toolsError||Object.keys(tools).length!==allowedTools.length||allowedTools.some(tool=>!Object.hasOwn(tools,tool)||object(object(tools[tool]).annotations).readOnlyHint!==true)||(Array.isArray(entry.resources)&&entry.resources.length)||(Array.isArray(entry.resourceTemplates)&&entry.resourceTemplates.length))throw Error('codex_unsafe_mcp_inventory');
         }
         const started=await call('turn/start',{threadId,input:[{type:'text',text:prompt,text_elements:[]}],approvalPolicy:'never',sandboxPolicy:{type:'readOnly',networkAccess:false},effort:'medium',outputSchema:z.toJSONSchema(schema,{target:'draft-7'})});
         turnId=String(object(started.turn).id??'');

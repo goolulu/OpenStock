@@ -113,7 +113,7 @@ describe('Streamable HTTP route with official client and real MongoDB', () => {
         const [ca,cb,co]=await Promise.all([clientFor(a.token),clientFor(b.token),clientFor(old.token)]);
         try {
             expect((await ca.listTools()).tools.map(x=>x.name).sort()).toEqual(['get_portfolio_position','get_portfolio_snapshot']);
-            expect((await co.listTools()).tools.map(x=>x.name)).toEqual(['get_candles']);
+            expect((await co.listTools()).tools.map(x=>x.name)).toEqual(['get_candles','get_company_research_data']);
             const result=await ca.callTool({name:'get_portfolio_snapshot',arguments:{}});
             expect(result.structuredContent).toMatchObject({currency:'USD',days:[{nav:1000,pnl:100}]});
             expect(JSON.stringify(result)).not.toMatch(/UPRIVATE|opaque-secret|sealedToken|activityQueryId/);
@@ -125,7 +125,7 @@ describe('Streamable HTTP route with official client and real MongoDB', () => {
         const readOnly = await issueToken(String(alice), { name: 'Candles', scopes: ['market:read'] });
         const client = await clientFor(readOnly.token);
         try {
-            expect((await client.listTools()).tools.map(({ name }) => name)).toEqual(['get_candles']);
+            expect((await client.listTools()).tools.map(({ name }) => name)).toEqual(['get_candles','get_company_research_data']);
             const read = (input: Record<string, unknown>) => client.callTool({ name: 'get_candles', arguments: input });
             expect((await read({ symbol: ' aapl ', timeframe: '1d', from: '2026-11-23', to: '2026-11-27', limit: 2 }))
                 .structuredContent).toMatchObject({
@@ -245,7 +245,7 @@ describe('Streamable HTTP route with official client and real MongoDB', () => {
         if (!issued.success) throw new Error(issued.error);
         const client = await clientFor(issued.token);
         try {
-            expect((await client.listTools()).tools).toHaveLength(13);
+            expect((await client.listTools()).tools).toHaveLength(14);
             const added = await client.callTool({ name: 'add_to_watchlist', arguments: { symbol: 'AAPL', company: 'Apple' } });
             expect(added.isError).not.toBe(true);
             expect((await getUserWatchlist())[0].company).toBe('Apple');

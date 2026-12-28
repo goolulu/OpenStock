@@ -104,7 +104,7 @@
     "unavailable": "Rejestracja nie powiodła się. Sprawdź dziennik serwera i spróbuj ponownie."
   },
   "McpTokens": {
-    "readCandles": "Odczyt świec historycznych",
+    "readCandles": "Odczyt publicznych danych rynku i spółek",
     "readPortfolio": "Odczyt prywatnego portfela IBKR",
     "saveChartPatterns": "Zapisywanie formacji na wykresie",
     "saveFundamentals": "Zapisywanie analiz fundamentalnych",
@@ -565,6 +565,7 @@
     "portfolio": "Portfel",
     "risk": "Ryzyko",
     "review": "Przegląd",
+    "research": "Badania",
     "homeAria": "OpenStock — strona główna",
     "searchStocks": "Szukaj akcji",
     "overview": "Przegląd",
@@ -590,6 +591,7 @@
       "portfolio": "Portfel",
       "risk": "Ryzyko",
       "review": "Przegląd",
+      "research": "Badania",
       "overview": "Przegląd",
       "watchlist": "Obserwowane",
       "profile": "Profil"

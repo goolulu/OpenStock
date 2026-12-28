@@ -104,7 +104,7 @@
     "unavailable": "تعذّر التسجيل. راجع سجل الخادم وحاول مجددًا."
   },
   "McpTokens": {
-    "readCandles": "قراءة الشموع التاريخية",
+    "readCandles": "قراءة بيانات السوق والشركات العامة",
     "readPortfolio": "قراءة محفظة IBKR الخاصة",
     "saveChartPatterns": "حفظ أنماط الرسم البياني",
     "saveFundamentals": "حفظ التحليلات الأساسية",
@@ -565,6 +565,7 @@
     "portfolio": "المحفظة",
     "risk": "المخاطر",
     "review": "المراجعة",
+    "research": "البحث",
     "homeAria": "لوحة OpenStock",
     "searchStocks": "ابحث عن الأسهم",
     "overview": "نظرة عامة",
@@ -590,6 +591,7 @@
       "portfolio": "المحفظة",
       "risk": "المخاطر",
       "review": "المراجعة",
+      "research": "البحث",
       "overview": "نظرة عامة",
       "watchlist": "قائمة المتابعة",
       "profile": "الملف الشخصي"

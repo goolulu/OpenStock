@@ -91,11 +91,12 @@ if docker ps --filter 'name=^/openstock-decision-worker-1$' --filter status=runn
             if(!owner||!uri)process.exit(0);
             const c=new MongoClient(uri,{serverSelectionTimeoutMS:5000});
             try{await c.connect();const db=c.db();
-                const [decisions,charts,reviews]=await Promise.all([
+                const [decisions,charts,reviews,research]=await Promise.all([
                     db.collection("investment_committee_runs").countDocuments({owner,status:"running",deadline:{$gt:new Date()}}),
                     db.collection("chart_ai_jobs").countDocuments({owner,active:true,status:{$in:["queued","running"]}}),
-                    db.collection("trade_review_jobs").countDocuments({owner,active:true,status:{$in:["queued","running"]}})
-                ]);process.exitCode=decisions+charts+reviews?3:0;
+                    db.collection("trade_review_jobs").countDocuments({owner,active:true,status:{$in:["queued","running"]}}),
+                    db.collection("investment_research_jobs").countDocuments({owner,active:true,status:{$in:["queued","running"]}})
+                ]);process.exitCode=decisions+charts+reviews+research?3:0;
             }catch{process.exitCode=4;}finally{await c.close();}
         '; then
             worker_idle=true;break

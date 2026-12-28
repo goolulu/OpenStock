@@ -8,12 +8,14 @@ import {NEWS_COLLECTION,type StockNewsArticle} from '@/lib/stock-news-core';
 import {DecisionError} from './investment-decisions';
 import {codexSettings,runDecisionCommittee} from './decision-codex';
 import {COMMITTEE_DEADLINE_MS,type CommitteeInput,type CommitteeView,type Evidence} from '@/lib/decision-committee';
+import {createResearchService} from './investment-research';
+import {RESEARCH_SECTIONS} from '@/lib/investment-research';
 import {collectDecisionDraftContext} from './decision-draft-context';
 import {committeeDTO as DTO,createCommitteeWorker,type CommitteeRow as Row,type CommitteeLease as Lease} from './decision-committee-worker';
 const clean=(t:unknown,n:number)=>typeof t==='string'?t.slice(0,n):'';
 export function createCommitteeService(db:Db,config:Parameters<typeof runDecisionCommittee>[0]|null=codexSettings(),runner=runDecisionCommittee,now=()=>new Date(),contextReader=collectDecisionDraftContext){
     const jobs=db.collection<Row>('investment_committee_runs'),leases=db.collection<Lease>('investment_committee_leases');
-    async function evidence(row:DecisionRecord):Promise<CommitteeInput>{
+    async function evidence(row:DecisionRecord,rowOwner:string):Promise<CommitteeInput>{
         const d=row.draft,ticker=toFmpSymbol(row.symbol),sources:Evidence[]=[];
         const [news,eps]=ticker?await Promise.all([
             db.collection<{_id:string;articles?:StockNewsArticle[]}> (NEWS_COLLECTION).findOne({_id:row.symbol},{projection:{articles:1}}),
@@ -24,8 +26,21 @@ export function createCommitteeService(db:Db,config:Parameters<typeof runDecisio
             sources.push({id:'N'+(sources.length+1),label:clean(a.publisher,100)+' · '+clean(a.title,300),date:a.publishedAt,detail:clean(a.summary,400)||'Headline only; original article not verified.',url:clean(a.url,800)});
         }
         for(const e of eps.filter(x=>Number.isFinite(x.consensus)&&x.observedOn<=asOf.slice(0,10)))sources.push({id:'E'+(sources.length+1),label:'FMP annual EPS consensus · '+e._id,date:e.observedOn,detail:'Analyst consensus '+e.consensus+' per share; not company guidance or actual earnings.'});
+        let researchContext='';
+        if(d.researchRef){
+            try{const pinned=await createResearchService(db).version(rowOwner,d.researchRef.id,d.researchRef.version);
+                if(pinned.symbol===row.symbol&&pinned.draft.asOf===d.researchRef.asOf&&pinned.draft.asOf<=asOf.slice(0,10)){
+                    researchContext='\nReviewed research v'+pinned.version+' (user-reviewed hypotheses, not independently verified facts): '+pinned.draft.summary.slice(0,1800);
+                    for(const key of RESEARCH_SECTIONS)for(const e of pinned.draft.chapters[key].evidence.slice(0,2)){
+                        const sourceDate=e.publishedOn||(e.origin==='mcp'?e.retrievedAt.slice(0,10):'');
+                        if(!sourceDate||sourceDate>asOf.slice(0,10)||!d.researchRef.evidenceIds.includes(key+':'+e.id))continue;
+                        sources.push({id:'RS'+(sources.length+1),label:'Pinned Research v'+pinned.version+' · '+key+' · '+e.title+(e.origin==='mcp'?' (provider retrieval date)':''),date:sourceDate,detail:e.origin==='manual'?'User-supplied source, not independently verified: '+e.finding:e.origin==='mcp'?(e.raw??e.finding).slice(0,1800):e.finding,url:e.url||undefined});
+                    }
+                }
+            }catch{researchContext='\nPinned research unavailable; do not invent its content.';}
+        }
         // User-authored thesis and assumptions are explicitly hypotheses, not verified external facts.
-        return {symbol:row.symbol,revision:row.revision,asOf,thesis:d.thesis,invalidation:d.invalidation,assumptions:JSON.stringify(d.assumptions.map(a=>({label:a.label,original:a.original,latest:a.latest,unit:a.unit,source:a.source,observedOn:a.observedOn,operator:a.operator,threshold:a.threshold}))).slice(0,7000),valuation:JSON.stringify(d.valuation).slice(0,4000),evidence:sources};
+        return {symbol:row.symbol,revision:row.revision,asOf,thesis:d.thesis,invalidation:d.invalidation,assumptions:JSON.stringify(d.assumptions.map(a=>({label:a.label,original:a.original,latest:a.latest,unit:a.unit,source:a.source,observedOn:a.observedOn,operator:a.operator,threshold:a.threshold}))).slice(0,7000)+researchContext,valuation:JSON.stringify(d.valuation).slice(0,4000),evidence:sources};
     }
     async function view(owner:string,id:string):Promise<CommitteeView>{
         const at=now();await jobs.updateMany({owner,decisionId:id,status:'running',deadline:{$lt:at}},[{$set:{status:'failed',failedStage:'$stage',stage:'failed',error:'run_interrupted',finishedAt:at.toISOString()}}]);
@@ -36,7 +51,7 @@ export function createCommitteeService(db:Db,config:Parameters<typeof runDecisio
         if(!config||config.owner!==owner)throw new DecisionError('committee_not_configured',409);
         if(await jobs.countDocuments({owner,decisionId:row.id})>=100)throw new DecisionError('committee_history_limit',409);
         if(generateDraft&&!row.draft.thesis.trim())throw new DecisionError('thesis_required',400,'Enter and save the core investment thesis first.');
-        const input=await evidence(row);
+        const input=await evidence(row,owner);
         if(config.activeResearch===true)input.researchEnabled=true;
         if(generateDraft){
             const ctx=await contextReader(db,owner,row,now());input.draftContext=ctx;
