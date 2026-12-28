@@ -58,3 +58,11 @@ it('renders separate six topic sections and evidence preview, without auto apply
  expect(row!.draft.chapters.business.summary).toBe('');
  expect(fetchMock.mock.calls.some(c=>c[1]?.method==='POST')).toBe(false);
 });
+
+it('shows one autonomous research task, six returned report sections and unverified candidate sources without claiming fake chapter progress',async()=>{
+ row={id,symbol:'V',revision:1,createdAt:at,updatedAt:at,draft:emptyResearch('Visa'),reviewed:null,versions:[]};
+ job={id:'job',researchId:id,symbol:'V',revision:1,asOf:'2026-12-28',status:'running',createdAt:at,updatedAt:at,attempt:1,chapters:{},models:{},workflowVersion:3,phase:'agent'};
+ const {unmount}=render(<ResearchWorkspace initialId={id}/>);await screen.findByText(/Agent 正在自主规划/);expect(screen.queryByText(/0\/6 ·/)).toBeNull();expect(screen.getByRole('button',{name:'取消'})).toBeTruthy();unmount();
+ job={...job,status:'complete',agentSummary:'Autonomous overview',chapters:Object.fromEntries(RESEARCH_SECTIONS.map(k=>[k,{summary:'Generated '+k,claims:[],evidence:[],gaps:[],checks:[]}])),discovery:{evidence:[],questions:[],gaps:[],model:'fixture',diagnostics:{webCalls:5,openedPages:1,acceptedWeb:1,webCandidates:2,rejected:{unopened:1,future:0,duplicate:0,invalid:0,undated:0},acceptedMcp:0,mcpResults:0},unverifiedSources:[{id:'W2',title:'Candidate annual note',url:'https://example.com/candidate',publishedOn:'2026-12-01',period:'FY26',reason:'no_open_receipt',finding:'Not verified'}]}};
+ render(<ResearchWorkspace initialId={id}/>);await screen.findByText(/自主研究 · 证据校验/);expect(screen.getByText(/未通过校验的候选来源/)).toBeTruthy();fireEvent.click(screen.getByRole('button',{name:'查看 AI 草稿'}));expect(screen.getByText('Autonomous overview')).toBeTruthy();expect(screen.getByText('Generated business')).toBeTruthy();expect(row.draft.summary).toBe('');
+});

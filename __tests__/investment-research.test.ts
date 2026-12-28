@@ -6,6 +6,7 @@ import {createResearchService} from '@/lib/services/investment-research';
 import {createResearchJobs,createResearchWorker} from '@/lib/services/research-jobs';
 import {createDecisionService} from '@/lib/services/investment-decisions';
 import {checkedResearchChapter,researchChapterPrompt,collectDiscovery,researchDiscoveryPrompt,checkedResearchSynthesis,synthesisSchema,shouldSupplementDiscovery,mergeDiscoveries} from '@/lib/research-ai';
+import {autonomousResearchSchema,autonomousResearchPrompt,validateAutonomousResearch} from '@/lib/research-agent';
 import {RESEARCH_SECTIONS,emptyResearch,researchMutationSchema} from '@/lib/investment-research';
 const now=()=>new Date('2026-12-28T06:00:00Z');
 const source={id:'W1',title:'Fictional annual filing',url:'https://example.com/annual',publishedOn:'2026-12-01',period:'FY26',finding:'Public fictional evidence'};
@@ -43,6 +44,7 @@ describe('research service and durable queue',()=>{
  it('sequentially checkpoints six themes and retries only unfinished chapters; proposal requires explicit apply',async()=>{
  const svc=createResearchService(db,now),jobs=createResearchJobs(db,now),row=await svc.create('alice','V','Visa private notes','Payments');
  const j=await jobs.start('alice',row);expect(j.status).toBe('queued');
+ await jobs.jobs.updateOne({id:j.id,owner:'alice'},{$set:{workflowVersion:2}}); // preserve the historical V2 retry contract
  const seat=vi.fn().mockRejectedValueOnce(Error('codex_timeout'));
  const worker=createResearchWorker(db,config,seat as never,now);await worker.runNext();expect((await jobs.latest('alice',row.id))?.status).toBe('failed');
  await jobs.retry('alice',row,j.id);seat.mockReset();seat.mockResolvedValueOnce({value:discovered,model:'fixture',trace}).mockResolvedValueOnce({value:discovered,model:'fixture',trace}).mockResolvedValueOnce({value:synth,model:'fixture'}).mockRejectedValueOnce(Error('codex_timeout'));
@@ -56,6 +58,24 @@ describe('research service and durable queue',()=>{
  const applied=await svc.apply('alice',row.id,row.revision,await jobs.proposal('alice',row,j.id));
  expect(applied.draft.chapters.business.evidence[0].origin).toBe('web');expect(applied.reviewed).toBeNull();
  await expect(jobs.proposal('alice',applied,j.id)).rejects.toThrow('proposal_unavailable');
+ });
+ it('starts v3 with exactly one autonomous agent turn, atomically persists six sections, and preserves original draft',async()=>{
+ const svc=createResearchService(db,now),jobs=createResearchJobs(db,now),row=await svc.create('alice','V','Private company label','private industry');
+ const j=await jobs.start('alice',row);expect(j.workflowVersion).toBe(3);
+ const finalReport=makeAgentReport();const seat=vi.fn().mockResolvedValue({value:finalReport,model:'fixture-agent',trace});
+ await createResearchWorker(db,config,seat as never,now).runNext();
+ expect(seat).toHaveBeenCalledTimes(1);expect(seat.mock.calls[0][5]).toBe(true);expect(seat.mock.calls[0][6]).toBe(true);expect(seat.mock.calls[0][3]).toBeGreaterThanOrEqual(45*60000);
+ const prompt=seat.mock.calls[0][1];expect(prompt).toContain('自主');expect(prompt).toContain('openPage');expect(prompt).not.toContain('Private company label');expect(prompt).not.toContain('alice');
+ const done=await jobs.latest('alice',row.id);expect(done?.status).toBe('complete');expect(done?.phase).toBe('agent');expect(Object.keys(done!.chapters)).toHaveLength(6);expect(done?.agentSummary).toContain('Cross-section conclusion');expect(done?.chapters.business?.evidence[0].id).toBe('W4');
+ expect((await svc.read('alice',row.id)).draft.chapters.business.summary).toBe('');
+ const proposal=await jobs.proposal('alice',row,j.id);expect(proposal.summary).toContain('Cross-section conclusion');expect(researchMutationSchema.safeParse({action:'save',id:row.id,revision:row.revision,draft:proposal}).success).toBe(true);
+ await svc.apply('alice',row.id,row.revision,proposal);expect((await svc.read('alice',row.id)).reviewed).toBeNull();
+ });
+ it('preserves unverifiable report as failed, retries one whole agent invocation without stale claims',async()=>{
+ const svc=createResearchService(db,now),jobs=createResearchJobs(db,now),row=await svc.create('alice','V','','');const j=await jobs.start('alice',row);
+ const seat=vi.fn().mockResolvedValue({value:makeAgentReport(),model:'fixture',trace:{...trace,openedWebUrls:[]}});const worker=createResearchWorker(db,config,seat as never,now);await worker.runNext();
+ const failed=await jobs.latest('alice',row.id);expect(failed?.status).toBe('failed');expect(failed?.error).toBe('research_no_valid_evidence');expect(failed?.chapters.business?.claims[0].kind).toBe('unknown');expect(failed?.discovery?.unverifiedSources?.[0].reason).toBe('no_open_receipt');await expect(jobs.proposal('alice',row,j.id)).rejects.toThrow('proposal_unavailable');
+ const retried=await jobs.retry('alice',row,j.id);expect(retried.chapters).toEqual({});expect(retried.discovery).toBeUndefined();seat.mockReset();seat.mockResolvedValue({value:makeAgentReport(),model:'fixture',trace});await worker.runNext();expect(seat).toHaveBeenCalledTimes(1);expect((await jobs.latest('alice',row.id))?.status).toBe('complete');
  });
  it('cancels owner job and denies foreign access',async()=>{
  const svc=createResearchService(db,now),jobs=createResearchJobs(db,now),a=await svc.create('alice','V','','');
@@ -88,4 +108,15 @@ it('prevalidates sources before synthesis and retains independent grounded concl
  expect(final.summary).toContain('Verified standalone fact');expect(final.summary).toContain('【推断】Comparative hypothesis');
  expect(final.summary).not.toContain('Unverifiable');
  expect(synthesisSchema(pool.evidence).safeParse({...synth,claims:[{kind:'evidence',statement:'Bad reference',evidenceIds:['W99']}]}).success).toBe(false);
+});
+
+function makeAgentReport(){const claim={kind:'evidence',statement:'Verified direct fact',evidenceIds:['W4']};return {overview:[{...claim,kind:'inference',statement:'Cross-section conclusion'}],questions:discovered.questions,sources:[{...discovered.sources[0],id:'W4'}],gaps:[],chapters:Object.fromEntries(RESEARCH_SECTIONS.map(k=>[k,{claims:[claim],gaps:[],checks:['Watch next report']}]))};}
+it('v3 validates stable citation IDs, independent claims, MCP subject and rejected candidate detail',()=>{
+ const report=makeAgentReport();report.sources.push({...report.sources[0],id:'W8',url:'https://example.com/unopened',finding:'Unopened claim'});
+ report.chapters.business.claims=[{kind:'evidence',statement:'Verified direct fact',evidenceIds:['W4']},{kind:'inference',statement:'Unverified, kept for review',evidenceIds:['W8']},{kind:'inference',statement:'Peer and target data',evidenceIds:['M_V','M_MA']}];
+ const company=(symbol:string)=>({id:'',label:'OpenStock MCP · get_company_research_data',date:'',detail:JSON.stringify({symbol,retrievedAt:now().toISOString(),profile:{company:symbol},financials:[],news:[]}),origin:'mcp' as const});
+ const final=validateAutonomousResearch(report,{...trace,mcpEvidence:[company('MA'),company('V')]},'V','2026-12-28',now().toISOString(),'fixture');
+ expect(final.chapters.business.claims.map(c=>c.kind)).toEqual(['evidence','unknown','inference']);expect(final.chapters.business.claims[1].statement).toBe('Unverified, kept for review');expect(final.chapters.business.summary).not.toContain('Unverified, kept for review');
+ expect(final.discovery.unverifiedSources?.[0]).toMatchObject({id:'W8',reason:'no_open_receipt'});expect(final.discovery.evidence.map(e=>e.id)).toEqual(['W4','M_V','M_MA']);expect(final.chapters.financials.evidence.some(e=>e.id==='M_V')).toBe(true);
+ expect(autonomousResearchSchema.safeParse(report).success).toBe(true);expect(autonomousResearchPrompt('V','2026-12-28')).toContain('不是执行顺序');
 });
