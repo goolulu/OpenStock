@@ -23,7 +23,7 @@ const DENY_ITEMS=new Set(['commandExecution','fileChange','mcpToolCall','dynamic
 const closedConfig={mcp_servers:{},features:{plugins:false,apps:false,shell_tool:false,multi_agent:false},web_search:'disabled'};
 // Each seat receives a new ephemeral thread; no other seat's conclusion until the chair sees them.
 export async function runCodexSeat<T>(config:Config,prompt:string,schema:z.ZodType<T>,timeout=COMMITTEE_SEAT_TIMEOUT_MS,signal?:AbortSignal,publicResearch=false):Promise<{value:T;model:string;trace?:ResearchTrace}>{
-    const trace:ResearchTrace={webUrls:[],webCalls:0,mcpEvidence:[]};
+    const trace:ResearchTrace={webUrls:[],openedWebUrls:[],webCalls:0,mcpEvidence:[]};
     const seenCalls=new Set<string>();
     const mcpEnabled=publicResearch&&!!config.researchMcpUrl;
     const researchConfig=publicResearch?{...closedConfig,web_search:'live',mcp_servers:mcpEnabled?{openstock_public:{url:config.researchMcpUrl,bearer_token_env_var:'OPENSTOCK_RESEARCH_MCP_TOKEN',enabled_tools:['get_candles'],startup_timeout_sec:15,tool_timeout_sec:30}}:{}}:closedConfig;
@@ -33,7 +33,7 @@ export async function runCodexSeat<T>(config:Config,prompt:string,schema:z.ZodTy
             if(completed&&!seenCalls.has(String(it.id))){
                 seenCalls.add(String(it.id));trace.webCalls++;
                 const action=object(it.action);
-                if(action.type==='openPage'||action.type==='findInPage'){const url=publicUrl(action.url);if(url&&!trace.webUrls.includes(url))trace.webUrls.push(url);}
+                if(action.type==='openPage'||action.type==='findInPage'){const url=publicUrl(action.url);if(url){if(!trace.webUrls.includes(url))trace.webUrls.push(url);if(!trace.openedWebUrls!.includes(url))trace.openedWebUrls!.push(url);}}
                 // Structured public search result links are also directly observed, not model-generated.
                 if(Array.isArray(it.results))for(const result of it.results){const url=publicUrl(object(result).url);if(url&&!trace.webUrls.includes(url))trace.webUrls.push(url);}
             }

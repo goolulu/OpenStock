@@ -1,5 +1,7 @@
 import {z} from 'zod';
 import type {FlexTrade,PortfolioSnapshot} from './ibkr-flex-core';
+import type {ReviewOptionAnalysis} from './review-option-analysis';
+import type {ReviewMarketContext,ReviewResearch,ReviewCutoff} from './review-research';
 import type {DecisionApproval,DecisionDraft} from './investment-decision';
 
 export const reviewTags=['No pre-trade plan','Chased price','Position size','Exit rule deviation','Thesis evidence gap','Timing','Overtrading','Risk not defined','Good discipline','Other'] as const;
@@ -90,7 +92,11 @@ export function reviewSummary(groups:{metrics:ReviewMetrics;memo:ReviewMemo}[]){
  const discipline=groups.filter(g=>g.metrics.status==='closed'&&g.metrics.discipline!=='unknown');
  return {count:rows.length,pnl:rows.length?money(gp-gl):null,wins:wins.length,losses:losses.length,flat:rows.length-wins.length-losses.length,winRate:rows.length?wins.length/rows.length*100:null,payoff:wins.length&&losses.length?(gp/wins.length)/(gl/losses.length):null,profitFactor:gl>0?gp/gl:null,discipline:discipline.length?discipline.filter(g=>g.metrics.discipline==='compliant').length/discipline.length*100:null,disciplineCount:discipline.length,tags:reviewTags.map(tag=>({tag,count:groups.filter(g=>g.memo.confirmed&&g.memo.tags.includes(tag)).length})).filter(x=>x.count).sort((a,b)=>b.count-a.count)};
 }
-export const reviewAiSchema=z.strictObject({decisionQuality:z.enum(['supported','unsupported','insufficient']),decisionBasis:z.string().max(2000),executionReview:z.string().max(2000),outcomeReview:z.string().max(2000),unknowns:z.array(z.string().max(300)).max(10),lessons:z.array(z.string().max(300)).max(6),nextRules:z.array(z.string().max(300)).max(6),suggestedTags:z.array(tag).max(reviewTags.length)});
+const quality=z.enum(['supported','unsupported','insufficient']);
+const stageAssessment=z.strictObject({symbol:z.string().max(24),date:z.iso.date(),type:z.enum(['entry','adjustment','roll','exit','other']),assessment:quality,evidenceIds:z.array(z.string().max(16)).max(8),reasoning:z.string().min(1).max(1000),risk:z.string().min(1).max(600),alternative:z.string().min(1).max(600)});
+const reviewAiFields={decisionQuality:quality,decisionBasis:z.string().max(2000),executionReview:z.string().max(2000),outcomeReview:z.string().max(2000),unknowns:z.array(z.string().max(300)).max(10),lessons:z.array(z.string().max(300)).max(6),nextRules:z.array(z.string().max(300)).max(6),suggestedTags:z.array(tag).max(reviewTags.length)};
+export const reviewAiSchema=z.strictObject({...reviewAiFields,stages:z.array(stageAssessment).max(12).optional()});
+export const reviewAiGeneratedSchema=z.strictObject({...reviewAiFields,stages:z.array(stageAssessment).max(12)});
 export type ReviewAiResult=z.infer<typeof reviewAiSchema>;
-export type ReviewAiSnapshot={mode:ReviewGroup['mode'];asOf:string;fills:ReviewFill[];approval:Pick<DecisionDraft,'thesis'|'invalidation'|'assumptions'|'valuation'|'plan'|'currency'>|null;retrospectiveReason:string;metrics:ReviewMetrics;market:{symbol:string;currency:string;source:string;bars:{time:string;open:number;high:number;low:number;close:number;volume?:number}[]} |null};
-export type ReviewAiView={id:string;groupId:string;revision:number;status:'queued'|'running'|'succeeded'|'failed';createdAt:string;result?:ReviewAiResult;error?:string;model?:string};
+export type ReviewAiSnapshot={mode:ReviewGroup['mode'];asOf:string;fills:ReviewFill[];approval:Pick<DecisionDraft,'thesis'|'invalidation'|'assumptions'|'valuation'|'plan'|'currency'>|null;retrospectiveReason:string;metrics:ReviewMetrics;evidenceVersion?:2;cutoffs?:ReviewCutoff[];marketContexts?:ReviewMarketContext[];optionAnalysis?:ReviewOptionAnalysis|null;research?:ReviewResearch;market:{symbol:string;currency:string;source:string;bars:{time:string;open:number;high:number;low:number;close:number;volume?:number}[]} |null};
+export type ReviewAiView={id:string;groupId:string;revision:number;status:'queued'|'running'|'succeeded'|'failed';createdAt:string;result?:ReviewAiResult;error?:string;model?:string;phase?:'research'|'analysis';processRecord?:'planned'|'unplanned';marketContexts?:ReviewMarketContext[];optionAnalysis?:ReviewOptionAnalysis|null;research?:ReviewResearch};

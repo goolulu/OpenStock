@@ -7,7 +7,7 @@ export const publicResearchSchema=z.strictObject({
     gaps:z.array(z.string().min(1).max(300)).max(8)
 });
 export type PublicResearchAnswer=z.infer<typeof publicResearchSchema>;
-export type ResearchTrace={webUrls:string[];webCalls:number;mcpEvidence:Evidence[]};
+export type ResearchTrace={webUrls:string[];openedWebUrls?:string[];webCalls:number;mcpEvidence:Evidence[]};
 export type PublicResearchSnapshot={status:'complete'|'partial'|'unavailable';searchedAt:string;webCalls:number;mcpCalls:number;gaps:string[]};
 export function publicUrl(value:unknown):string|null{
     if(typeof value!=='string'||value.length>800)return null;

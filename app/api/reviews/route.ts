@@ -7,7 +7,9 @@ import {getReviewService,ReviewError} from '@/lib/services/trade-reviews';
 import {createReviewJobs} from '@/lib/services/trade-review-jobs';
 import {reviewMutationSchema,type ReviewAiSnapshot} from '@/lib/trade-review';
 import {codexSettings} from '@/lib/services/decision-codex';
-import {getChartHistory} from '@/lib/services/chart-history';
+import {getChartHistory,type ChartHistory} from '@/lib/services/chart-history';
+import {reviewCutoffs,buildReviewMarketContexts} from '@/lib/review-research';
+import {analyzeReviewOptions,annotateReviewOptionMarket} from '@/lib/review-option-analysis';
 export const runtime='nodejs';export const dynamic='force-dynamic';export const maxDuration=60;
 const json=(data:unknown,status=200)=>NextResponse.json(data,{status,headers:{'Cache-Control':'private, no-store','Vary':'Cookie'}});
 function sameOrigin(r:NextRequest){
@@ -47,15 +49,18 @@ export async function POST(r:NextRequest){
  const {group,metrics}=await svc.read(user.id,x.id);if(group.revision!==x.revision)throw new ReviewError('revision_conflict',409);
  if(metrics.status==='needs-verification')throw new ReviewError('execution_unavailable',409);
  const first=[...group.fills].sort((a,b)=>a.date.localeCompare(b.date))[0],approval=group.approval?.draft;
- let market:ReviewAiSnapshot['market']=null;
- if(first.appSymbol&&['STK','ETF'].includes(first.asset)){
-   // Fetch only public underlying history. Never send account identifiers or trades to market services.
-   try{const historical=await Promise.race([getChartHistory(first.appSymbol),new Promise<null>(resolve=>setTimeout(()=>resolve(null),7000))]);if(historical?.currency===first.currency){
-     const bars=historical.bars.filter(b=>b.time<first.date).slice(-60).map(b=>({time:b.time,open:b.open,high:b.high,low:b.low,close:b.close,...(typeof b.volume==='number'?{volume:b.volume}:{})}));
-     if(bars.length)market={symbol:first.appSymbol,currency:first.currency,source:historical.source,bars};
-   }}catch{/* historical price evidence optional */}
- }
- const snapshot:ReviewAiSnapshot={mode:group.mode,asOf:first.date,fills:group.fills,approval:approval?{thesis:approval.thesis,invalidation:approval.invalidation,assumptions:approval.assumptions.map(a=>({...a,sourceUrl:'',...(a.observedOn&&a.observedOn>=first.date?{latest:null,observedOn:'',source:'',status:'unknown' as const}:{})})),valuation:approval.valuation,plan:approval.plan,currency:approval.currency}:null,retrospectiveReason:group.retrospectiveReason,metrics,market};
+ // Public underlying, including listed options; reuse one history fetch for all
+ // exact cutoffs, never pass private executions/account IDs to行情服务.
+ const cutoffs=reviewCutoffs(group.fills),histories=new Map<string,ChartHistory<string>|null>();
+ const symbols=[...new Set(cutoffs.map(c=>c.symbol))].slice(0,8);
+ await Promise.all(symbols.map(async symbol=>{
+   let timer:ReturnType<typeof setTimeout>|undefined;
+   try{const h=await Promise.race([getChartHistory(symbol),new Promise<null>(resolve=>{timer=setTimeout(()=>resolve(null),7000);})]);histories.set(symbol,h);}catch{histories.set(symbol,null);}finally{if(timer)clearTimeout(timer);}
+ }));
+ const marketContexts=buildReviewMarketContexts(cutoffs,histories);
+ const optionAnalysis=annotateReviewOptionMarket(analyzeReviewOptions(group.fills,group.currency),marketContexts);
+ const market:ReviewAiSnapshot['market']=null; // v2 uses separate point-in-time contexts, retained legacy field for old snapshots
+ const snapshot:ReviewAiSnapshot={mode:group.mode,asOf:first.date,fills:group.fills,approval:approval?{thesis:approval.thesis,invalidation:approval.invalidation,assumptions:approval.assumptions.map(a=>({...a,sourceUrl:'',...(a.observedOn&&a.observedOn>=first.date?{latest:null,observedOn:'',source:'',status:'unknown' as const}:{})})),valuation:approval.valuation,plan:approval.plan,currency:approval.currency}:null,retrospectiveReason:group.retrospectiveReason,metrics,market,evidenceVersion:2,cutoffs,marketContexts,optionAnalysis};
  return json(await (await jobs()).start(user.id,x.id,x.revision,snapshot),202);
  }catch(e){return safe(e);}
 }

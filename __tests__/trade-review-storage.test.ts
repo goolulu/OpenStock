@@ -43,4 +43,29 @@ describe('review storage',()=>{
    expect(await worker.runNext()).toBe(true);expect(fake).toHaveBeenCalledOnce();
    const result=await jobs.latest('a',g.id);expect(result).toMatchObject({status:'succeeded',result:{decisionQuality:'insufficient'}});
  });
+ it('v2 worker persists researched point-in-time evidence and accepts supported unplanned stages without private tool input',async()=>{
+   const svc=createReviewService(db,async()=>snap),g=await svc.create('a',{title:'Demo',keys:['e1','e2'],approval:null,retrospectiveReason:'PRIVATE THESIS DO NOT SEARCH',closedConfirmed:true});
+   const snapshot:ReviewAiSnapshot={evidenceVersion:2,mode:'unplanned',asOf:fill.date,fills:validReviewFills(snap.trades),approval:null,retrospectiveReason:g.retrospectiveReason,metrics:reviewMetrics(g,validReviewFills(snap.trades)),market:null,cutoffs:[{symbol:'DEMO',currency:'USD',date:fill.date},{symbol:'DEMO',currency:'USD',date:final.date}],marketContexts:[],optionAnalysis:null};
+   const jobs=createReviewJobs(db),job=await jobs.start('a',g.id,g.revision,snapshot);
+   const url='https://ir.example.com/fixture';
+   const fake=vi.fn(async(_c,prompt,_schema,_timeout,_signal,toolEnabled)=>{
+      if(toolEnabled){expect(prompt).toContain('DEMO');expect(prompt).not.toContain('PRIVATE THESIS');expect(prompt).not.toContain('101.2');expect(prompt).not.toContain('e1');return {model:'fixture',trace:{webUrls:[url],openedWebUrls:[url],webCalls:1,mcpEvidence:[]},value:{sources:[{symbol:'DEMO',cutoff:fill.date,kind:'earnings',title:'Prior release',url,publishedOn:'2026-12-01',dataAsOf:'2026-11-30',finding:'Earlier earnings'}],gaps:[]}};}
+      expect(prompt).toContain('PRIVATE THESIS');expect(prompt).toContain('Earlier earnings');
+      return {model:'fixture',value:{decisionQuality:'supported',decisionBasis:'Supported based on W1',executionReview:'Review',outcomeReview:'Outcome',unknowns:[],lessons:['Lesson'],nextRules:['Rule'],suggestedTags:[],stages:[{symbol:'DEMO',date:fill.date,type:'entry',assessment:'supported',evidenceIds:['W1'],reasoning:'W1 pre-dates trade',risk:'Known risk',alternative:'Evaluate alternative'},{symbol:'DEMO',date:final.date,type:'exit',assessment:'insufficient',evidenceIds:[],reasoning:'Exit not verified',risk:'Unknown',alternative:'Review exit context'}]}};
+   });
+   const worker=createReviewWorker(db,{owner:'a',activeResearch:true,url:'ws://100.64.0.1:4500/',token:'demo',cwd:'/tmp'} as never,fake as never);
+   await worker.runNext();expect(fake).toHaveBeenCalledTimes(2);
+   expect(await jobs.latest('a',g.id)).toMatchObject({status:'succeeded',processRecord:'unplanned',research:{status:'partial',sources:[{id:'W1'}]},result:{decisionQuality:'supported'}});
+   expect((await jobs.jobs.findOne({id:job.id}))?.snapshot.research?.sources).toHaveLength(1);
+   expect(await jobs.latest('b',g.id)).toBeNull();
+ });
+ it('v2 research failure still produces conservative result from available evidence',async()=>{
+   const svc=createReviewService(db,async()=>snap),g=await svc.create('a',{title:'Demo',keys:['e1','e2'],approval:null,retrospectiveReason:'Remembered',closedConfirmed:true});
+   const snapshot:ReviewAiSnapshot={evidenceVersion:2,mode:'unplanned',asOf:fill.date,fills:validReviewFills(snap.trades),approval:null,retrospectiveReason:g.retrospectiveReason,metrics:reviewMetrics(g,validReviewFills(snap.trades)),market:null,cutoffs:[{symbol:'DEMO',currency:'USD',date:fill.date}],marketContexts:[]};
+   const jobs=createReviewJobs(db);await jobs.start('a',g.id,g.revision,snapshot);
+   const fake=vi.fn(async(_c,_prompt,_schema,_timeout,_signal,toolEnabled)=>{if(toolEnabled)throw Error('codex_timeout');return {model:'fixture',value:{decisionQuality:'supported',decisionBasis:'No source',executionReview:'Review',outcomeReview:'Outcome',unknowns:[],lessons:[],nextRules:[],suggestedTags:[],stages:[]}};});
+   await createReviewWorker(db,{owner:'a',activeResearch:true,url:'ws://100.64.0.1:4500/',token:'demo',cwd:'/tmp'} as never,fake as never).runNext();
+   expect(await jobs.latest('a',g.id)).toMatchObject({status:'succeeded',research:{status:'unavailable'},result:{decisionQuality:'insufficient'}});
+ });
+
 });
