@@ -567,6 +567,7 @@
     "review": "Przegląd",
     "research": "Badania",
     "monitoring": "Monitorowanie",
+    "backtest": "Backtest",
     "homeAria": "OpenStock — strona główna",
     "searchStocks": "Szukaj akcji",
     "overview": "Przegląd",
@@ -594,6 +595,7 @@
       "review": "Przegląd",
       "research": "Badania",
       "monitoring": "Monitorowanie",
+      "backtest": "Backtest",
       "overview": "Przegląd",
       "watchlist": "Obserwowane",
       "profile": "Profil"

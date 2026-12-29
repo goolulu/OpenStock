@@ -567,6 +567,7 @@
     "review": "Review",
     "research": "Research",
     "monitoring": "Monitoring",
+    "backtest": "Backtest",
     "homeAria": "OpenStock dashboard",
     "searchStocks": "Search stocks",
     "overview": "Overview",
@@ -594,6 +595,7 @@
       "review": "Review",
       "research": "Research",
       "monitoring": "Monitoring",
+      "backtest": "Backtest",
       "overview": "Overview",
       "watchlist": "Watchlist",
       "profile": "Profile"

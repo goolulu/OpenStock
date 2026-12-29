@@ -87,17 +87,19 @@ if docker ps --filter 'name=^/openstock-decision-worker-1$' --filter status=runn
     for attempt in {1..60}; do
         if docker exec openstock-decision-worker-1 node --input-type=module -e '
             import {MongoClient} from "mongodb";
-            const owner=process.env.DECISION_CODEX_OWNER_ID,uri=process.env.MONGODB_URI;
-            if(!owner||!uri)process.exit(0);
+            const owner=process.env.DECISION_CODEX_OWNER_ID||"__no_codex_owner__",uri=process.env.MONGODB_URI;
+            if(!uri)process.exit(0);
             const c=new MongoClient(uri,{serverSelectionTimeoutMS:5000});
             try{await c.connect();const db=c.db();
-                const [decisions,charts,reviews,research,monitoring]=await Promise.all([
+                const [decisions,charts,reviews,research,monitoring,backtests,backtestAi]=await Promise.all([
                     db.collection("investment_committee_runs").countDocuments({owner,status:"running",deadline:{$gt:new Date()}}),
                     db.collection("chart_ai_jobs").countDocuments({owner,active:true,status:{$in:["queued","running"]}}),
                     db.collection("trade_review_jobs").countDocuments({owner,active:true,status:{$in:["queued","running"]}}),
                     db.collection("investment_research_jobs").countDocuments({owner,active:true,status:{$in:["queued","running"]}}),
-                    db.collection("investment_monitor_jobs").countDocuments({owner,active:true,status:{$in:["queued","running"]}})
-                ]);process.exitCode=decisions+charts+reviews+research+monitoring?3:0;
+                    db.collection("investment_monitor_jobs").countDocuments({owner,active:true,status:{$in:["queued","running"]}}),
+                    db.collection("backtest_runs").countDocuments({status:{$in:["queued","running"]}}),
+                    db.collection("backtest_explanations").countDocuments({active:true,status:{$in:["queued","running"]}})
+                ]);process.exitCode=decisions+charts+reviews+research+monitoring+backtests+backtestAi?3:0;
             }catch{process.exitCode=4;}finally{await c.close();}
         '; then
             worker_idle=true;break

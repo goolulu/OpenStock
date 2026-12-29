@@ -6,12 +6,14 @@ import {createCommitteeWorker} from '../lib/services/decision-committee-worker';
 import {createReviewWorker} from '../lib/services/trade-review-jobs';
 import {createResearchWorker} from '../lib/services/research-jobs';
 import {createMonitoringWorker} from '../lib/services/investment-monitoring';
+import {explanationService} from '../lib/services/backtest-explanation';
+import {createBacktestService} from '../lib/services/backtest-service';
 import {createChartAiWorker} from '../lib/services/chart-ai-jobs';
 
 const controller=new AbortController();
 for(const signal of ['SIGTERM','SIGINT'] as const)process.once(signal,()=>controller.abort());
 const config=codexSettings();
-const client=config&&process.env.MONGODB_URI?new MongoClient(process.env.MONGODB_URI,{serverSelectionTimeoutMS:10000,connectTimeoutMS:10000,socketTimeoutMS:10000}):undefined;
+const client=process.env.MONGODB_URI?new MongoClient(process.env.MONGODB_URI,{serverSelectionTimeoutMS:10000,connectTimeoutMS:10000,socketTimeoutMS:10000}):undefined;
 const ready='/tmp/openstock-decision-worker-ready';
 let timer:ReturnType<typeof setInterval>|undefined;
 try{
@@ -21,9 +23,11 @@ try{
     const researchWorker=client?createResearchWorker(client.db(),config):undefined;
     const monitorWorker=client?createMonitoringWorker(client.db(),config):undefined;
     const reviewWorker=client?createReviewWorker(client.db(),config):undefined;
+    const backtestWorker=client?createBacktestService(client.db()):undefined;
+    const backtestAiWorker=client?explanationService(client.db(),config):undefined;
     await writeFile(ready,String(Date.now()));
     timer=setInterval(()=>void writeFile(ready,String(Date.now())).catch(()=>controller.abort()),10000);
-    console.log(worker?'Decision worker ready':'Decision worker disabled (configuration missing)');
+    console.log(client?'Background worker ready':'Background worker disabled (database configuration missing)');
     async function loop(label:string,task?:{runNext(signal:AbortSignal):Promise<unknown>}){
         while(!controller.signal.aborted){
             try{if(task)await task.runNext(controller.signal);}
@@ -31,5 +35,5 @@ try{
             await delay(2000,undefined,{signal:controller.signal}).catch(()=>{});
         }
     }
-    await Promise.all([loop('Decision',worker),loop('Chart AI',chartWorker),loop('Trade review',reviewWorker),loop('Investment research',researchWorker),loop('Investment monitoring',monitorWorker)]);
+    await Promise.all([loop('Decision',worker),loop('Chart AI',chartWorker),loop('Trade review',reviewWorker),loop('Investment research',researchWorker),loop('Investment monitoring',monitorWorker),loop('Backtest',backtestWorker),loop('Backtest explanation',backtestAiWorker)]);
 }finally{if(timer)clearInterval(timer);await client?.close();}
