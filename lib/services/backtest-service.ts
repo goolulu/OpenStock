@@ -2,6 +2,7 @@ import {createHash,randomUUID} from 'node:crypto';
 import type {Db} from 'mongodb';
 import {WINDOWS,addDays,eligibleDay,lastCompletedDay,sourceAvailable,summarize,shortcut,configSchema,type Config,type History,type List,type Run,type Source,type Validation,type Checkpoint,type ThesisEvidence} from '@/lib/backtest';
 import {runBacktest,evaluate,sessions} from '@/lib/backtest-engine';
+import {expectedSessions} from '@/lib/backtest-calendar';
 import {charts,candidates} from './backtest-sources';
 import {fetchHistory} from './backtest-market';
 type RunRow=Omit<Run,'id'>&{inputHistory?:{stock:History;spy:History;qqq:History};_id:string;owner:string;lease?:string;leaseUntil?:Date;attempt:number;active:boolean};
@@ -14,9 +15,10 @@ const safe=(e:unknown)=>e instanceof Error&&/^[a-z_0-9:.-]{1,100}$/i.test(e.mess
 const runDto=({_id,owner:_o,lease:_l,leaseUntil:_u,attempt:_a,active:_b,inputHistory:_history,...r}:RunRow):Run=>({id:_id,...r});
 const valDto=({_id,owner:_o,sourceId:_s,nextCheckAt:_n,...v}:ValRow):Validation=>({id:_id,...v});
 const dup=(e:unknown)=>(e as {code?:number})?.code===11000;
-const windows=(s:Source):Checkpoint[]=>WINDOWS.map(window=>({window,dueDate:addDays(eligibleDay(s.issuedAt),window),status:'pending'}));
+const dueDate=(s:Source,window:number)=>{const eligible=eligibleDay(s.issuedAt),first=expectedSessions(eligible,addDays(eligible,10))[0]??eligible;return addDays(first,window);};
+const windows=(s:Source):Checkpoint[]=>WINDOWS.map(window=>({window,dueDate:dueDate(s,window),status:'pending'}));
 function nextCheck(v:Checkpoint[],now:Date){const pending=v.filter(c=>c.status!=='scored');if(!pending.length)return new Date('9999-12-31T00:00:00Z');return new Date(Math.max(now.getTime()+RETRY,Math.min(...pending.map(c=>Date.parse(c.dueDate??now.toISOString())+86400000))));}
-type Reader=(symbol:string,from:string,to:string,now:Date)=>Promise<History>;
+type Reader=(symbol:string,from:string,to:string,now:Date,requiredThrough?:string)=>Promise<History>;
 export function createBacktestService(db:Db,market:Reader=fetchHistory,now=()=>new Date()){
 const runs=db.collection<RunRow>('backtest_runs'),ledger=db.collection<ValRow>('backtest_validations'),requests=db.collection<ScanRow>('backtest_scan_requests');let init:Promise<unknown>|undefined;
 const ready=()=>init??=Promise.all([runs.createIndex({owner:1,createdAt:-1}),runs.createIndex({status:1,createdAt:1}),runs.createIndex({owner:1,active:1},{unique:true,partialFilterExpression:{active:true}}),ledger.createIndex({owner:1,sourceId:1},{unique:true}),ledger.createIndex({nextCheckAt:1}),ledger.createIndex({owner:1,'source.issuedAt':-1}),ledger.createIndex({owner:1,decisionId:1,revision:1,'source.source':1,primary:1},{unique:true,partialFilterExpression:{primary:true}})]).catch(e=>{init=undefined;throw e;});
@@ -29,15 +31,25 @@ async function start(owner:string,input:Config){await ready();const parsed=confi
 async function retry(owner:string,id:string){await ready();try{const r=await runs.findOneAndUpdate({_id:id,owner,status:'failed'},{$set:{status:'queued',active:true},$unset:{error:'',lease:'',leaseUntil:'',finishedAt:''},$inc:{attempt:1}},{returnDocument:'after'});if(!r)throw new BacktestError('retry_unavailable',409);return runDto(r);}catch(e){if(dup(e))throw new BacktestError('backtest_busy',409);throw e;}}
 async function recordEvidence(owner:string,x:{id:string;window:30|90|180;observedOn:string;url:string;finding:string;verdict:ThesisEvidence['verdict']}){await ready();const row=await ledger.findOne({_id:x.id,owner});if(!row)throw new BacktestError('not_found',404);const c=row.checkpoints.find(v=>v.window===x.window);if(!c?.dueDate||c.dueDate>lastCompletedDay(now())||x.observedOn<eligibleDay(row.source.issuedAt)||x.observedOn>c.dueDate)throw new BacktestError('evidence_outside_checkpoint');const entry:ThesisEvidence={id:randomUUID(),window:x.window,observedOn:x.observedOn,url:x.url,finding:x.finding,verdict:x.verdict,recordedAt:now().toISOString()};await ledger.updateOne({_id:row._id,owner},{$push:{thesisEvidence:entry}});return entry;}
 async function requestScan(owner:string){await requests.updateOne({_id:owner},{$set:{requestedAt:now()}},{upsert:true});return {queued:true};}
-async function data(symbol:string,from:string,to:string,at:Date){const keys=[...new Set([symbol,'SPY','QQQ'])];const all=await Promise.all(keys.map(async k=>[k,await market(k,from,to,at)] as const));const m=new Map(all);return {stock:m.get(symbol)!,spy:m.get('SPY')!,qqq:m.get('QQQ')!};}
+async function data(symbol:string,from:string,to:string,at:Date,requiredThrough:string){const keys=[...new Set([symbol,'SPY','QQQ'])];const all=await Promise.all(keys.map(async k=>[k,await market(k,from,to,at,requiredThrough)] as const));const m=new Map(all);return {stock:m.get(symbol)!,spy:m.get('SPY')!,qqq:m.get('QQQ')!};}
 async function executeOne(signal?:AbortSignal){if(signal?.aborted)return false;await ready();const at=now(),lease=randomUUID();await runs.updateMany({status:'running',leaseUntil:{$lte:at}},{$set:{status:'queued'},$unset:{lease:'',leaseUntil:''}});const row=await runs.findOneAndUpdate({status:'queued',active:true},{$set:{status:'running',lease,leaseUntil:new Date(at.getTime()+LEASE)}},{sort:{createdAt:1},returnDocument:'after'});if(!row)return false;const filter={_id:row._id,owner:row.owner,status:'running' as const,lease};
-try{const c=row.config,from=addDays(c.start,-Math.max(400,c.slow*6)),to=lastCompletedDay(at),h=await data(c.symbol,from,to,at),effective=row.source?eligibleDay(row.source.issuedAt):c.start;
+try{const c=row.config,from=addDays(c.start,-Math.max(400,c.slow*6)),to=lastCompletedDay(at),h=await data(c.symbol,from,to,at,c.end),effective=row.source?eligibleDay(row.source.issuedAt):c.start;
 sessions(h.spy,h.qqq,effective,c.end);sessions(h.qqq,h.spy,effective,c.end);
 const result=runBacktest(c,h.stock,h.spy,c.benchmark==='QQQ'?h.qqq:h.spy,row.source);result.dataHash=hash(h);
 if(signal?.aborted)throw Error('worker_interrupted');await runs.updateOne(filter,{$set:{status:'complete',active:false,result,inputHistory:h,metrics:result.metrics,executionState:result.executionState,finishedAt:now().toISOString()},$unset:{lease:'',leaseUntil:'',error:''}});
 }catch(e){await runs.updateOne(filter,{$set:{status:signal?.aborted?'queued':'failed',active:!!signal?.aborted,error:safe(e),finishedAt:now().toISOString()},$unset:{lease:'',leaseUntil:''}});}return true;}
 async function evaluateOne(signal?:AbortSignal){if(signal?.aborted)return false;await ready();const at=now(),row=await ledger.findOne({nextCheckAt:{$lte:at}},{sort:{nextCheckAt:1}});if(!row)return false;const reserved=new Date(at.getTime()+LEASE),lock=await ledger.updateOne({_id:row._id,owner:row.owner,nextCheckAt:row.nextCheckAt},{$set:{nextCheckAt:reserved}});if(!lock.modifiedCount)return false;let values=row.checkpoints;const through=lastCompletedDay(at);
-try{if(row.checkpoints.some(c=>c.status!=='scored'&&c.dueDate!==null&&c.dueDate<=through)){if(row.source.instrument!=='equity'||row.source.currency!=='USD')values=row.checkpoints.map(c=>c.status==='scored'||!c.dueDate||c.dueDate>through?c:{...c,status:'unscorable',reason:'unsupported_instrument'});else{const h=await data(row.source.symbol,eligibleDay(row.source.issuedAt),through,at);values=row.checkpoints.map(c=>{if(c.status==='scored')return c;const v=evaluate(c.window,row.source,h.stock,h.spy,h.qqq,through,at.toISOString());if(v.status==='scored')v.dataHash=hash({stock:v.marketBars,spy:v.spyBars,qqq:v.qqqBars});return v;});}}}catch(e){values=row.checkpoints.map(c=>c.status==='scored'||!c.dueDate||c.dueDate>through?c:{...c,status:'unscorable',reason:safe(e)});}
+// Fetch each mature window independently so missing prices after its end do not
+// invalidate earlier checkpoints. Still request corporate actions through the
+// latest completed date to detect later splits on absolute frozen prices.
+values=await Promise.all(row.checkpoints.map(async c=>{
+ if(c.status==='scored')return c;
+ const due=dueDate(row.source,c.window),base={...c,dueDate:due};
+ if(due>through)return {...base,status:'pending' as const};
+ if(row.source.instrument!=='equity'||row.source.currency!=='USD')return {...base,status:'unscorable' as const,reason:'unsupported_instrument'};
+ try{const h=await data(row.source.symbol,eligibleDay(row.source.issuedAt),through,at,due);const v=evaluate(c.window,row.source,h.stock,h.spy,h.qqq,through,at.toISOString());if(v.status==='scored')v.dataHash=hash({stock:v.marketBars,spy:v.spyBars,qqq:v.qqqBars});return v;}
+ catch(e){return {...base,status:'unscorable' as const,reason:safe(e)};}
+}));
 if(signal?.aborted)return false;await ledger.updateOne({_id:row._id,owner:row.owner,nextCheckAt:reserved},{$set:{checkpoints:values,nextCheckAt:nextCheck(values,at)}});return true;}
 let scanned=0;
 async function runNext(signal?:AbortSignal){if(signal?.aborted)return false;await ready();const at=now();if(at.getTime()-scanned>=SCAN){scanned=at.getTime();const req=await requests.find({}).toArray(),[a,b]=await Promise.all([db.collection('investment_committee_runs').distinct('owner',{status:'complete'}),db.collection('investment_decisions').distinct('owner')]);for(const owner of new Set([...a,...b,...req.map(x=>x._id)].filter((id):id is string=>typeof id==='string'))){if(signal?.aborted)return false;await register(owner);}for(const r of req){await ledger.updateMany({owner:r._id,nextCheckAt:{$gt:at},checkpoints:{$elemMatch:{status:{$ne:'scored'},dueDate:{$lte:lastCompletedDay(at)}}}},{$set:{nextCheckAt:at}});await requests.deleteOne({_id:r._id,requestedAt:r.requestedAt});}}const worked=await executeOne(signal);const evaluated=await evaluateOne(signal);return worked||evaluated;}

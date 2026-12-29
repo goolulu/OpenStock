@@ -4,6 +4,7 @@ import {MongoMemoryServer} from 'mongodb-memory-server-core';
 vi.mock('@/lib/services/decision-codex',()=>({codexSettings:()=>null,runCodexSeat:vi.fn()}));
 import {explanationService} from '@/lib/services/backtest-explanation';
 import {createBacktestService} from '@/lib/services/backtest-service';
+import {parseYahoo} from '@/lib/services/backtest-market';
 import {emptyDecision} from '@/lib/investment-decision';
 import {expectedSessions} from '@/lib/backtest-calendar';
 import type {Config,History} from '@/lib/backtest';
@@ -21,3 +22,27 @@ const svc=createBacktestService(db,market,()=>clock.now);await svc.register('ali
 it('records dated thesis evidence only within matured window, keeps original score',async()=>{const d=emptyDecision();d.thesis='Frozen';d.invalidation='Threshold';const a={revision:2,at:'2026-01-02T22:00:00Z',draft:d};await db.collection('investment_decisions').insertOne({_id:'d',owner:'alice',symbol:'V',approved:a,history:[],draft:d} as never);const svc=createBacktestService(db,market,()=>clock.now);await svc.register('alice');await svc.evaluateOne();const id=(await svc.list('alice')).validations[0].id,before=await svc.readValidation('alice',id);const x={id,window:30 as const,observedOn:'2026-01-30',url:'https://example.org/filing',finding:'Example evidence',verdict:'confirmed' as const};await expect(svc.recordEvidence('bob',x)).rejects.toThrow('not_found');await expect(svc.recordEvidence('alice',{...x,observedOn:'2026-06-01'})).rejects.toThrow('evidence_outside_checkpoint');await svc.recordEvidence('alice',x);const after=await svc.readValidation('alice',id);expect(after.thesisEvidence?.[0].finding).toBe('Example evidence');expect(after.checkpoints).toEqual(before.checkpoints);});
 
 it('AI interpretation runs separately, returns read-only result, no model calls during calculation',async()=>{const svc=createBacktestService(db,market,()=>clock.now),r=await svc.start('alice',c);await svc.executeOne();const before=await svc.readRun('alice',r.id);const seat=vi.fn().mockResolvedValue({value:{summary:'Example',drivers:['Example'],limitations:['No evidence'],improvements:['Check more data']},model:'fixture'});const cfg={owner:'alice',url:'ws://localhost:1234',token:'x'.repeat(24),cwd:'/tmp',activeResearch:true};const ai=explanationService(db,cfg,seat as never);expect(seat).not.toHaveBeenCalled();await expect(ai.start('bob','run',r.id)).rejects.toThrow('codex_not_configured');const j=await ai.start('alice','run',r.id);expect((await ai.start('alice','run',r.id)).id).toBe(j.id);expect(await ai.runNext()).toBe(true);expect(seat).toHaveBeenCalledTimes(1);expect(seat.mock.calls[0][5]).toBeUndefined();const decorated=await ai.decorateRun('alice',await svc.readRun('alice',r.id));expect(decorated.explanation?.report?.summary).toBe('Example');expect(decorated.result).toEqual(before.result);});
+
+
+it('isolates the December 28 Yahoo null close from earlier replay and validation windows, then retries only the failed checkpoint',async()=>{
+ clock.now=new Date('2026-12-29T15:00:00Z');let missing=true;
+ const reader=async(symbol:string,from:string,to:string,now:Date,requiredThrough=to)=>{
+  const dates=expectedSessions(from,to),p=dates.map((_,i)=>100+i/20);
+  return parseYahoo(symbol,{chart:{result:[{meta:{currency:'USD',instrumentType:'EQUITY',exchangeTimezoneName:'America/New_York',dataGranularity:'1d',symbol},timestamp:dates.map(d=>Date.parse(d+'T14:30:00Z')/1000),indicators:{quote:[{open:p,high:p.map(x=>x+1),low:p.map(x=>x-1),close:p.map((x,i)=>missing&&dates[i]==='2026-12-28'?null:x)}],adjclose:[{adjclose:p}]}}]}},from,to,now.toISOString(),requiredThrough);
+ };
+ const svc=createBacktestService(db,reader,()=>clock.now);
+ const run=await svc.start('alice',{...c,symbol:'AMZN',start:'2026-11-25',end:'2026-12-24'});
+ await svc.executeOne();expect((await svc.readRun('alice',run.id)).status).toBe('complete');
+ const bad=await svc.start('alice',{...c,symbol:'AMZN',start:'2026-11-25',end:'2026-12-28'});
+ await svc.executeOne();expect((await svc.readRun('alice',bad.id)).error).toBe('incomplete_daily_bar:2026-12-28');
+ const d=emptyDecision();d.thesis='Frozen';d.invalidation='Threshold';
+ const a={revision:2,at:'2026-09-28T22:00:00Z',draft:d};
+ await db.collection('investment_decisions').insertOne({_id:'d',owner:'alice',symbol:'AMZN',approved:a,history:[],draft:d} as never);
+ await svc.register('alice');await svc.evaluateOne();const id=(await svc.list('alice')).validations[0].id;
+ const prior=await svc.readValidation('alice',id);
+ expect(prior.checkpoints.map(x=>x.status)).toEqual(['scored','unscorable','pending']);
+ expect(prior.checkpoints[1].reason).toBe('incomplete_daily_bar:2026-12-28');
+ missing=false;clock.now=new Date('2026-12-29T22:00:00Z');await svc.evaluateOne();
+ const after=await svc.readValidation('alice',id);expect(after.checkpoints[0]).toEqual(prior.checkpoints[0]);expect(after.checkpoints[1].status).toBe('scored');
+ await svc.retry('alice',bad.id);await svc.executeOne();expect((await svc.readRun('alice',bad.id)).status).toBe('complete');
+});
