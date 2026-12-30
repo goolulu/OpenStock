@@ -1,5 +1,5 @@
 'use client';
-import {useCallback,useEffect,useMemo,useRef,useState} from 'react';
+import {useCallback,useEffect,useLayoutEffect,useMemo,useRef,useState} from 'react';
 import {ShieldCheck,RefreshCw,Settings2,ArrowRight,AlertTriangle,Info} from 'lucide-react';
 import Link from 'next/link';
 import Panel from '@/components/Panel';
@@ -22,33 +22,48 @@ function KPI({label,value,hint,tone}:{label:string;value:string;hint:string;tone
 function RulePill({status}:{status:RiskStatus}){return <span className={cn('pill',statusStyle(status))}>{statusLabels[status]}</span>;}
 function Empty({children}:{children:React.ReactNode}){return <p className="py-6 text-center text-sm text-faint">{children}</p>;}
 const tableClass='w-full text-xs text-start [&_th]:py-2 [&_th]:px-2 [&_th]:text-faint [&_th]:font-medium [&_th]:text-start [&_td]:px-2 [&_td]:py-2 [&_tr]:border-b [&_tr]:border-line [&_tbody_tr:last-child]:border-0';
+const DRAW_HEIGHT=208,DRAW_LEFT=52,DRAW_RIGHT=12,DRAW_TOP=15,DRAW_BOTTOM=166;
 function DrawdownChart({points,bench,benchmark}:{points:RiskDrawdownPoint[];bench:RiskDrawdownPoint[];benchmark:RiskBenchmark}){
-    const [offset,setOffset]=useState(0),[hover,setHover]=useState<number|null>(null),[scale,setScale]=useState(100);
-    const drag=useRef<{x:number;offset:number;width:number}|null>(null);
-    useEffect(()=>{setOffset(0);setHover(null);},[points]);
+    const [offset,setOffset]=useState(0),[hover,setHover]=useState<number|null>(null),[scale,setScale]=useState(100),[width,setWidth]=useState(565);
+    const svg=useRef<SVGSVGElement>(null),drag=useRef<{x:number;offset:number;pixelsPerPoint:number}|null>(null),hasPoints=points.length>0;
+    useEffect(()=>{setOffset(0);setHover(null);drag.current=null;},[points]);
+    // A fixed-height SVG with a 565px viewBox letterboxes on wide panels.
+    // Keep one CSS-pixel coordinate space for the path, labels, pointer and slider.
+    useLayoutEffect(()=>{
+        const element=svg.current;if(!element)return;
+        const measure=()=>{const w=element.getBoundingClientRect().width;if(w>0)setWidth(w);};
+        measure();
+        const observer=typeof ResizeObserver!=='undefined'?new ResizeObserver(measure):null;
+        observer?.observe(element);window.addEventListener('resize',measure);
+        return()=>{observer?.disconnect();window.removeEventListener('resize',measure);};
+    },[hasPoints]);
+    const plotWidth=Math.max(1,width-DRAW_LEFT-DRAW_RIGHT),plotEnd=DRAW_LEFT+plotWidth;
     const maxVisible=Math.max(2,Math.round(points.length*scale/100)),maxOffset=Math.max(0,points.length-maxVisible),back=Math.min(offset,maxOffset);
     const shown=points.slice(Math.max(0,points.length-back-maxVisible),points.length-back);
     const byDate=new Map(bench.map(p=>[p.date,p.value]));const bp=shown.map(p=>({date:p.date,value:byDate.get(p.date)??null}));
     const vals=[...shown,...bp].flatMap(p=>p.value===null?[]:[p.value]),minimum=Math.min(-.1,...vals)*1.1;
-    const x=(i:number)=>42+510*(shown.length<2?0:i/(shown.length-1)),y=(v:number)=>15+150*v/minimum;
+    const x=(i:number)=>DRAW_LEFT+plotWidth*(shown.length<2?.5:i/(shown.length-1)),y=(v:number)=>DRAW_TOP+(DRAW_BOTTOM-DRAW_TOP)*v/minimum;
     const path=(p:RiskDrawdownPoint[])=>{let move=true;return p.map((v,i)=>{if(v.value===null){move=true;return '';}const cmd=move?'M':'L';move=false;return cmd+x(i)+' '+y(v.value);}).join(' ');};
     const selected=hover!==null?shown[hover]:undefined;
-    if(!points.length)return <Empty>暂无可用现金流调整后的组合收益历史。</Empty>;
+    const pointerX=(clientX:number,element:SVGSVGElement)=>{const box=element.getBoundingClientRect();return box.width>0?(clientX-box.left)*width/box.width:null;};
+    if(!hasPoints)return <Empty>暂无可用现金流调整后的组合收益历史。</Empty>;
     return <div>
-        <div className="flex items-center justify-between gap-2 flex-wrap text-xs text-faint"><span>拖动时间轴 / 缩放查看历史 · 鼠标查看日期与回撤</span><label className="flex items-center gap-2">Zoom <input aria-label="Chart zoom" type="range" min="25" max="100" step="5" value={scale} onChange={e=>{setScale(Number(e.target.value));setHover(null);}} className="accent-brand w-20"/></label></div>
-        <svg className="h-52 w-full cursor-crosshair touch-none select-none" viewBox="0 0 565 195" role="img" aria-label="Portfolio drawdown history"
-             onPointerDown={e=>{drag.current={x:e.clientX,offset:back,width:e.currentTarget.getBoundingClientRect().width};e.currentTarget.setPointerCapture(e.pointerId);}}
+        <div className="flex items-center justify-between gap-2 flex-wrap text-xs text-faint"><span>拖动时间轴 / 缩放查看历史 · 鼠标查看日期与回撤</span><label className="flex items-center gap-2">Zoom <input aria-label="Chart zoom" type="range" min="25" max="100" step="5" value={scale} onChange={e=>{const next=Number(e.target.value);setScale(next);setOffset(v=>Math.min(v,Math.max(0,points.length-Math.max(2,Math.round(points.length*next/100)))));setHover(null);drag.current=null;}} className="accent-brand w-20"/></label></div>
+        <svg ref={svg} className="block h-52 w-full cursor-crosshair touch-none select-none" viewBox={`0 0 ${width} ${DRAW_HEIGHT}`} preserveAspectRatio="none" role="img" aria-label="Portfolio drawdown history"
+             onPointerDown={e=>{const local=pointerX(e.clientX,e.currentTarget),box=e.currentTarget.getBoundingClientRect();if(local===null||local<DRAW_LEFT||local>plotEnd||!maxOffset)return;drag.current={x:e.clientX,offset:back,pixelsPerPoint:plotWidth*box.width/width/Math.max(1,shown.length-1)};setHover(null);e.currentTarget.setPointerCapture?.(e.pointerId);}}
              onPointerUp={()=>{drag.current=null;}} onPointerCancel={()=>{drag.current=null;}}
+             onLostPointerCapture={()=>{drag.current=null;}}
              onPointerLeave={()=>{if(!drag.current)setHover(null);}}
-             onPointerMove={e=>{const box=e.currentTarget.getBoundingClientRect();if(drag.current){const change=(e.clientX-drag.current.x)/drag.current.width*shown.length;setOffset(Math.max(0,Math.min(maxOffset,Math.round(drag.current.offset-change))));setHover(null);}else{const i=Math.round(((e.clientX-box.left)/box.width*565-42)/510*(shown.length-1));setHover(Math.max(0,Math.min(shown.length-1,i)));}}}>
-            {[0,.5,1].map(t=><g key={t}><line x1="42" x2="552" y1={y(minimum*t)} y2={y(minimum*t)} stroke="var(--line)"/><text x="4" y={y(minimum*t)+4} fill="var(--faint)" fontSize="10">{num(minimum*t,1)}%</text></g>)}
+             onPointerMove={e=>{if(drag.current){const change=(e.clientX-drag.current.x)/drag.current.pixelsPerPoint;setOffset(Math.max(0,Math.min(maxOffset,Math.round(drag.current.offset+change))));setHover(null);}else{const local=pointerX(e.clientX,e.currentTarget);if(local===null||local<DRAW_LEFT||local>plotEnd){setHover(null);return;}const i=Math.round((local-DRAW_LEFT)/plotWidth*(shown.length-1));setHover(Math.max(0,Math.min(shown.length-1,i)));}}}>
+            {[0,.5,1].map(t=><g key={t}><line x1={DRAW_LEFT} x2={plotEnd} y1={y(minimum*t)} y2={y(minimum*t)} stroke="var(--line)"/><text x="4" y={y(minimum*t)+4} fill="var(--faint)" fontSize="10">{num(t===0?0:minimum*t,1)}%</text></g>)}
             <path d={path(shown)} fill="none" stroke="var(--brand)" strokeWidth="2" vectorEffect="non-scaling-stroke"/>
             {bench.length>0&&<path d={path(bp)} fill="none" stroke="var(--faint)" strokeDasharray="5 4" strokeWidth="1.4" vectorEffect="non-scaling-stroke"/>}
-            {shown.length>0&&<><text x="42" y="186" fontSize="10" fill="var(--faint)">{shown[0]?.date}</text><text textAnchor="end" x="552" y="186" fontSize="10" fill="var(--faint)">{shown.at(-1)?.date}</text></>}
-            {selected&&hover!==null&&<g><line x1={x(hover)} x2={x(hover)} y1="8" y2="168" stroke="var(--brand-ink)" strokeDasharray="3 3"/>{selected.value!==null&&<circle cx={x(hover)} cy={y(selected.value)} r="4" fill="var(--brand)"/>}</g>}
+            {shown.length===1&&<text x={x(0)} textAnchor="middle" y="190" fontSize="10" fill="var(--faint)">{shown[0].date}</text>}
+            {shown.length>1&&<><text x={DRAW_LEFT} y="190" fontSize="10" fill="var(--faint)">{shown[0].date}</text><text textAnchor="end" x={plotEnd} y="190" fontSize="10" fill="var(--faint)">{shown.at(-1)?.date}</text></>}
+            {selected&&hover!==null&&<g><line x1={x(hover)} x2={x(hover)} y1="8" y2={DRAW_BOTTOM+3} stroke="var(--brand-ink)" strokeDasharray="3 3"/>{selected.value!==null&&<circle cx={x(hover)} cy={y(selected.value)} r="4" fill="var(--brand)"/>}</g>}
         </svg>
         <div className="flex flex-wrap gap-4 text-xs"><span className="text-brand-ink">━ Portfolio</span>{bench.length>0&&<span className="text-faint">┄ {benchmark}</span>}<span className="mono">{selected?selected.date+' · '+percent(selected.value,2)+(byDate.has(selected.date)?' · '+benchmark+' '+percent(byDate.get(selected.date),2):''):'缺失区间不连线'}</span></div>
-        <input aria-label="Chart time axis" type="range" min="0" max={maxOffset} value={back} disabled={!maxOffset} onChange={e=>{setOffset(Number(e.target.value));setHover(null);}} className="mt-2 w-full accent-brand"/>
+        <div className="mt-2" style={{marginLeft:DRAW_LEFT/width*100+'%',marginRight:DRAW_RIGHT/width*100+'%'}}><input aria-label="Chart time axis" aria-valuetext={shown.length?`${shown[0].date} – ${shown.at(-1)?.date}`:undefined} type="range" min="0" max={maxOffset} value={maxOffset-back} disabled={!maxOffset} onChange={e=>{setOffset(maxOffset-Number(e.target.value));setHover(null);drag.current=null;}} className="block w-full accent-brand"/></div>
     </div>;
 }
 function CorrelationMatrix({rows}:{rows:RiskDashboardData['matrix']}){
