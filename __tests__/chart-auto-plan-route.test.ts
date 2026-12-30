@@ -1,0 +1,25 @@
+import {beforeEach,expect,it,vi} from 'vitest';
+import {NextRequest} from 'next/server';
+const m=vi.hoisted(()=>({session:vi.fn(),rate:vi.fn(),list:vi.fn(),configure:vi.fn()}));
+vi.mock('server-only',()=>({}));
+vi.mock('@/lib/better-auth/auth',()=>({readAuthoritativeSession:m.session}));
+vi.mock('@/lib/rate-limit',()=>({isRateLimited:m.rate}));
+vi.mock('@/database/mongoose',()=>({connectToDatabase:async()=>({connection:{db:{}}})}));
+vi.mock('@/lib/services/decision-codex',()=>({codexSettings:()=>({owner:'owner'})}));
+vi.mock('@/lib/services/chart-auto-plan',async original=>({...await original<typeof import('@/lib/services/chart-auto-plan')>(),createAutoPlanService:()=>m}));
+import {GET,POST} from '@/app/api/chart-auto-plan/route';
+const request=(body?:unknown,origin='https://openstock.test')=>new NextRequest('https://openstock.test/api/chart-auto-plan',{method:body===undefined?'GET':'POST',headers:{'Content-Type':'application/json',Origin:origin},...(body===undefined?{}:{body:JSON.stringify(body)})});
+const cfg={enabled:true,sources:['watchlist','explicit'],symbols:['V','brk.b','v'],revision:0};
+beforeEach(()=>{vi.clearAllMocks();m.session.mockResolvedValue({user:{id:'owner'}});m.rate.mockResolvedValue(false);m.list.mockResolvedValue({enabled:true,plan:{enabled:false}});m.configure.mockResolvedValue({enabled:true,revision:1});});
+it('only authenticated configured owner can read and write; strict no arbitrary as-of or owner injection',async()=>{
+ m.session.mockResolvedValueOnce(null);expect((await GET(request())).status).toBe(401);
+ m.session.mockResolvedValueOnce({user:{id:'other'}});expect(await (await GET(request())).json()).toEqual({enabled:false});
+ m.session.mockResolvedValueOnce({user:{id:'other'}});expect((await POST(request(cfg))).status).toBe(403);
+ expect((await POST(request(cfg,'https://bad.test'))).status).toBe(403);
+ expect((await POST(request({...cfg,session:'2026-01-01'}))).status).toBe(400);
+ expect((await POST(request({...cfg,owner:'other'}))).status).toBe(400);
+ expect(m.configure).not.toHaveBeenCalled();expect(m.list).not.toHaveBeenCalled();
+ expect((await GET(request())).status).toBe(200);expect(m.list).toHaveBeenCalledWith('owner',undefined);
+ expect((await POST(request(cfg))).status).toBe(200);
+ expect(m.configure).toHaveBeenCalledWith('owner',{...cfg,symbols:['V','BRK-B']});
+});

@@ -9,6 +9,7 @@ import {createMonitoringWorker} from '../lib/services/investment-monitoring';
 import {explanationService} from '../lib/services/backtest-explanation';
 import {createBacktestService} from '../lib/services/backtest-service';
 import {createChartAiWorker} from '../lib/services/chart-ai-jobs';
+import {createAutoPlanWorker} from '../lib/services/chart-auto-plan';
 
 const controller=new AbortController();
 for(const signal of ['SIGTERM','SIGINT'] as const)process.once(signal,()=>controller.abort());
@@ -20,6 +21,7 @@ try{
     if(client)await client.connect();
     const worker=client?createCommitteeWorker(client.db(),config):undefined;
     const chartWorker=client?createChartAiWorker(client.db(),config):undefined;
+    const chartAutoWorker=client?createAutoPlanWorker(client.db(),config):undefined;
     const researchWorker=client?createResearchWorker(client.db(),config):undefined;
     const monitorWorker=client?createMonitoringWorker(client.db(),config):undefined;
     const reviewWorker=client?createReviewWorker(client.db(),config):undefined;
@@ -35,5 +37,5 @@ try{
             await delay(2000,undefined,{signal:controller.signal}).catch(()=>{});
         }
     }
-    await Promise.all([loop('Decision',worker),loop('Chart AI',chartWorker),loop('Trade review',reviewWorker),loop('Investment research',researchWorker),loop('Investment monitoring',monitorWorker),loop('Backtest',backtestWorker),loop('Backtest explanation',backtestAiWorker)]);
+    await Promise.all([loop('Decision',worker),loop('Chart AI',chartWorker),loop('Chart analysis plan',chartAutoWorker),loop('Trade review',reviewWorker),loop('Investment research',researchWorker),loop('Investment monitoring',monitorWorker),loop('Backtest',backtestWorker),loop('Backtest explanation',backtestAiWorker)]);
 }finally{if(timer)clearInterval(timer);await client?.close();}

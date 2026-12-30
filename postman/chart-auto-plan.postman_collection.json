@@ -1,0 +1,88 @@
+{
+  "info": {
+    "name": "Automatic chart analysis plan",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "http://localhost:3000"
+    }
+  ],
+  "item": [
+    {
+      "name": "Read own plan or disabled state",
+      "request": {
+        "method": "GET",
+        "url": "{{baseUrl}}/api/chart-auto-plan"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('read isolated plan',()=>{pm.response.to.have.status(200);const r=pm.response.json();pm.expect(r.enabled).to.be.a('boolean');if(r.enabled){pm.expect(r.plan.revision).to.be.a('number');pm.expect(r.runs).to.be.an('array');pm.collectionVariables.set('revision',r.plan.revision);}});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Reject client-supplied historical session",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": "{{baseUrl}}/api/chart-auto-plan",
+        "body": {
+          "mode": "raw",
+          "raw": "{\"enabled\":false,\"sources\":[\"explicit\"],\"symbols\":[\"SPY\"],\"revision\":{{revision}},\"session\":\"2026-05-01\"}"
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('unknown date rejected',()=>pm.response.to.have.status(400));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Save DISABLED plan settings (local test owner only)",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": "{{baseUrl}}/api/chart-auto-plan",
+        "body": {
+          "mode": "raw",
+          "raw": "{\"enabled\":false,\"sources\":[\"explicit\"],\"symbols\":[\"SPY\"],\"revision\":{{revision}}}"
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('explicit disabled state persisted',()=>{pm.response.to.have.status(200);const r=pm.response.json();pm.expect(r.plan.enabled).to.eql(false);pm.expect(r.plan.symbols).to.eql(['SPY']);});"
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}
