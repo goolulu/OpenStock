@@ -6,7 +6,7 @@ import type {ChartPattern} from '@/lib/chart-patterns';
 import type {TradeSignal} from '@/lib/services/trade-signals';
 
 const LEASE=90_000,TIMEOUT=30*60_000;
-type Job=Omit<ChartAiView,'snapshot'|'comparison'>&{owner:string;active:boolean;snapshot:ChartAiSnapshot;companionSnapshot?:ChartAiSnapshot;companionResult?:ChartAiView['result'];companionSavedPattern?:ChartPattern;companionSavedSignal?:TradeSignal;lease?:string;leaseUntil?:Date;expiresAt?:Date};
+type Job=Omit<ChartAiView,'snapshot'|'comparison'>&{owner:string;active:boolean;snapshot:ChartAiSnapshot;companionSnapshot?:ChartAiSnapshot;companionResult?:ChartAiView['result'];companionValidationWarnings?:string[];companionSavedPattern?:ChartPattern;companionSavedSignal?:TradeSignal;lease?:string;leaseUntil?:Date;expiresAt?:Date};
 type Config=NonNullable<ReturnType<typeof codexSettings>>;
 export class ChartAiError extends Error {constructor(public code:string,public status=400){super(code);}}
 const snapshotInfo=(s:ChartAiSnapshot)=>({first:s.bars[0].time,last:s.bars.at(-1)!.time,count:s.bars.length,source:s.source,currency:s.currency,capturedAt:s.capturedAt});
@@ -17,13 +17,15 @@ function projectJob(job:Job,timeframe:ChartAiSelection['timeframe']){
     const other=isCompanion?job.snapshot:job.companionSnapshot;
     const result=isCompanion?job.companionResult:job.result;
     const otherResult=isCompanion?job.result:job.companionResult;
-    return {...job,timeframe,snapshot,result,isCompanion,savedPattern:isCompanion?job.companionSavedPattern:job.savedPattern,savedSignal:isCompanion?job.companionSavedSignal:job.savedSignal,
-        comparison:other?{timeframe:other.timeframe,snapshot:snapshotInfo(other),summary:otherResult?.summary}:undefined};
+    const validationWarnings=isCompanion?job.companionValidationWarnings:job.validationWarnings;
+    const otherWarnings=isCompanion?job.validationWarnings:job.companionValidationWarnings;
+    return {...job,timeframe,snapshot,result,isCompanion,validationWarnings,savedPattern:isCompanion?job.companionSavedPattern:job.savedPattern,savedSignal:isCompanion?job.companionSavedSignal:job.savedSignal,
+        comparison:other?{timeframe:other.timeframe,snapshot:snapshotInfo(other),summary:otherResult?.summary,validationWarnings:otherWarnings}:undefined};
 }
 export function chartAiView(job:Job,timeframe=job.timeframe):ChartAiView{
     const p=projectJob(job,timeframe);
-    const {id,symbol,createdAt,finishedAt,status,result,model,error,savedPattern,savedSignal,comparison,combinedSummary}=p;
-    return {id,symbol,timeframe,createdAt,finishedAt,status,result,model,error,savedPattern,savedSignal,comparison,combinedSummary,snapshot:snapshotInfo(p.snapshot)};
+    const {id,symbol,createdAt,finishedAt,status,result,model,error,savedPattern,savedSignal,comparison,combinedSummary,validationWarnings}=p;
+    return {id,symbol,timeframe,createdAt,finishedAt,status,result,model,error,savedPattern,savedSignal,comparison,combinedSummary,validationWarnings,snapshot:snapshotInfo(p.snapshot)};
 }
 export function createChartAiJobs(db:Db){
     const jobs=db.collection<Job>('chart_ai_jobs');

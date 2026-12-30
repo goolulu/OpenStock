@@ -82,7 +82,11 @@ describe('chart analysis isolated job',()=>{
     expect((await svc.latest('a',selection))?.savedPattern).toBeUndefined();
     expect((await svc.latest('a',{symbol:'V',timeframe:'1w'}))?.savedPattern).toMatchObject({id:'weekly'});
     await expect(svc.read('b',job.id,{symbol:'V',timeframe:'1w'})).rejects.toMatchObject({code:'job_not_found'});
-    expect(()=>checkedChartAiJoint(snapshot,weekly,{...payload,weekly:valid})).toThrow('chart_invalid_anchors');
+    const filtered=checkedChartAiJoint(snapshot,weekly,{...payload,weekly:{...valid,keyLevels:[valid.keyLevels![0],{...valid.keyLevels![0],low:1,high:2}]}});
+    expect(filtered.result).toEqual(valid);
+    expect(filtered.companionResult.pattern).toBeNull();
+    expect(filtered.companionResult.keyLevels).toEqual(valid.keyLevels);
+    expect(filtered.companionValidationWarnings).toHaveLength(2);
     expect(JSON.stringify(z.toJSONSchema(chartAiMultiGeneratedResult,{target:'draft-7'}))).not.toContain('oneOf');
  });
  it('recovers stale leases and rejects hallucinated anchors without saving',async()=>{

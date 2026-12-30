@@ -37,6 +37,11 @@ export default function ChartAiAnalysisPanel({symbol,timeframe,onPattern,onSigna
         {history.error&&<button className="btn btn-ghost text-xs" onClick={()=>void load()}>重试读取分析记录</button>}
         {job?.status==='succeeded'&&result&&<div className="mt-3 space-y-2">
             {job.combinedSummary&&<div className="rounded-md border border-line p-3"><h3 className="font-semibold">多周期综合判断 / Daily + Weekly</h3><p className="mt-1 whitespace-pre-wrap">{job.combinedSummary}</p></div>}
+            {(job.validationWarnings?.length||job.comparison?.validationWarnings?.length)?<div role="status" className="rounded border border-amber-500/40 p-2 text-xs text-amber-400">
+                {job.validationWarnings?.map(w=><p key={w}>{timeframe==='1d'?'日线':'周线'}：{w}</p>)}
+                {job.comparison?.validationWarnings?.map(w=><p key={w}>{job.comparison!.timeframe==='1d'?'日线':'周线'}：{w}</p>)}
+                <p>仅显示及保存通过校验的标注；文字分析不代表被剔除价位有效。</p>
+            </div>:null}
             <div className="grid gap-2 md:grid-cols-2">
                 <div className="rounded border border-line p-3"><h3 className="font-semibold">{timeframe==='1d'?'日线':'周线'}分析 · 当前图表</h3><p className="mt-1 whitespace-pre-wrap">{result.summary}</p></div>
                 {job.comparison&&<div className="rounded border border-line p-3"><h3 className="font-semibold">{job.comparison.timeframe==='1d'?'日线':'周线'}分析</h3><p className="text-xs text-faint">{job.comparison.snapshot.count} candles · {job.comparison.snapshot.first} – {job.comparison.snapshot.last}</p><p className="mt-1 whitespace-pre-wrap">{job.comparison.summary}</p><p className="text-xs text-faint">切换对应 K 线周期查看形态、关键价位和交易信号。</p></div>}
