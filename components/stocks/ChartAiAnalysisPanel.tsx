@@ -33,7 +33,7 @@ export default function ChartAiAnalysisPanel({symbol,timeframe,onPattern,onSigna
                 <option value="latest">{simulation?'最近一次模拟':'最新分析'}</option>{!simulation&&<option value="history">历史分析 / 时间分段</option>}<option value="specified">指定版本</option></select></label>
             {mode==='specified'&&<select className="bg-frame border border-line rounded p-1" aria-label="指定分析版本" value={version?.id??''} onChange={e=>onMode('specified',e.target.value)}>{data.versions.map(v=><option key={v.id} value={v.id}>{v.mode==='historical'?'历史截点 '+v.asOf+' · ':v.mode==='scheduled'?'自动分析 '+v.asOf+' · ':''}{(v.finishedAt??v.createdAt).slice(0,19).replace('T',' ')} UTC · {v.comparison?'日+周':v.result?.keyLevels===undefined?'旧版':'单周期'} </option>)}</select>}
             {data.nextCursor&&<button className="btn btn-ghost text-xs" onClick={()=>void load(data.nextCursor!)}>加载更早版本</button>}
-            <span className="text-faint">{simulation?'只显示选中模拟的参考叠加；非当期发布结果。':mode==='history'?'图表按时间分段；此处展示最新详情。':mode==='specified'?'指定快照仅作对照，不代表之后持续有效。':'价位仅自分析时点向后有效。'}</span>
+            <span className="text-faint">{simulation?'截点后的色带仅为回测参考，不表示预测持续有效；需加载相同来源历史 candles。':mode==='history'?'图表按时间分段；此处展示最新详情。':mode==='specified'?'指定快照仅作对照，不代表之后持续有效。':'价位仅自分析时点向后有效。'}</span>
             </div>}
         {job?.mode==='historical'&&<p className="mt-2 text-xs text-amber-400">模拟截点 {job.asOf} · 实际生成 {(job.finishedAt??job.createdAt).slice(0,19).replace('T',' ')} UTC</p>}
         {job?.mode==='scheduled'&&<p className="mt-2 text-xs text-faint">自动分析 · 截点 {job.asOf} · 实际生成 {(job.finishedAt??job.createdAt).slice(0,19).replace('T',' ')} UTC</p>}
@@ -68,7 +68,7 @@ export default function ChartAiAnalysisPanel({symbol,timeframe,onPattern,onSigna
                 </div>
             </div>
             <p className="text-xs text-faint">Model: {job.model??'Unknown'} · {simulation?'历史模拟永不发布为实时标注。':'AI 版本预览自动保留，不会发布交易信号或形态；确认后才保存为原有图表标注。'}</p>
-            <a className="btn btn-ghost text-xs" href={'/backtest?chartJob='+encodeURIComponent(job.id)+'&timeframe='+timeframe}>{simulation?'查看历史模拟回测':'查看分析前瞻验证'}</a>
+            {job.mode&&<a className="btn btn-ghost text-xs" href={'/backtest?chartJob='+encodeURIComponent(job.id)+'&timeframe='+timeframe}>{simulation?'查看历史模拟回测':'查看分析前瞻验证'}</a>}
         </div>}
     </section>;
 }
