@@ -43,6 +43,15 @@ describe('risk exposure coverage receipts',()=>{
     const r=raw();r.events.push({...event,id:'T2',identity:'Disclosed approval milestone',direction:'positive',category:'forward_catalysts',status:'scheduled',occurrenceOn:'2027-01-29',effectiveOn:null,relativeDeadline:null});r.rows=r.rows.map(x=>x.category==='forward_catalysts'?{...x,status:'found',eventIds:['T2']}:x);
     const c=validateCoverage(r,trace(),asOf,at,'main');expect(c.events.map(e=>e.direction)).toEqual(['negative','positive']);expect(c.rows.at(-1)?.eventIds).toEqual(['T2']);
  });
+ it('retains independently known effective date even if occurrence unknown and allows cross-category receipt associations',()=>{
+    const r=raw();r.events.push({...event,id:'T4',identity:'Effective easing rule',category:'sanctions_access',direction:'positive',status:'effective',occurrenceOn:null,effectiveOn:'2026-12-22',relativeDeadline:null});
+    r.rows=r.rows.map(x=>x.category==='material_news'?{...x,status:'found',eventIds:['T4']}:x);
+    const c=validateCoverage(r,trace(),asOf,at,'main');expect(c.events.find(e=>e.id==='T4')).toMatchObject({status:'effective',effectiveOn:'2026-12-22',occurrenceOn:null});expect(c.rows.filter(x=>x.category==='material_news').every(x=>x.status==='found'&&x.eventIds.includes('T4'))).toBe(true);expect(c.rows.filter(x=>x.category==='sanctions_access').every(x=>x.status==='inconclusive')).toBe(true);
+ });
+ it('retains sourced forward milestones with unknown exact date without scoring the 180-day window',()=>{
+    const r=raw();r.events.push({...event,id:'T3',identity:'Public quarter milestone',category:'forward_catalysts',direction:'positive',status:'scheduled',occurrenceOn:null,effectiveOn:null,relativeDeadline:null,trigger:'Expected Q1, exact day not provided'});r.rows=r.rows.map(x=>x.category==='forward_catalysts'?{...x,status:'found',eventIds:['T3']}:x);
+    const c=validateCoverage(r,trace(),asOf,at,'main');expect(c.status).toBe('partial');expect(c.events.find(e=>e.id==='T3')).toMatchObject({timingUnverified:true,occurrenceOn:null,effectiveOn:null});expect(c.rows.at(-1)).toMatchObject({status:'inconclusive',eventIds:['T3']});
+ });
  it('independent no-new-candidate fixture never triggers reconciliation or fabricates a claim',()=>{
     const main=valid(),recall=validateCoverage({...raw(),events:[],rows},trace(),asOf,at,'recall');const merged=mergeCoverage(main,recall,'No new candidates','fixture',100);
     expect(merged.recall.candidateIds).toEqual([]);expect(merged.recall.status).toBe('no-new-candidate');expect(finalizeCoverage(merged).status).toBe('checked');expect(recallPrompt('TEST',asOf,main)).not.toMatch(/AMAT|PRAX|MATCH Act/);

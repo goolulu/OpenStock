@@ -41,7 +41,7 @@ export default function ResearchRiskCoveragePanel({coverage,origin}:{coverage:Re
     const counts=['found','none-found','inconclusive','not-applicable'].map(status=>({status,total:coverage.rows.filter(r=>r.status===status).length}));
     const eventCard=(e:ResearchRiskCoverage['events'][number])=><article key={e.id} className={box}>
                     <div className="flex flex-wrap items-start justify-between gap-2"><div className="min-w-0"><p className="text-xs text-faint break-words">{e.id} · {label(e.category)} · {label(e.status)}</p><h4 className="text-sm font-semibold break-words">{e.identity}</h4>{recalled.has(e.id)&&<span className="text-xs text-brand-ink">独立复查新增候选</span>}</div><Status value={e.direction}/></div>
-                    <div className="grid sm:grid-cols-3 gap-2 text-xs text-faint mt-2"><span>披露 {when(e.disclosedOn)}</span><span>发生 {when(e.occurrenceOn)}</span><span>生效 {when(e.effectiveOn)}</span></div>
+                    {e.timingUnverified&&<p className="text-xs text-warn mt-1">已披露事件，但精确发生/里程碑日期尚不明；不计入已核验的完整时间窗。</p>}<div className="grid sm:grid-cols-3 gap-2 text-xs text-faint mt-2"><span>披露 {when(e.disclosedOn)}</span><span>发生 {when(e.occurrenceOn)}</span><span>生效 {when(e.effectiveOn)}</span></div>
                     {e.relativeDeadline&&<div className="text-xs text-warn mt-2 break-words">相对期限：{e.relativeDeadline.baseEvent} 后 {e.relativeDeadline.offsetDays} 天；基准日 {when(e.relativeDeadline.baseDate)}。{!e.relativeDeadline.baseDate?'基准日未确认，不推定日历日期。':''}{refs(e.relativeDeadline.sourceIds)}</div>}
                     <p className="text-sm mt-2 break-words"><b>重大性</b> · {e.materiality}</p><p className="text-sm mt-1 break-words"><b>触发条件</b> · {e.trigger}</p>{refs(e.sourceIds)}
                 </article>;

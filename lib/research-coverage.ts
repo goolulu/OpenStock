@@ -20,12 +20,13 @@ const row=z.strictObject({category,window,status,exposureIds:ref,sourceIds:ref,e
 export const riskCoverageInputSchema=z.strictObject({exposures:z.array(exposure).max(20),sources:z.array(source).max(12),events:z.array(event).max(16),rows:z.array(row).max(16)});
 export const recallCoverageSchema=riskCoverageInputSchema.extend({reason:str(700)});
 const verifiedSource=source.extend({publishedOn:date,retrievedAt:str(35),url:z.url({protocol:/^https$/}).max(800),aliases:z.array(z.url({protocol:/^https$/}).max(800)).max(12).optional()});
+const verifiedEvent=event.extend({timingUnverified:z.boolean().optional()});
 const verifiedRow=row.omit({queries:true}).extend({receiptIds:z.array(id).max(32)});
 const receipt=z.strictObject({id,serverItemId:z.string().max(180).optional(),phase:z.enum(['main','recall']),kind:z.enum(['search','openPage','findInPage','other','unknown']),queries:z.array(str(400)).max(8),url:z.union([z.url({protocol:/^https$/}).max(800),z.null()]),at:str(35)});
 const claim=z.strictObject({kind:z.enum(['evidence','inference','unknown']),statement:str(650),evidenceIds:z.array(id).max(6),eventIds:z.array(id).min(1).max(8)});
 export const coverageReconciliationSchema=z.strictObject({overviewAddendum:str(700),riskClaims:z.array(claim).min(1).max(8),checks:z.array(str(300)).min(1).max(8)});
 export const researchRiskCoverageSchema=z.strictObject({
- asOf:date,checkedAt:str(35),status:z.enum(['pending','checked','partial']),structuralPartial:z.boolean().optional(),exposures:z.array(exposure).max(40),rows:z.array(verifiedRow).max(16),events:z.array(event).max(32),
+ asOf:date,checkedAt:str(35),status:z.enum(['pending','checked','partial']),structuralPartial:z.boolean().optional(),exposures:z.array(exposure).max(40),rows:z.array(verifiedRow).max(16),events:z.array(verifiedEvent).max(32),
  sources:z.array(verifiedSource).max(24),receipts:z.array(receipt).max(240),
  recall:z.strictObject({status:z.enum(['pending','no-new-candidate','reconciled','partial']),reason:str(700),model:str(120).optional(),candidateIds:z.array(id).max(32),latencyMs:z.number().finite().nonnegative().optional()}),
  reconciliation:coverageReconciliationSchema.optional()
@@ -82,30 +83,37 @@ export function validateCoverage(raw:unknown,trace:ResearchTrace,asOf:string,che
  for(const e of input.events){
    if(eventCounts.get(e.id)!==1||!all(e.sourceIds)||!date.safeParse(e.disclosedOn).success||[e.occurrenceOn,e.effectiveOn,e.relativeDeadline?.baseDate].some(d=>d!=null&&!date.safeParse(d).success)||e.disclosedOn>asOf||!e.sourceIds.some(id=>valid.find(s=>s.id===byId.get(id))!.publishedOn>=e.disclosedOn))continue;
    if(e.relativeDeadline&&(!all(e.relativeDeadline.sourceIds)||!e.relativeDeadline.baseDate&&e.effectiveOn!==null||e.relativeDeadline.baseDate&&e.relativeDeadline.baseDate>asOf))continue;
-   if(['occurred','enacted','effective','withdrawn'].includes(e.status)&&(!e.occurrenceOn||e.occurrenceOn>asOf))continue;
+   if(['enacted','withdrawn'].includes(e.status)&&(!e.occurrenceOn||e.occurrenceOn>asOf))continue;
+   if((e.status==='occurred'||e.status==='effective')&&e.occurrenceOn&&e.occurrenceOn>asOf)continue;
    if(['announced','proposed','passed','enrolled'].includes(e.status)&&e.occurrenceOn&&e.occurrenceOn>asOf)continue;
    if(e.status==='effective'&&(!e.effectiveOn||e.effectiveOn>asOf))continue;
    if(e.effectiveOn&&e.relativeDeadline?.baseDate&&e.effectiveOn!==day(e.relativeDeadline.baseDate,e.relativeDeadline.offsetDays))continue;
-   if(!requiredCoverage.some(r=>(r.category===e.category||r.category==='forward_catalysts')&&relevant(e,r.window)))continue;
-   const value={...e,sourceIds:map(e.sourceIds),relativeDeadline:e.relativeDeadline?{...e.relativeDeadline,sourceIds:map(e.relativeDeadline.sourceIds)}:null};
+   const withinScope=requiredCoverage.some(r=>(r.category===e.category||r.category==='forward_catalysts')&&relevant(e,r.window));
+   // A sourced forward milestone with an unspecified exact day remains useful
+   // as conditional/unscored evidence; never invent a date or score the window.
+   const unknownForward=!withinScope&&e.category==='forward_catalysts'&&e.occurrenceOn===null&&e.effectiveOn===null&&!e.relativeDeadline?.baseDate&&['announced','scheduled','conditional','uncertain'].includes(e.status);
+   if(!withinScope&&!unknownForward)continue;
+   const timingUnverified=unknownForward||e.status==='occurred'&&e.occurrenceOn===null;
+   const value={...e,...(timingUnverified?{timingUnverified:true}:{}),sourceIds:map(e.sourceIds),relativeDeadline:e.relativeDeadline?{...e.relativeDeadline,sourceIds:map(e.relativeDeadline.sourceIds)}:null};
    const prior=events.find(v=>eventKey(v)===eventKey(value)&&v.category===value.category);if(prior){if(prior.status===value.status&&prior.effectiveOn===value.effectiveOn&&prior.occurrenceOn===value.occurrenceOn&&prior.direction===value.direction){prior.sourceIds=uniq([...prior.sourceIds,...value.sourceIds]).slice(0,12);eventRefs.set(e.id,prior.id);continue;}internalConflict=true;}
    events.push(value);eventRefs.set(e.id,e.id);
  }
  const rows:Row[]=requiredCoverage.map(required=>{
    const found=input.rows.filter(r=>sameRow(r,required));
    if(found.length!==1)return {...required,status:'inconclusive',exposureIds:[],sourceIds:[],eventIds:[],receiptIds:[],reason:found.length?'重复覆盖记录，未核验':'未检查 '+rowNeeded(required.category)};
-   const r=found[0],sourceIds=map(r.sourceIds),exposureIds=r.exposureIds.filter(x=>expIds.has(x)),eventIds=uniq(r.eventIds.flatMap(id=>eventRefs.has(id)?[eventRefs.get(id)!]:[])).filter(id=>events.some(e=>e.id===id&&(e.category===r.category||r.category==='forward_catalysts')&&relevant(e,r.window)));
+   const r=found[0],sourceIds=map(r.sourceIds),exposureIds=r.exposureIds.filter(x=>expIds.has(x)),eventIds=uniq(r.eventIds.flatMap(id=>eventRefs.has(id)?[eventRefs.get(id)!]:[])).filter(id=>events.some(e=>e.id===id&&(relevant(e,r.window)||r.category==='forward_catalysts'&&e.timingUnverified)));
    const matchedSearch=observed.filter(x=>x.kind==='search'&&x.queries.some(q=>r.queries.some(y=>norm(q)===norm(y))));
    const sourceUrls=new Set(valid.filter(s=>sourceIds.includes(s.id)||events.some(e=>eventIds.includes(e.id)&&e.sourceIds.includes(s.id))).flatMap(s=>[s.url,...(s.aliases??[])]));
    const matchedOpen=observed.filter(x=>(x.kind==='openPage'||x.kind==='findInPage')&&!!x.url&&sourceUrls.has(x.url));
    const receiptIds=uniq([...matchedSearch,...matchedOpen].map(x=>x.id)).slice(0,32);
    const exposureValid=exposureIds.length>0&&r.exposureIds.every(x=>expIds.has(x));
    const searchValid=matchedSearch.length>0&&matchedOpen.length>0&&all(r.sourceIds);
-   const completeEvents=eventIds.length>0&&r.eventIds.every(id=>eventRefs.has(id))&&eventIds.every(id=>events.find(e=>e.id===id)!.sourceIds.some(sid=>valid.filter(s=>s.id===sid).some(s=>matchedOpen.some(o=>o.url===s.url||(s.aliases??[]).includes(o.url??'')))));
-   const ok=r.status==='found'?exposureValid&&completeEvents&&searchValid:r.status==='none-found'?exposureValid&&searchValid&&r.eventIds.length===0:r.status==='not-applicable'?exposureValid&&all(r.sourceIds)&&matchedOpen.length>0&&r.eventIds.length===0:false;
+   const completeEvents=eventIds.length>0&&r.eventIds.every(id=>eventRefs.has(id)&&eventIds.includes(eventRefs.get(id)!))&&eventIds.every(id=>!events.find(e=>e.id===id)!.timingUnverified)&&eventIds.every(id=>events.find(e=>e.id===id)!.sourceIds.some(sid=>valid.filter(s=>s.id===sid).some(s=>matchedOpen.some(o=>o.url===s.url||(s.aliases??[]).includes(o.url??'')))));
+   const contradictoryEvent=events.some(e=>(e.category===r.category||r.category==='forward_catalysts')&&relevant(e,r.window));
+   const ok=r.status==='found'?exposureValid&&completeEvents&&searchValid:r.status==='none-found'?exposureValid&&searchValid&&r.eventIds.length===0&&!contradictoryEvent:r.status==='not-applicable'?exposureValid&&all(r.sourceIds)&&matchedOpen.length>0&&r.eventIds.length===0&&!contradictoryEvent:false;
    return {...required,status:ok?r.status:'inconclusive',exposureIds,sourceIds,eventIds,receiptIds,reason:(ok?r.reason:r.reason+'；未能核验完整暴露依据、事件、搜索原文或原文回执；不代表不存在。').slice(0,500)};
  });
- const partial=internalConflict||rows.some(r=>r.status==='inconclusive')||input.events.length!==events.length&&input.events.some(e=>!eventRefs.has(e.id));
+ const partial=internalConflict||events.some(e=>e.timingUnverified)||rows.some(r=>r.status==='inconclusive')||input.events.length!==events.length&&input.events.some(e=>!eventRefs.has(e.id));
  return {asOf,checkedAt,status:partial?'partial':'pending',structuralPartial:partial,exposures,rows,events,sources:valid,receipts:observed,recall:{status:'pending',reason:'等待独立漏项复查',candidateIds:[]}};
 }
 export function mergeCoverage(main:ResearchRiskCoverage,recall:ResearchRiskCoverage,reason:string,model:string,latencyMs:number):ResearchRiskCoverage{
