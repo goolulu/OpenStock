@@ -6,6 +6,9 @@ vi.mock('@/lib/services/decision-codex',()=>({codexSettings:()=>null,runCodexSea
 import {autoPlanInput,dispatchSession,closingPrint} from '@/lib/chart-auto-plan';
 import {confirmedChartSnapshot} from '@/lib/services/chart-auto-market';
 import {createAutoPlanService} from '@/lib/services/chart-auto-plan';
+import {createChartAiWorker,createChartAiJobs} from '@/lib/services/chart-ai-jobs';
+import {createBacktestService} from '@/lib/services/backtest-service';
+import type {runCodexSeat} from '@/lib/services/decision-codex';
 import {expectedSessions} from '@/lib/backtest-calendar';
 import {randomUUID} from 'node:crypto';
 import type {ChartAiSnapshot,ChartAiView} from '@/lib/chart-ai';
@@ -115,4 +118,32 @@ describe('durable automatic plans',()=>{
     expect((await s.list('a')).runs.map(r=>r.status).sort()).toEqual(['skipped','submitted']);
     expect(start).toHaveBeenCalledTimes(1);
  });
+});
+
+it('integrates automatic plan → actual chart worker → permanent validation ledger, and isolates historical run',async()=>{
+ const owner='integration',clockNow=new Date('2026-06-09T22:30:00Z');clock.now=clockNow;
+ // Both services use the same actual simulated wall clock; record completion
+ // after the next opening to ensure the validation cannot backdate it.
+ vi.setSystemTime(clockNow);
+ try{
+  const service=createAutoPlanService(db,()=>clock.now,fetchMarket),settings={owner,url:'ws://localhost:1234',token:'x'.repeat(24),cwd:'/tmp'};
+  await service.configure(owner,config(['explicit'],['V']));clock.now=new Date('2026-06-10T13:20Z');vi.setSystemTime(clock.now);expect(await service.runNext(owner)).toBe(true);
+  const before=(await service.list(owner)).runs[0];expect(before.status).toBe('submitted');
+  const chart=createChartAiJobs(db),snapshot=confirmedChartSnapshot('V',session,yahoo(),clock.now);
+  const seat=vi.fn(async(_cfg,prompt,schema)=>{const blind=prompt.includes('匿名指数');const generic={summary:'Observed structure',pattern:null,keyLevels:[],signal:{direction:'BUY',rationale:'Price condition',entryPrice:blind?100:102,stopLoss:blind?99:100,takeProfit:blind?101:104}};return {value:schema.parse({daily:generic,weekly:generic,combinedSummary:'Both frames'}),model:'fixture'};}) as unknown as typeof runCodexSeat;
+  clock.now=new Date('2026-06-10T13:35Z');vi.setSystemTime(clock.now);
+  expect(await createChartAiWorker(db,settings,seat).runNext()).toBe(true);
+  await service.runNext(owner);
+  const completed=(await service.list(owner)).runs[0];expect(completed.status).toBe('succeeded');expect(completed.jobId).toBe(before.jobId);expect(completed.finishedAt).toBe(clock.now.toISOString());
+  const bt=createBacktestService(db,undefined,()=>clock.now);await bt.register(owner);
+  const v=await bt.chartValidation(owner,completed.jobId!,'1d');expect(v).toMatchObject({cohort:'prospective',source:{asOf:session,chartMode:'scheduled',issuedAt:clock.now.toISOString()}});
+  expect(v.checkpoints[0].dueDate).toBe('2026-06-17');
+  const h=await chart.start(owner,snapshot.daily,snapshot.weekly,{mode:'historical',asOf:session});
+  expect(await createChartAiWorker(db,settings,seat).runNext()).toBe(true);
+  await bt.register(owner);const sim=await bt.chartValidation(owner,h.id,'1d');
+  expect(sim.cohort).toBe('simulation');expect(sim.checkpoints[0].dueDate).toBe('2026-06-16');
+  expect((await chart.latest(owner,snapshot.daily))?.id).toBe(before.jobId);expect((await chart.latest(owner,snapshot.daily,'historical'))?.id).toBe(h.id);
+  expect((await bt.chartValidationList(owner,{mode:'scheduled',cohort:'prospective',timeframe:'1d',window:5,groupBy:'symbol'})).total).toBe(1);
+  expect((await bt.chartValidationList(owner,{mode:'historical',cohort:'simulation',timeframe:'1d',window:5,groupBy:'symbol'})).total).toBe(1);
+ }finally{vi.useRealTimers();}
 });
