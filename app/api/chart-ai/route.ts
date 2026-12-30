@@ -4,13 +4,15 @@ import {readAuthoritativeSession} from '@/lib/better-auth/auth';
 import {isRateLimited} from '@/lib/rate-limit';
 import {connectToDatabase} from '@/database/mongoose';
 import {codexSettings} from '@/lib/services/decision-codex';
-import {getCandles,getJointChartCandles,validateChartAnchors} from '@/lib/services/mcp-chart-history';
+import {getCandles,getJointChartCandles,getJointChartCandlesAsOf,validateChartAnchors} from '@/lib/services/mcp-chart-history';
 import {saveChartPattern} from '@/lib/services/chart-patterns';
 import {saveTradeSignal} from '@/lib/services/trade-signals';
 import {TOOL_SCHEMAS} from '@/lib/mcp/contracts';
 import {chartAiSelection,chartAiRequest,checkedSnapshot,checkedChartAi,companionTimeframe,chartAiPatternInput,chartAiSignalInput} from '@/lib/chart-ai';
 import {ChartAiError,createChartAiJobs} from '@/lib/services/chart-ai-jobs';
 import {DomainError} from '@/lib/services/errors';
+import {nyDate,symbolSchema} from '@/lib/backtest';
+import {expectedSession} from '@/lib/backtest-calendar';
 export const runtime='nodejs';export const dynamic='force-dynamic';
 const json=(data:unknown,status=200)=>NextResponse.json(data,{status,headers:{'Cache-Control':'private, no-store','Vary':'Cookie'}});
 async function service(){const db=(await connectToDatabase()).connection.db;if(!db)throw new ChartAiError('storage_unavailable',503);return createChartAiJobs(db);}
@@ -28,10 +30,11 @@ export async function GET(r:NextRequest){
     if(codexSettings()?.owner!==owner)return json({enabled:false,job:null});
     try{if(await isRateLimited('chart-ai-read:'+owner,90,60))return json({error:'rate_limited'},429);
         const parsed=chartAiSelection.safeParse({symbol:r.nextUrl.searchParams.get('symbol'),timeframe:r.nextUrl.searchParams.get('timeframe')});if(!parsed.success)return json({error:'invalid_request'},400);
-        const history=r.nextUrl.searchParams.get('history'),before=r.nextUrl.searchParams.get('before');
+        const history=r.nextUrl.searchParams.get('history'),before=r.nextUrl.searchParams.get('before'),mode=r.nextUrl.searchParams.get('mode');
+        if(mode!==null&&mode!=='historical')return json({error:'invalid_request'},400);
         if(history!==null&&history!=='1'||before!==null&&(history!=='1'||!z.uuid().safeParse(before).success))return json({error:'invalid_request'},400);
-        const svc=await service(),job=await svc.latest(owner,parsed.data);
-        if(history==='1')return json({enabled:true,job,...await svc.history(owner,parsed.data,before??undefined)});
+        const svc=await service(),job=mode==='historical'?await svc.latest(owner,parsed.data,mode):await svc.latest(owner,parsed.data);
+        if(history==='1')return json({enabled:true,job,...(mode==='historical'?await svc.history(owner,parsed.data,before??undefined,mode):await svc.history(owner,parsed.data,before??undefined))});
         return json({enabled:true,job});
     }catch(e){return safe(e);}
 }
@@ -42,10 +45,13 @@ export async function POST(r:NextRequest){
         if(await isRateLimited('chart-ai-write:'+owner,20,60))return json({error:'rate_limited'},429);
         const parsed=chartAiRequest.safeParse(await body(r));if(!parsed.success)return json({error:'invalid_request'},400);
         const {symbol,timeframe,action}=parsed.data,s={symbol,timeframe},svc=await service();
-        if(action==='generate'){
-            const latest=await svc.latest(owner,s);if(latest?.status==='queued'||latest?.status==='running')return json(latest,202);
+        if(action==='generate'||action==='generate-historical'){
+            const historical=action==='generate-historical';
+            const asOf=parsed.data.action==='generate-historical'?parsed.data.asOf:undefined;
+            if(asOf&&(!symbolSchema.safeParse(symbol).success||asOf>=nyDate(new Date())||!expectedSession(asOf)))throw new ChartAiError('chart_invalid_date');
+            const latest=historical?await svc.latest(owner,s,'historical'):await svc.latest(owner,s);if(latest&&(latest.status==='queued'||latest.status==='running')&&((historical&&latest.asOf===asOf)||(!historical&&!latest.mode)))return json(latest,202);
             // Codex subscription controls model quota; only the short request limiter and active-job lock remain.
-            const data=await getJointChartCandles(symbol,120);
+            const data=asOf?await getJointChartCandlesAsOf(symbol,120,asOf).catch(()=>{throw new ChartAiError('chart_historical_data_unavailable');}):await getJointChartCandles(symbol,120);
             let snapshot,companion;
             const other=companionTimeframe(timeframe),now=new Date();
             try{
@@ -53,9 +59,9 @@ export async function POST(r:NextRequest){
                 snapshot=checkedSnapshot(s,main.source,main.currency,main.bars,now);
                 companion=checkedSnapshot({symbol,timeframe:other},secondary.source,secondary.currency,secondary.bars,now);
             }catch{throw new ChartAiError('chart_data_invalid');}
-            return json(await svc.start(owner,snapshot,companion),202);
+            return json(asOf?await svc.start(owner,snapshot,companion,{mode:'historical',asOf}):await svc.start(owner,snapshot,companion),202);
         }
-        const id=parsed.data.jobId,job=await svc.read(owner,id,s),result=checkedChartAi(job.snapshot,job.result),saveId=job.isCompanion?id+'-'+timeframe:id;
+        const id=parsed.data.jobId,job=await svc.read(owner,id,s);if(job.mode==='historical')throw new ChartAiError('historical_publish_forbidden',409);const result=checkedChartAi(job.snapshot,job.result),saveId=job.isCompanion?id+'-'+timeframe:id;
         if(action==='save-pattern'){
             if(job.savedPattern)return json({pattern:job.savedPattern});
             const proposed=chartAiPatternInput(job.snapshot,result,saveId);if(!proposed)throw new ChartAiError('no_pattern');

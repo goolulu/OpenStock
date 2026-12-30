@@ -226,8 +226,10 @@ export default function StockChart({ symbol, tvSymbol, scriptUrl, history, signa
     const [intradayDate, setIntradayDate] = useState<string | null>(null);
     const intradayTrigger = useRef<HTMLButtonElement>(null);
     const [interval, setInterval] = useState<ChartInterval>('1d');
-    const aiHistory=useChartAiHistory(symbol,interval,(aiEnabled||aiOpen)&&(interval==='1d'||interval==='1w'));
-    const aiKey=symbol+':'+interval;
+    const [simulationChoice,setSimulationChoice]=useState<{symbol:string;enabled:boolean}>({symbol,enabled:false});
+    const simulation=simulationChoice.symbol===symbol&&simulationChoice.enabled;
+    const aiHistory=useChartAiHistory(symbol,interval,(aiEnabled||aiOpen)&&(interval==='1d'||interval==='1w'),simulation?'historical':undefined);
+    const aiKey=symbol+':'+interval+(simulation?':historical':'');
     const [versionChoice,setVersionChoice]=useState<{key:string;mode:ChartAiVersionMode;id:string}>({key:aiKey,mode:'latest',id:''});
     const aiMode=versionChoice.key===aiKey?versionChoice.mode:'latest';
     const aiVersion=aiMode==='specified'?aiHistory.data.versions.find(v=>v.id===versionChoice.id)??aiHistory.data.versions[0]:aiHistory.data.versions[0];
@@ -235,6 +237,7 @@ export default function StockChart({ symbol, tvSymbol, scriptUrl, history, signa
     const [hiddenAiLevels,setHiddenAiLevels]=useState<string[]>([]);
     const [aiOpacity,setAiOpacity]=useState(17);
     const changeAiMode=(mode:ChartAiVersionMode,id?:string)=>setVersionChoice({key:aiKey,mode,id:id??aiVersion?.id??''});
+    const changeSimulation=(enabled:boolean)=>setSimulationChoice({symbol,enabled});
 
     const [extraHistory, setExtraHistory] = useState<Partial<Record<ExtraChartInterval, HistoryResult>>>({});
     const [drawingHistory, setDrawingHistory] = useState<Partial<Record<ChartInterval, DrawingHistory>>>({});
@@ -462,7 +465,7 @@ export default function StockChart({ symbol, tvSymbol, scriptUrl, history, signa
         } else if (dailyStatus !== ChartHistoryStatus.Loading) setLocateNotice('This fill has no matching candle in available history.');
     }, [focusTrade, daily, interval, dailyStatus, loadOlderDaily]);
 
-    const aiSegments=useMemo(()=>buildAiOverlaySegments(aiHistory.data.versions,aiMode,aiVersion?.id??'',bars??[],chartCurrency).map(seg=>({...seg,levels:seg.levels.filter((_,i)=>!hiddenAiLevels.includes(seg.version.id+':'+seg.version.timeframe+':'+i))})),[aiHistory.data.versions,aiMode,aiVersion?.id,bars,chartCurrency,hiddenAiLevels]);
+    const aiSegments=useMemo(()=>buildAiOverlaySegments(aiHistory.data.versions,aiMode,aiVersion?.id??'',bars??[],chartCurrency,simulation).map(seg=>({...seg,levels:seg.levels.filter((_,i)=>!hiddenAiLevels.includes(seg.version.id+':'+seg.version.timeframe+':'+i))})),[aiHistory.data.versions,aiMode,aiVersion?.id,bars,chartCurrency,hiddenAiLevels,simulation]);
     const currencyMatches = !!chartCurrency && selectedPattern?.currency === chartCurrency;
     const matchingDrawings = useMemo(() => {
         if (!selectedPattern || !bars) return [];
@@ -819,7 +822,7 @@ export default function StockChart({ symbol, tvSymbol, scriptUrl, history, signa
                             </button>}
                         </div>
                     </div>
-                    {aiOpen&&bars&&(interval==='1d'||interval==='1w')&&<ChartAiAnalysisPanel key={symbol+':'+interval} symbol={symbol} timeframe={interval} history={aiHistory} version={aiVersion??null} mode={aiMode} onMode={changeAiMode} visibleLevels={hiddenAiLevels} onToggleLevel={key=>setHiddenAiLevels(prev=>prev.includes(key)?prev.filter(k=>k!==key):[...prev,key])}
+                    {aiOpen&&bars&&(interval==='1d'||interval==='1w')&&<ChartAiAnalysisPanel key={aiKey} simulation={simulation} onSimulation={changeSimulation} symbol={symbol} timeframe={interval} history={aiHistory} version={aiVersion??null} mode={aiMode} onMode={changeAiMode} visibleLevels={hiddenAiLevels} onToggleLevel={key=>setHiddenAiLevels(prev=>prev.includes(key)?prev.filter(k=>k!==key):[...prev,key])}
                         onPattern={p=>{setSavedAiPatterns(prev=>[p,...prev.filter(x=>x.id!==p.id)]);setPatternId(p.id);setPatternVisibility(true);}}
                         onSignal={p=>{setSavedAiSignals(prev=>[p,...prev.filter(x=>x.id!==p.id)]);setShowSignals(true);setSelected(p.id);}}/>}
                     {comparisonOpen && <ChartCompare symbol={symbol} value={comparisonSymbol} container={fullscreen ? frame.current : undefined}
@@ -855,7 +858,7 @@ export default function StockChart({ symbol, tvSymbol, scriptUrl, history, signa
                             }}
                             logarithmicPriceScale={effectivePriceScale === 'logarithmic'} hollowCandles={candleStyle === 'hollow'}
                             currency={chartCurrency} portfolioMarkers={stockMarkers} portfolioCost={ibkrCost} portfolioFocus={interval==='1d'?focusTrade:undefined} signalGroups={showSignals ? activeGroups : noSignalGroups}
-                            selectedId={selectedId} onSelectSignal={setSelected} eventGroups={chartEvents} earningsGroups={earningsGroups} corporateActionGroups={corporateActionGroups} patternDrawing={patternDrawing} aiSegments={aiSegments} showAiPatterns={showPatterns} showAiLevels={showAiLevels} showAiSignals={showSignals} aiOpacity={aiOpacity/100}
+                            selectedId={selectedId} onSelectSignal={setSelected} eventGroups={chartEvents} earningsGroups={earningsGroups} corporateActionGroups={corporateActionGroups} patternDrawing={patternDrawing} aiSegments={simulation&&aiVersion?.snapshot.source!==activeHistory?.source?[]:aiSegments} showAiPatterns={showPatterns} showAiLevels={showAiLevels} showAiSignals={showSignals} aiOpacity={aiOpacity/100}
                             drawings={displayedDrawings.current} onDrawingsChange={updateDrawings}
                             drawingsLocked={drawingsLocked} onDrawingsLockChange={onDrawingsLockChange}
                             syncDrawings={syncDrawings} onSyncDrawings={toggleDrawingSync}

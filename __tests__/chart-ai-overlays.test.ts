@@ -42,3 +42,10 @@ it('draws filled levels only inside each actual version interval and suppresses 
     createAiOverlayPrimitive(chart as never,series as never,segs,true,false,.17,[],[{start:2,end:3,low:38,high:39}]).paneViews!()[0].renderer()?.draw(target as never);
     expect(fillRect.mock.calls).toEqual([[100,110,100,10],[300,110,100,10],[400,110,500,10]]);
 });
+
+it('never displays a simulation in the real-time version timeline and labels explicit as-of reference',()=>{
+ const real=version('r','2026-12-30','2026-12-29'),sim={...version('s','2026-12-30','2026-11-10'),mode:'historical' as const,asOf:'2026-11-10'};
+ expect(buildAiOverlaySegments([real,sim],'latest','',bars,'USD').map(s=>s.version.id)).toEqual(['r']);
+ expect(buildAiOverlaySegments([real,sim],'latest','s',bars,'USD',true)).toMatchObject([{start:2,referenceOnly:true,end:null,version:{id:'s'}}]);
+ expect(buildAiOverlaySegments([real,sim],'latest','s',bars.slice(3),'USD',true)).toEqual([]);
+});

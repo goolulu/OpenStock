@@ -7,6 +7,7 @@ import type {TradeSignal} from '@/lib/services/trade-signals';
 export const chartAiSelection=z.strictObject({symbol:z.string().max(64).transform((value,ctx)=>{const symbol=normalizeSymbol(value);if(symbol)return symbol;ctx.addIssue({code:'custom',message:'Invalid symbol'});return z.NEVER;}),timeframe:z.enum(chartPatternTimeframes)});
 export const chartAiRequest=z.discriminatedUnion('action',[
     chartAiSelection.extend({action:z.literal('generate')}),
+    chartAiSelection.extend({action:z.literal('generate-historical'),asOf:z.iso.date()}),
     chartAiSelection.extend({action:z.enum(['save-pattern','save-signal']),jobId:z.uuid()})
 ]);
 const level=z.number().finite().positive().nullable();
@@ -38,12 +39,14 @@ export type ChartAiMultiResult=z.infer<typeof chartAiMultiGeneratedResult>;
 export type ChartAiResult=z.infer<typeof chartAiResult>;
 export type ChartAiKeyLevel=z.infer<typeof keyLevel>;
 export type ChartAiVersionMode='latest'|'history'|'specified';
+export type ChartAiRunMetadata={mode?:'historical'|'scheduled';asOf?:string;scheduleId?:string};
+export type ChartAiRunOptions={mode:'historical';asOf:string}|{mode:'scheduled';asOf:string;scheduleId:string};
 export type ChartAiHistory={enabled:boolean;job:ChartAiView|null;versions:ChartAiView[];nextCursor:string|null};
 export type ChartAiSelection=z.infer<typeof chartAiSelection>;
 export type ChartAiSnapshot=ChartAiSelection&{bars:ChartBar<string>[];source:string;currency:string|null;capturedAt:string};
 export type ChartAiSnapshotInfo={first:string;last:string;count:number;source:string;currency:string|null;capturedAt:string};
 export type ChartAiComparison={timeframe:ChartAiSelection['timeframe'];snapshot:ChartAiSnapshotInfo;summary?:string;validationWarnings?:string[]};
-export type ChartAiView=ChartAiSelection&{id:string;createdAt:string;finishedAt?:string;status:'queued'|'running'|'succeeded'|'failed';snapshot:ChartAiSnapshotInfo;comparison?:ChartAiComparison;combinedSummary?:string;validationWarnings?:string[];result?:ChartAiResult;model?:string;error?:string;savedPattern?:ChartPattern;savedSignal?:TradeSignal};
+export type ChartAiView=ChartAiSelection&ChartAiRunMetadata&{id:string;createdAt:string;finishedAt?:string;status:'queued'|'running'|'succeeded'|'failed';snapshot:ChartAiSnapshotInfo;comparison?:ChartAiComparison;combinedSummary?:string;validationWarnings?:string[];result?:ChartAiResult;model?:string;error?:string;savedPattern?:ChartPattern;savedSignal?:TradeSignal};
 export function checkedSnapshot(selection:ChartAiSelection,source:string,currency:string|null,bars:ChartBar<string>[],now=new Date()):ChartAiSnapshot {
     const valid=bars.every(b=>z.iso.date().safeParse(b.time).success&&b.time<=now.toISOString().slice(0,10)&&[b.open,b.high,b.low,b.close].every(n=>Number.isFinite(n)&&n>0)&&b.low<=Math.min(b.open,b.close)&&b.high>=Math.max(b.open,b.close)&&(b.volume===undefined||(Number.isFinite(b.volume)&&b.volume>=0)));
     if(!valid||new Set(bars.map(b=>b.time)).size!==bars.length||bars.length<20||!source||source.length>100||currency!==null&&!/^[A-Z]{3}$/.test(currency))throw Error('chart_data_invalid');

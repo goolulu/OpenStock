@@ -1,8 +1,12 @@
 import {randomUUID} from 'node:crypto';
 import type {Db} from 'mongodb';
-import {chartAiPrompt,chartAiGeneratedResult,checkedChartAi,chartAiJointPrompt,chartAiMultiGeneratedResult,checkedChartAiJoint,type ChartAiSelection,type ChartAiSnapshot,type ChartAiView} from '@/lib/chart-ai';
+import {chartAiPrompt,chartAiGeneratedResult,checkedChartAi,chartAiJointPrompt,chartAiMultiGeneratedResult,checkedChartAiJoint,type ChartAiSelection,type ChartAiSnapshot,type ChartAiView,type ChartAiRunOptions} from '@/lib/chart-ai';
 import {runCodexSeat,type codexSettings} from '@/lib/services/decision-codex';
 import type {ChartPattern} from '@/lib/chart-patterns';
+import {blindChartAnalysis} from '@/lib/chart-ai-blind';
+import {nyDate,symbolSchema} from '@/lib/backtest';
+import {expectedSession} from '@/lib/backtest-calendar';
+import {z} from 'zod';
 import type {TradeSignal} from '@/lib/services/trade-signals';
 
 const LEASE=90_000,TIMEOUT=30*60_000;
@@ -11,6 +15,7 @@ type Config=NonNullable<ReturnType<typeof codexSettings>>;
 export class ChartAiError extends Error {constructor(public code:string,public status=400){super(code);}}
 const snapshotInfo=(s:ChartAiSnapshot)=>({first:s.bars[0].time,last:s.bars.at(-1)!.time,count:s.bars.length,source:s.source,currency:s.currency,capturedAt:s.capturedAt});
 const periodScope=(s:ChartAiSelection)=>({symbol:s.symbol,$or:[{timeframe:s.timeframe},{'companionSnapshot.timeframe':s.timeframe}]});
+const modeScope=(mode?:'historical')=>mode==='historical'?{mode:'historical' as const}:{mode:{$ne:'historical' as const}};
 function projectJob(job:Job,timeframe:ChartAiSelection['timeframe']){
     const isCompanion=job.timeframe!==timeframe;
     const snapshot=isCompanion?job.companionSnapshot!:job.snapshot;
@@ -24,40 +29,55 @@ function projectJob(job:Job,timeframe:ChartAiSelection['timeframe']){
 }
 export function chartAiView(job:Job,timeframe=job.timeframe):ChartAiView{
     const p=projectJob(job,timeframe);
-    const {id,symbol,createdAt,finishedAt,status,result,model,error,savedPattern,savedSignal,comparison,combinedSummary,validationWarnings}=p;
-    return {id,symbol,timeframe,createdAt,finishedAt,status,result,model,error,savedPattern,savedSignal,comparison,combinedSummary,validationWarnings,snapshot:snapshotInfo(p.snapshot)};
+    const {id,symbol,createdAt,finishedAt,status,result,model,error,savedPattern,savedSignal,comparison,combinedSummary,validationWarnings,mode,asOf,scheduleId}=p;
+    return {id,symbol,timeframe,createdAt,finishedAt,status,result,model,error,savedPattern,savedSignal,comparison,combinedSummary,validationWarnings,...(mode?{mode,asOf,scheduleId}:{}),snapshot:snapshotInfo(p.snapshot)};
 }
 export function createChartAiJobs(db:Db){
     const jobs=db.collection<Job>('chart_ai_jobs');
     let indexes:Promise<unknown>|undefined;
-    const ready=()=>indexes??=(Promise.all([jobs.createIndex({owner:1,active:1},{unique:true,partialFilterExpression:{active:true}}),jobs.createIndex({owner:1,id:1},{unique:true}),jobs.createIndex({owner:1,symbol:1,timeframe:1,createdAt:-1}),jobs.createIndex({owner:1,symbol:1,timeframe:1,status:1,createdAt:-1,id:-1}),jobs.createIndex({owner:1,symbol:1,'companionSnapshot.timeframe':1,status:1,createdAt:-1,id:-1}),jobs.createIndex({expiresAt:1},{expireAfterSeconds:0})]).catch(e=>{indexes=undefined;throw e;}));
+    const ready=()=>indexes??=(Promise.all([jobs.createIndex({owner:1,active:1},{unique:true,partialFilterExpression:{active:true}}),jobs.createIndex({owner:1,id:1},{unique:true}),jobs.createIndex({owner:1,mode:1,status:1,finishedAt:1,id:1}),jobs.createIndex({owner:1,mode:1,scheduleId:1},{unique:true,partialFilterExpression:{mode:'scheduled',scheduleId:{$type:'string'}}}),jobs.createIndex({owner:1,mode:1,symbol:1,asOf:1},{unique:true,partialFilterExpression:{mode:'scheduled',asOf:{$type:'string'}}}),jobs.createIndex({owner:1,symbol:1,timeframe:1,createdAt:-1}),jobs.createIndex({owner:1,symbol:1,timeframe:1,status:1,createdAt:-1,id:-1}),jobs.createIndex({owner:1,symbol:1,'companionSnapshot.timeframe':1,status:1,createdAt:-1,id:-1}),jobs.createIndex({expiresAt:1},{expireAfterSeconds:0})]).catch(e=>{indexes=undefined;throw e;}));
     const expire=async(owner:string)=>{await jobs.updateMany({owner,active:true,status:'running',leaseUntil:{$lte:new Date()}},{$set:{status:'failed',active:false,error:'worker_interrupted'},$unset:{lease:'',leaseUntil:''}});await jobs.updateMany({owner,active:true,status:'queued',createdAt:{$lte:new Date(Date.now()-60*60_000).toISOString()}},{$set:{status:'failed',active:false,error:'queue_expired'}});};
     const preserveSucceeded=async(owner:string)=>{await jobs.updateMany({owner,status:'succeeded',expiresAt:{$exists:true}},{$unset:{expiresAt:''}});};
     return {
         jobs,ready,expire,preserveSucceeded,
-        async history(owner:string,s:ChartAiSelection,before?:string){
+        async history(owner:string,s:ChartAiSelection,before?:string,mode?:'historical'){
             await ready();await preserveSucceeded(owner);
-            const base={owner,...periodScope(s),status:'succeeded' as const};
+            const base={owner,...periodScope(s),...modeScope(mode),status:'succeeded' as const};
             const anchor=before?await jobs.findOne({...base,id:before},{projection:{createdAt:1,id:1}}):null;
             if(before&&!anchor)throw new ChartAiError('job_not_found',404);
             const rows=await jobs.find({...base,...(anchor?{$and:[{$or:[{createdAt:{$lt:anchor.createdAt}},{createdAt:anchor.createdAt,id:{$lt:anchor.id}}]}]}:{})}).sort({createdAt:-1,id:-1}).limit(51).toArray();
             return {versions:rows.slice(0,50).map(j=>chartAiView(j,s.timeframe)),nextCursor:rows.length>50?rows[49].id:null};
         },
-        async latest(owner:string,s:ChartAiSelection){await ready();await expire(owner);const job=await jobs.findOne({owner,...periodScope(s)},{sort:{createdAt:-1,id:-1}});return job?chartAiView(job,s.timeframe):null;},
-        async start(owner:string,snapshot:ChartAiSnapshot,companionSnapshot?:ChartAiSnapshot){
-            await ready();await expire(owner);const existing=await jobs.findOne({owner,active:true});if(existing){if(existing.symbol===snapshot.symbol&&(existing.timeframe===snapshot.timeframe||existing.companionSnapshot?.timeframe===snapshot.timeframe))return chartAiView(existing,snapshot.timeframe);throw new ChartAiError('another_chart_running',409);}
-            const job:Job={id:randomUUID(),owner,symbol:snapshot.symbol,timeframe:snapshot.timeframe,active:true,snapshot,...(companionSnapshot?{companionSnapshot}:{}),status:'queued',createdAt:new Date().toISOString(),expiresAt:new Date(Date.now()+30*24*60*60_000)};
+        async latest(owner:string,s:ChartAiSelection,mode?:'historical'){await ready();await expire(owner);const job=await jobs.findOne({owner,...periodScope(s),...modeScope(mode)},{sort:{createdAt:-1,id:-1}});return job?chartAiView(job,s.timeframe):null;},
+        async start(owner:string,snapshot:ChartAiSnapshot,companionSnapshot?:ChartAiSnapshot,metadata?:ChartAiRunOptions){
+            if(metadata){
+                const today=nyDate(new Date()),date=metadata.asOf;
+                const daily=snapshot.timeframe==='1d'?snapshot:companionSnapshot;
+                if(!daily||!companionSnapshot||!z.iso.date().safeParse(date).success||!expectedSession(date)||date>today||metadata.mode==='historical'&&date===today||!symbolSchema.safeParse(snapshot.symbol).success||snapshot.currency!=='USD'||companionSnapshot.currency!=='USD'||daily.bars.at(-1)?.time!==date||[snapshot,companionSnapshot].some(s=>s.bars.some(b=>b.time>date))||metadata.mode==='scheduled'&&!z.uuid().safeParse(metadata.scheduleId).success)throw new ChartAiError('chart_invalid_date');
+            }
+            await ready();await expire(owner);
+            const scheduled=async()=>{
+                if(metadata?.mode!=='scheduled')return null;
+                const sameId=await jobs.findOne({owner,mode:'scheduled',scheduleId:metadata.scheduleId});
+                if(sameId&&(sameId.asOf!==metadata.asOf||sameId.symbol!==snapshot.symbol))throw new ChartAiError('schedule_mismatch',409);
+                return sameId??await jobs.findOne({owner,mode:'scheduled',symbol:snapshot.symbol,asOf:metadata.asOf});
+            };
+            const matches=(j:Job)=>j.symbol===snapshot.symbol&&(j.timeframe===snapshot.timeframe||j.companionSnapshot?.timeframe===snapshot.timeframe)&&j.mode===metadata?.mode&&j.asOf===metadata?.asOf&&(metadata?.mode!=='scheduled'||j.scheduleId===metadata.scheduleId);
+            const already=await scheduled();if(already)return chartAiView(already,snapshot.timeframe);
+            const existing=await jobs.findOne({owner,active:true});if(existing){if(matches(existing))return chartAiView(existing,snapshot.timeframe);throw new ChartAiError('another_chart_running',409);}
+            const job:Job={id:randomUUID(),owner,symbol:snapshot.symbol,timeframe:snapshot.timeframe,active:true,snapshot,...(companionSnapshot?{companionSnapshot}:{}),...metadata,status:'queued',createdAt:new Date().toISOString(),...(!metadata?{expiresAt:new Date(Date.now()+30*24*60*60_000)}:{})};
             try{await jobs.insertOne(job);}catch(e){
                 if((e as {code?:number})?.code!==11000)throw e;
+                const prior=await scheduled();if(prior)return chartAiView(prior,snapshot.timeframe);
                 const concurrent=await jobs.findOne({owner,active:true,...periodScope(snapshot)});
-                if(concurrent)return chartAiView(concurrent,snapshot.timeframe);
+                if(concurrent&&matches(concurrent))return chartAiView(concurrent,snapshot.timeframe);
                 throw new ChartAiError('another_chart_running',409);
             }return chartAiView(job);
         },
         async read(owner:string,id:string,s:ChartAiSelection){await ready();const j=await jobs.findOne({owner,id,...periodScope(s),status:'succeeded'});if(!j)throw new ChartAiError('job_not_found',404);const p=projectJob(j,s.timeframe);if(!p.result)throw new ChartAiError('job_not_found',404);return p;},
         async saved(owner:string,id:string,value:{savedPattern:ChartPattern}|{savedSignal:TradeSignal},isCompanion=false){
             const update=isCompanion?('savedPattern' in value?{companionSavedPattern:value.savedPattern}:{companionSavedSignal:value.savedSignal}):value;
-            await jobs.updateOne({owner,id,status:'succeeded'},{$set:update});
+            await jobs.updateOne({owner,id,status:'succeeded',mode:{$ne:'historical'}},{$set:update});
         }
     };
 }
@@ -72,7 +92,9 @@ export function createChartAiWorker(db:Db,config:Config|null,seat=runCodexSeat){
         signal?.addEventListener('abort',stop,{once:true});if(signal?.aborted)stop();
         const heartbeat=setInterval(()=>{void svc.jobs.updateOne(where,{$set:{leaseUntil:new Date(Date.now()+LEASE)}}).then(r=>{if(!r.matchedCount)stop();}).catch(stop);},15_000);
         try{
-            const output=job.companionSnapshot
+            const output=job.mode==='historical'
+                ?await (async()=>{if(!job.companionSnapshot||!job.asOf)throw Error('chart_data_invalid');const blind=blindChartAnalysis(job.snapshot,job.companionSnapshot,job.asOf);const {value,model}=await seat(config,blind.prompt,chartAiMultiGeneratedResult,TIMEOUT,controller.signal);return {...blind.decode(value),model};})()
+                :job.companionSnapshot
                 ?await (async()=>{const {value,model}=await seat(config,chartAiJointPrompt(job.snapshot,job.companionSnapshot!),chartAiMultiGeneratedResult,TIMEOUT,controller.signal);return {...checkedChartAiJoint(job.snapshot,job.companionSnapshot!,value),model};})()
                 :await (async()=>{const {value,model}=await seat(config,chartAiPrompt(job.snapshot),chartAiGeneratedResult,TIMEOUT,controller.signal);return {result:checkedChartAi(job.snapshot,value),model};})();
             await svc.jobs.updateOne(where,{$set:{status:'succeeded',active:false,...output,finishedAt:new Date().toISOString()},$unset:{lease:'',leaseUntil:'',expiresAt:''}});

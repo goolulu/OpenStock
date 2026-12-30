@@ -14,6 +14,7 @@ import { yahooChartSymbol } from '@/lib/sma';
 import { normalizeYahooSymbol } from '@/lib/yahoo';
 import { normalizeSymbol } from '@/lib/watchlist-lists';
 import { formatSymbolForTradingView } from '@/lib/utils';
+import {symbolSchema} from '@/lib/backtest';
 
 const HISTORY_TTL = 3600;
 const INTRADAY_TTL = 120;
@@ -129,6 +130,24 @@ async function loadDailyHistory(ticker: string, longHistory = false): Promise<Ch
 export async function getChartHistory(symbol: string): Promise<ChartHistory<string> | null> {
     const ticker = normalizeSymbol(symbol);
     return ticker ? loadDailyHistory(ticker) : null;
+}
+
+
+// Dedicated historical simulation loader: accept only Yahoo's verified US-listed USD
+// equity/ETF daily series and bound the provider query to the cutoff. Unlike the
+// live chart, this uses up to 130 weeks of lookback. The model never sees provider
+// metadata, future events, or any candle beyond the requested session.
+export async function getHistoricalUsChartHistory(symbol:string,asOf:string):Promise<ChartHistory<string>|null>{
+    const ticker=symbolSchema.parse(symbol),cutoff=normalizeChartDate(asOf);
+    if(!cutoff)throw Error('chart_invalid_date');
+    const end=Date.parse(cutoff);
+    const data=await fetchYahoo(ticker,'1d',{
+        period1:Math.floor((end-910*DAY_MS)/1000),period2:Math.floor((end+DAY_MS)/1000)
+    },HISTORY_TTL);
+    const meta=(data as {chart?:{result?:{meta?:{symbol?:string;currency?:string;instrumentType?:string;exchangeTimezoneName?:string;dataGranularity?:string}}[]}}|null)?.chart?.result?.[0]?.meta;
+    if(meta?.symbol?.toUpperCase()!==ticker||meta.currency!=='USD'||!['EQUITY','ETF'].includes(meta.instrumentType??'')||meta.exchangeTimezoneName!=='America/New_York'||meta.dataGranularity!=='1d')return null;
+    const bars=yahooChartBars(data,920).filter(bar=>bar.time<=cutoff);
+    return bars.length?{bars,source:'Yahoo Finance',currency:'USD',timeZone:'America/New_York'}:null;
 }
 
 async function loadIntradayHistory(ticker: string, interval: IntradayChartInterval): Promise<ChartHistory<number> | null> {

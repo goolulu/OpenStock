@@ -3,6 +3,7 @@ import type {ChartDrawing} from './chart-patterns';
 import type {ChartBar,ChartTime} from './chart-bars';
 /** Completion time controls prospective overlays, never the historical candle used as model input. */
 export function activationDay(v:ChartAiView){
+    if(v.mode==='historical'&&v.asOf)return v.asOf;
     const completion=(v.finishedAt??v.createdAt).slice(0,10);
     return completion>v.snapshot.last?completion:v.snapshot.last;
 }
@@ -12,21 +13,22 @@ export function activationIndex(v:ChartAiView,bars:readonly ChartBar<ChartTime>[
     return idx<0?bars.length:idx;
 }
 export type AiOverlaySegment={version:ChartAiView;start:number;end:number|null;referenceOnly?:boolean;levels:ChartAiKeyLevel[];signal:NonNullable<ChartAiView['result']>['signal'];drawings:ChartDrawing[]};
-export function buildAiOverlaySegments(versions:readonly ChartAiView[],mode:ChartAiVersionMode,selectedId:string,bars:readonly ChartBar<ChartTime>[],currency:string|undefined):AiOverlaySegment[]{
+export function buildAiOverlaySegments(versions:readonly ChartAiView[],mode:ChartAiVersionMode,selectedId:string,bars:readonly ChartBar<ChartTime>[],currency:string|undefined,historical=false):AiOverlaySegment[]{
     if(!bars.length)return [];
-    const ordered=versions.filter(v=>v.status==='succeeded'&&v.result).slice().sort((a,b)=> (a.finishedAt??a.createdAt).localeCompare(b.finishedAt??b.createdAt)||a.createdAt.localeCompare(b.createdAt)||a.id.localeCompare(b.id));
-    const selected=mode==='latest'?ordered.at(-1)?.id:mode==='specified'?selectedId:null;
+    const ordered=versions.filter(v=>v.status==='succeeded'&&v.result&&(v.mode==='historical')===historical).slice().sort((a,b)=> (a.finishedAt??a.createdAt).localeCompare(b.finishedAt??b.createdAt)||a.createdAt.localeCompare(b.createdAt)||a.id.localeCompare(b.id));
+    const selected=historical?(selectedId||ordered.at(-1)?.id):mode==='latest'?ordered.at(-1)?.id:mode==='specified'?selectedId:null;
     const times=new Set(bars.map(b=>b.time));
     return ordered.flatMap((v,i)=>{
-        if(mode!=='history'&&v.id!==selected)return [];
+        if((historical||mode!=='history')&&v.id!==selected)return [];
+        if(historical&&!times.has(v.snapshot.last))return [];
         const start=activationIndex(v,bars),end=i+1<ordered.length?activationIndex(ordered[i+1],bars):null;
         // Within a daily/weekly candle multiple snapshots may have identical activation indices;
         // only the final one occupies the historical interval. Earlier versions remain selectable.
-        if(mode==='history'&&end!==null&&end<=start)return [];
+        if(!historical&&mode==='history'&&end!==null&&end<=start)return [];
         const matching=!!currency&&v.snapshot.currency===currency;
         const drawings=(v.result?.pattern?.drawings??[]).filter(d=>d.type==='trend_line'?matching&&times.has(d.start.time)&&times.has(d.end.time):times.has(d.startTime)&&times.has(d.endTime)&&(d.type==='candle_range'||matching));
         // Specified version is an explicitly labelled reference overlay, not its actual historical validity interval.
-        return [{version:v,start,end:mode==='specified'?null:end,referenceOnly:mode==='specified',levels:matching?v.result?.keyLevels??[]:[],signal:matching?v.result?.signal??null:null,drawings}];
+        return [{version:v,start,end:historical||mode==='specified'?null:end,referenceOnly:historical||mode==='specified',levels:matching?v.result?.keyLevels??[]:[],signal:matching?v.result?.signal??null:null,drawings}];
     });
 }
 

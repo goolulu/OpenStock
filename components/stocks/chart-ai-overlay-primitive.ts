@@ -39,8 +39,8 @@ export function createAiOverlayPrimitive(chart:Pick<IChartApi,'timeScale'>,serie
     const foreground:IPrimitivePaneRenderer={draw(target){target.useMediaCoordinateSpace(({context:ctx,mediaSize:{width,height}})=>{
         ctx.save();ctx.font='600 12px system-ui,sans-serif';ctx.textBaseline='middle';
         for(const g of geometry(width,height)){
-            const date=(g.s.version.finishedAt??g.s.version.createdAt).slice(0,10);
-            if(g.origin>=0&&g.origin<width&&(showLevels&&g.items.length||showSignals&&g.s.signal)){ctx.strokeStyle='#62a49688';ctx.setLineDash([3,5]);ctx.beginPath();ctx.moveTo(g.origin,0);ctx.lineTo(g.origin,height);ctx.stroke();ctx.setLineDash([]);ctx.fillStyle='#89cbbd';ctx.fillText((g.s.referenceOnly?'参考快照 ':'AI ')+date,g.origin+4,12,Math.max(0,width-g.origin-5));}
+            const historical=g.s.version.mode==='historical',date=historical?g.s.version.asOf:(g.s.version.finishedAt??g.s.version.createdAt).slice(0,10);
+            if(g.origin>=0&&g.origin<width&&(showLevels&&g.items.length||showSignals&&g.s.signal)){ctx.strokeStyle='#62a49688';ctx.setLineDash([3,5]);ctx.beginPath();ctx.moveTo(g.origin,0);ctx.lineTo(g.origin,height);ctx.stroke();ctx.setLineDash([]);ctx.fillStyle='#89cbbd';ctx.fillText((historical?'历史模拟 ':g.s.referenceOnly?'参考快照 ':'AI ')+date,g.origin+4,12,Math.max(0,width-g.origin-5));}
             for(const i of g.items){ctx.strokeStyle=i.level.color;ctx.lineWidth=1;ctx.setLineDash(i.level.low===i.level.high?[5,4]:[3,3]);for(const y of new Set([i.a,i.b]))if(y>=0&&y<=height){ctx.beginPath();ctx.moveTo(g.left,y);ctx.lineTo(g.right,y);ctx.stroke();}}
             ctx.setLineDash([]);
             const gutter=excluded.length?Math.min(width*.56,310):Math.min(105,Math.max(35,width*.12)),available=g.right-g.left-gutter;
@@ -54,7 +54,7 @@ export function createAiOverlayPrimitive(chart:Pick<IChartApi,'timeScale'>,serie
                 }
             }
             if(showSignals&&g.s.signal&&g.origin>=0&&g.origin<width){
-                const text='AI '+g.s.signal.direction+(g.s.version.savedSignal?' · 已保存':' · 预览');ctx.fillStyle='#2b3544';const w=ctx.measureText(text).width+14;const x=Math.min(g.origin+5,width-w);ctx.fillRect(x,25,w,20);ctx.fillStyle='#cbd5e8';ctx.fillText(text,x+7,35);
+                const text=(historical?'历史模拟 ':'AI ')+g.s.signal.direction+(g.s.version.savedSignal?' · 已保存':' · 预览');ctx.fillStyle='#2b3544';const w=ctx.measureText(text).width+14;const x=Math.min(g.origin+5,width-w);ctx.fillRect(x,25,w,20);ctx.fillStyle='#cbd5e8';ctx.fillText(text,x+7,35);
             }
         }ctx.restore();
     });}};

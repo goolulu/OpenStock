@@ -1,0 +1,175 @@
+{
+  "info": {
+    "name": "Chart AI historical as-of simulation",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json",
+    "description": "Local authorized test owner only. Generate a historical simulation as an independent Codex job; no live publication. Poll completion before the final mutation test."
+  },
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "http://localhost:3000"
+    },
+    {
+      "key": "symbol",
+      "value": "V"
+    },
+    {
+      "key": "asOf",
+      "value": "2026-11-10"
+    },
+    {
+      "key": "jobId",
+      "value": ""
+    }
+  ],
+  "item": [
+    {
+      "name": "Generate simulation at historical trading day",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": "{{baseUrl}}/api/chart-ai",
+        "body": {
+          "mode": "raw",
+          "raw": "{\"action\":\"generate-historical\",\"symbol\":\"{{symbol}}\",\"timeframe\":\"1d\",\"asOf\":\"{{asOf}}\"}"
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('job scopes exact historical cutoff and both periods',()=>{pm.response.to.have.status(202);const r=pm.response.json();pm.expect(r.mode).to.eql('historical');pm.expect(r.asOf).to.eql(pm.collectionVariables.get('asOf'));pm.expect(r.snapshot.last).to.eql(r.asOf);pm.expect(r.comparison.timeframe).to.eql('1w');pm.expect(r.comparison.snapshot.last<=r.asOf).to.be.true;pm.collectionVariables.set('jobId',r.id);});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Historical records only",
+      "request": {
+        "method": "GET",
+        "url": "{{baseUrl}}/api/chart-ai?symbol={{symbol}}&timeframe=1w&mode=historical&history=1"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('historical-only weekly projection',()=>{pm.response.to.have.status(200);const r=pm.response.json();pm.expect(r.job.id).to.eql(pm.collectionVariables.get('jobId'));pm.expect(r.job.mode).to.eql('historical');pm.expect(r.job.timeframe).to.eql('1w');pm.expect(r.versions.every(v=>v.mode==='historical')).to.be.true;});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Real analysis records exclude simulation",
+      "request": {
+        "method": "GET",
+        "url": "{{baseUrl}}/api/chart-ai?symbol={{symbol}}&timeframe=1d&history=1"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('no historical simulation in live timeline',()=>{pm.response.to.have.status(200);const r=pm.response.json();pm.expect(r.job?.mode).not.to.eql('historical');pm.expect(r.versions.every(v=>v.mode!=='historical')).to.be.true;});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Future cutoff rejected",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": "{{baseUrl}}/api/chart-ai",
+        "body": {
+          "mode": "raw",
+          "raw": "{\"action\":\"generate-historical\",\"symbol\":\"{{symbol}}\",\"timeframe\":\"1d\",\"asOf\":\"2099-01-01\"}"
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('reject future',()=>pm.response.to.have.status(400));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Client-supplied data rejected",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": "{{baseUrl}}/api/chart-ai",
+        "body": {
+          "mode": "raw",
+          "raw": "{\"action\":\"generate-historical\",\"symbol\":\"{{symbol}}\",\"timeframe\":\"1d\",\"asOf\":\"{{asOf}}\",\"bars\":[]}"
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('never accept client candles',()=>pm.response.to.have.status(400));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Simulated signal cannot be published (wait for successful job first)",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": "{{baseUrl}}/api/chart-ai",
+        "body": {
+          "mode": "raw",
+          "raw": "{\"action\":\"save-signal\",\"symbol\":\"{{symbol}}\",\"timeframe\":\"1d\",\"jobId\":\"{{jobId}}\"}"
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('historical publish rejected',()=>{pm.response.to.have.status(409);pm.expect(pm.response.json().error).to.eql('historical_publish_forbidden');});"
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}

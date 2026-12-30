@@ -689,7 +689,7 @@ export default function CandleHistoryChart({
             // Existing manually/MCP-published identical geometry takes precedence.
             const seen=new Set((patternDrawing?.drawings??[]).map(d=>JSON.stringify(d)));
             const drawings=seg.drawings.filter(d=>!seen.has(JSON.stringify(d)));
-            if(drawings.length){const shaded=patternWithBands(drawings);rememberFills(shaded);primitives.push(createChartDrawingPrimitive(api,series,shaded,false,'AI '+(seg.version.finishedAt??seg.version.createdAt).slice(0,10)+' · '+(seg.version.result?.pattern?.label??'形态')));}
+            if(drawings.length){const shaded=patternWithBands(drawings);rememberFills(shaded);primitives.push(createChartDrawingPrimitive(api,series,shaded,false,(seg.version.mode==='historical'?'历史模拟 '+seg.version.asOf:'AI '+(seg.version.finishedAt??seg.version.createdAt).slice(0,10))+' · '+(seg.version.result?.pattern?.label??'形态')));}
         }
         if(showAiLevels||showAiSignals)primitives.push(createAiOverlayPrimitive(api,series,aiSegments,!!showAiLevels,!!showAiSignals,aiOpacity,planActive?planZones:[],patternFills));
         primitives.forEach(p=>series.attachPrimitive(p));

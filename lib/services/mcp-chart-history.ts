@@ -1,8 +1,11 @@
 import { chartWeekStartsOn, weeklyChartBars } from '@/lib/chart-bars';
 import type { ChartPatternInput } from '@/lib/chart-patterns';
 import { formatSymbolForTradingView } from '@/lib/utils';
-import { getChartHistory } from '@/lib/services/chart-history';
+import { getChartHistory, getHistoricalUsChartHistory } from '@/lib/services/chart-history';
 import { DomainError } from '@/lib/services/errors';
+import { expectedSessions, expectedSession } from '@/lib/backtest-calendar';
+import { symbolSchema } from '@/lib/backtest';
+import { z } from 'zod';
 
 type CandleRequest = Pick<ChartPatternInput, 'symbol' | 'timeframe'> & {
     limit: number;
@@ -36,6 +39,23 @@ export async function getJointChartCandles(symbol:string,limit:number) {
         daily:{...shared,bars:history.bars.slice(-limit)},
         weekly:{...shared,bars:weeklyChartBars(history.bars,weekStart).slice(-limit)}
     };
+}
+
+
+// As-of simulation requires the exact completed US session, never falls back to
+// the previous bar, and creates a partial last week using only known daily bars.
+export async function getJointChartCandlesAsOf(symbol:string,limit:number,asOf:string){
+    if(!symbolSchema.safeParse(symbol).success||!z.iso.date().safeParse(asOf).success||!expectedSession(asOf))throw new DomainError('INVALID_ARGUMENT','Select a valid US trading session');
+    const history=await getHistoricalUsChartHistory(symbol,asOf);
+    if(!history)throw new DomainError('NOT_FOUND','US equity or ETF history unavailable');
+    const bars=history.bars.filter(b=>b.time<=asOf);
+    if(!bars.length||bars.at(-1)!.time!==asOf)throw new DomainError('NOT_FOUND','No complete candle for the selected session');
+    // Missing trading sessions or malformed bars mean we cannot assert the
+    // historical snapshot was complete; fail closed instead of filling them.
+    const dates=expectedSessions(bars[0].time,asOf);
+    if(dates.length!==bars.length||dates.some((d,i)=>d!==bars[i].time))throw new DomainError('INVALID_ARGUMENT','Historical session coverage is incomplete');
+    const shared={source:history.source,currency:history.currency??null};
+    return {daily:{...shared,bars:bars.slice(-limit)},weekly:{...shared,bars:weeklyChartBars(bars,1).slice(-limit)}};
 }
 
 export async function validateChartAnchors({ symbol, timeframe, currency, drawings }: ChartPatternInput) {

@@ -97,4 +97,47 @@ describe('chart analysis isolated job',()=>{
     await createChartAiWorker(db,config,seat).runNext();
     expect(await svc.latest('a',selection)).toMatchObject({status:'failed',error:'chart_invalid_anchors'});
  });
+ it('isolates historical jobs, masks ticker/dates/price in tool-free worker, and restores structured prices/anchors',async()=>{
+    const dailyBars=bars.slice(0,23);
+    const weekBars=Array.from({length:25},(_,i)=>({...bars[i],time:new Date(Date.UTC(2025,7,4+i*7)).toISOString().slice(0,10)}));
+    const historicalDay=checkedSnapshot({symbol:'SECRETCO',timeframe:'1d'},'PRIVATE_PROVIDER','USD',dailyBars,new Date('2026-02-01'));
+    const historicalWeek=checkedSnapshot({symbol:'SECRETCO',timeframe:'1w'},'PRIVATE_PROVIDER','USD',weekBars,new Date('2026-02-01'));
+    const svc=createChartAiJobs(db),asOf=dailyBars.at(-1)!.time;
+    const j=await svc.start('a',historicalDay,historicalWeek,{mode:'historical',asOf});
+    expect(j).toMatchObject({mode:'historical',asOf});
+    expect(await svc.latest('a',historicalDay)).toBeNull();
+    expect((await svc.latest('a',historicalWeek,'historical'))?.id).toBe(j.id);
+    await expect(svc.start('a',historicalDay,historicalWeek)).rejects.toMatchObject({code:'another_chart_running'});
+    const seat=vi.fn(async(_cfg,prompt,schema,...args)=>{
+        expect(prompt).not.toContain('SECRETCO');expect(prompt).not.toContain(asOf);expect(prompt).not.toContain('PRIVATE_PROVIDER');expect(prompt).not.toContain('2026-02-01');
+        expect(prompt).toContain('匿名指数');expect(prompt).toContain('2000-01-03');
+        expect(args.slice(2)).toEqual([]); // no public-research/tool mode passed
+        const v={summary:'Blind result',keyLevels:[{kind:'support',label:'Support',low:100,high:100,reason:'Relative support'}],pattern:{label:'Range',note:'Observed',drawings:[{type:'candle_range',startTime:'2000-01-03',endTime:'2000-01-03'}]},signal:{direction:'BUY',rationale:'Condition',entryPrice:100,stopLoss:90,takeProfit:110}};
+        return {value:schema.parse({combinedSummary:'Relative result',daily:v,weekly:{...v,pattern:null}}),model:'fixture'};
+    }) as unknown as typeof runCodexSeat;
+    await createChartAiWorker(db,config,seat).runNext();
+    const historical=await svc.latest('a',historicalDay,'historical');
+    expect(historical).toMatchObject({mode:'historical',asOf,status:'succeeded',result:{keyLevels:[{low:dailyBars.at(-1)!.close,high:dailyBars.at(-1)!.close}],signal:{entryPrice:dailyBars.at(-1)!.close}}});
+    expect(historical!.finishedAt!.slice(0,10)).not.toBe(asOf);
+    expect((await svc.history('a',historicalDay)).versions).toEqual([]);
+    expect((await svc.history('a',historicalDay,undefined,'historical')).versions.map(v=>v.id)).toEqual([j.id]);
+    expect((await svc.history('b',historicalDay,undefined,'historical')).versions).toEqual([]);
+    await svc.saved('a',j.id,{savedSignal:{id:'forbidden'} as never});
+    expect((await svc.latest('a',historicalDay,'historical'))?.savedSignal).toBeUndefined();
+ });
+ it('scheduled submission deduplicates completed runs and does not accidentally borrow historical/manual jobs',async()=>{
+    const d=checkedSnapshot(selection,'fixture','USD',bars.slice(0,23),new Date('2026-02-01'));
+    const weekly=checkedSnapshot({...selection,timeframe:'1w'},'fixture','USD',Array.from({length:25},(_,i)=>({...bars[i],time:new Date(Date.UTC(2025,7,4+i*7)).toISOString().slice(0,10)})),new Date('2026-02-01'));
+    const svc=createChartAiJobs(db),asOf=d.bars.at(-1)!.time,scheduleId='2890ad9b-f05b-4ed4-b99e-2642279e28f7';
+    const manual=await svc.start('a',d,weekly);
+    await expect(svc.start('a',d,weekly,{mode:'scheduled',asOf,scheduleId})).rejects.toMatchObject({code:'another_chart_running'});
+    await svc.jobs.updateOne({id:manual.id},{$set:{active:false,status:'failed'}});
+    const run=await svc.start('a',d,weekly,{mode:'scheduled',asOf,scheduleId});
+    expect(run).toMatchObject({mode:'scheduled',asOf,scheduleId});
+    await svc.jobs.updateOne({id:run.id},{$set:{active:false,status:'succeeded',result:valid}});
+    expect(await svc.start('a',d,weekly,{mode:'scheduled',asOf,scheduleId})).toMatchObject({id:run.id,status:'succeeded'});
+    expect(await svc.start('a',d,weekly,{mode:'scheduled',asOf,scheduleId:'c29d45c5-2097-4cf6-a000-2642279e28f7'})).toMatchObject({id:run.id});
+    expect(await svc.latest('a',d)).toMatchObject({id:run.id});
+    expect(await svc.latest('a',d,'historical')).toBeNull();
+ });
 });
