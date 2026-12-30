@@ -86,3 +86,11 @@ export function validateAutonomousResearch(raw:unknown,trace:ResearchTrace,symbo
     if(!discovery.diagnostics.acceptedWeb)discovery.gaps=[...new Set(['本次没有通过原文访问记录校验的网页；搜索结果不等于已验证原文。请查看保留的候选来源。',...discovery.gaps])].slice(0,10);
     return {chapters,summary,discovery,groundedClaims};
 }
+
+import {coveragePrompt,riskCoverageInputSchema,validateCoverage} from './research-coverage';
+export const autonomousResearchV4Schema=autonomousResearchSchema.extend({riskCoverage:riskCoverageInputSchema});
+export function autonomousResearchV4Prompt(symbol:string,asOf:string){return autonomousResearchPrompt(symbol,asOf)+'\n'+coveragePrompt(symbol,asOf);}
+export function validateAutonomousResearchV4(raw:unknown,trace:ResearchTrace,symbol:string,asOf:string,retrievedAt:string,model:string){
+    const {riskCoverage,...report}=autonomousResearchV4Schema.parse(raw);
+    return {...validateAutonomousResearch(report,trace,symbol,asOf,retrievedAt,model),coverage:validateCoverage(riskCoverage,trace,asOf,retrievedAt,'main')};
+}

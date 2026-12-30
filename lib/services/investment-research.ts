@@ -35,6 +35,12 @@ export function createResearchService(db:Db,now=()=>new Date()){
    const at=now().toISOString();
    // User-entered or edited sources cannot masquerade as traced AI evidence.
    for(const key of RESEARCH_SECTIONS)next.chapters[key].evidence=next.chapters[key].evidence.map(e=>{if(row.draft.chapters[key].evidence.some(old=>JSON.stringify(old)===JSON.stringify(e)))return e;const {raw:_raw,...manual}=e;return {...manual,origin:'manual',retrievedAt:at};});
+   // Coverage receipts are server-owned; a manual request cannot fabricate them.
+   delete next.riskCoverage;
+   if(row.draft.riskCoverage&&next.asOf===row.draft.asOf){
+       next.riskCoverage=row.draft.riskCoverage;
+       if(JSON.stringify(next.chapters)!==JSON.stringify(row.draft.chapters)||next.summary!==row.draft.summary)next.riskCoverage={...row.draft.riskCoverage,status:'partial',recall:{...row.draft.riskCoverage.recall,status:'partial',reason:'手工修改后的研究草稿；覆盖与原文访问回执仅属于先前AI报告，不能证明编辑后的结论。'}};
+   }
    return JSON.stringify(row.draft)===JSON.stringify(next)?row:update(owner,row,next);
  }
  async function apply(owner:string,id:string,revision:number,draft:ResearchDraft){const row=await expected(owner,id,revision);return update(owner,row,researchDraftSchema.parse(draft));}

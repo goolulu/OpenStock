@@ -1,0 +1,92 @@
+{
+  "info": {
+    "name": "OpenStock Research V4 coverage",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json",
+    "description": "Use an isolated fixture account. Read-only checks validate optional V4 response fields; no production research mutation."
+  },
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "http://localhost:3000"
+    },
+    {
+      "key": "sessionCookie",
+      "value": ""
+    },
+    {
+      "key": "fixtureResearchId",
+      "value": ""
+    }
+  ],
+  "item": [
+    {
+      "name": "Research auth required",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": "{{baseUrl}}/api/research"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 401',()=>pm.response.to.have.status(401));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Owner research detail and optional coverage",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Cookie",
+            "value": "{{sessionCookie}}"
+          }
+        ],
+        "url": "{{baseUrl}}/api/research?id={{fixtureResearchId}}"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 200',()=>pm.response.to.have.status(200));",
+              "const j=pm.response.json().job; if(j && j.workflowVersion===4 && j.coverage){pm.test('Coverage status separate from job',()=>pm.expect(['pending','checked','partial']).to.include(j.coverage.status));pm.test('11 fixed coverage rows',()=>pm.expect(j.coverage.rows.length).to.eql(11));pm.test('Partial report accessible',()=>{if(j.status==='partial')pm.expect(Object.keys(j.chapters).length).to.eql(6);});}"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Versioned research library",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Cookie",
+            "value": "{{sessionCookie}}"
+          }
+        ],
+        "url": "{{baseUrl}}/api/research"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 200',()=>pm.response.to.have.status(200));",
+              "pm.test('Owner scope response',()=>pm.expect(pm.response.json()).to.have.property('items'));"
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -7,7 +7,8 @@ export const publicResearchSchema=z.strictObject({
     gaps:z.array(z.string().min(1).max(300)).max(8)
 });
 export type PublicResearchAnswer=z.infer<typeof publicResearchSchema>;
-export type ResearchTrace={webUrls:string[];openedWebUrls?:string[];webCalls:number;mcpEvidence:Evidence[];webActionCounts?:Record<string,number>};
+export type WebReceipt={id:string;kind:'search'|'openPage'|'findInPage'|'other'|'unknown';queries:string[];url:string|null;at:string};
+export type ResearchTrace={webUrls:string[];openedWebUrls?:string[];webCalls:number;mcpEvidence:Evidence[];webActionCounts?:Record<string,number>;webReceipts?:WebReceipt[]};
 export type PublicResearchSnapshot={status:'complete'|'partial'|'unavailable';searchedAt:string;webCalls:number;mcpCalls:number;gaps:string[]};
 export function publicUrl(value:unknown):string|null{
     if(typeof value!=='string'||value.length>800)return null;
@@ -59,9 +60,17 @@ export function collectResearch(answer:PublicResearchAnswer,trace:ResearchTrace,
 export function captureWebSearch(trace:ResearchTrace,item:Record<string,unknown>,completed:boolean,seen:Set<string>,started:Map<string,Record<string,unknown>>){
  const id=typeof item.id==='string'&&item.id?item.id:null;if(!id)return;
  const action=item.action&&typeof item.action==='object'&&!Array.isArray(item.action)?item.action as Record<string,unknown>:{};
- if(!completed){if(action.type==='openPage'||action.type==='findInPage')started.set(id,action);return;}
+ if(!completed){if(typeof action.type==='string')started.set(id,action);return;}
  const previous=started.get(id);const received=typeof action.type==='string'?action.type:typeof previous?.type==='string'?previous.type:'unknown';const kind=['search','openPage','findInPage','other'].includes(received)?received:'unknown';
  if(!seen.has(id)){seen.add(id);trace.webCalls++;trace.webActionCounts??={};trace.webActionCounts[kind]=(trace.webActionCounts[kind]??0)+1;}
+ const eventActions=[action,...(!action.type||action.type===previous?.type?[previous]:[])].filter((x):x is Record<string,unknown>=>!!x);
+ let queries=[...new Set(eventActions.flatMap(a=>[a.query,...(Array.isArray(a.queries)?a.queries:[])].filter((q):q is string=>typeof q==='string'&&q.length>0&&q.length<=400)))].slice(0,8);
+ const url=eventActions.map(a=>publicUrl(a.url)).find((x):x is string=>!!x)??null;
+ trace.webReceipts??=[];const receipt=trace.webReceipts.find(r=>r.id===id);
+ // Bound recorded query text across a public turn; keep URL/time/kind receipts even after the budget.
+ let available=24000-trace.webReceipts.reduce((n,r)=>n+r.queries.reduce((m,q)=>m+q.length,0),0);queries=queries.filter(q=>{if(receipt?.queries.includes(q))return true;if(q.length>available)return false;available-=q.length;return true;});
+ if(receipt){if(kind!=='unknown')receipt.kind=kind as WebReceipt['kind'];receipt.queries=[...new Set([...receipt.queries,...queries])].slice(0,8);if(url)receipt.url=url;}
+ else if(trace.webReceipts.length<120)trace.webReceipts.push({id,kind:kind as WebReceipt['kind'],queries,url,at:new Date().toISOString()});
  for(const candidate of [action,...(!action.type||action.type===previous?.type?[previous]:[])])if(candidate&&(candidate.type==='openPage'||candidate.type==='findInPage')){
    const url=publicUrl(candidate.url);if(url){trace.openedWebUrls??=[];if(!trace.webUrls.includes(url))trace.webUrls.push(url);if(!trace.openedWebUrls.includes(url))trace.openedWebUrls.push(url);}
  }
