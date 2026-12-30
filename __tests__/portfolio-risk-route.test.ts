@@ -34,14 +34,14 @@ describe('portfolio risk API authorization',()=>{
     it('v0.3 only accepts supported trading interval windows and strict owner-bound settings/link inputs',async()=>{
         expect((await GET(req('?staticWindow=60'))).status).toBe(200);expect(mocks.dashboard).toHaveBeenLastCalledWith('owner1','SPY',90,60);
         expect((await GET(req('?staticWindow=90'))).status).toBe(400);
-        const c={action:'set-classification',instrumentKey:'V|USD',industry:'Payments',themes:['金融','软件']};
+        const c={action:'set-classification',instrumentKey:'V|USD',industry:'Payments',themes:['金融','软件'],expectedVersion:0};
         expect((await POST(req('',{...c,owner:'victim'}))).status).toBe(400);
         expect((await POST(req('',{...c,themes:['金融','金融']}))).status).toBe(400);
-        expect((await POST(req('',c))).status).toBe(200);expect(mocks.setClassification).toHaveBeenLastCalledWith('owner1',{instrumentKey:'V|USD',industry:'Payments',themes:['金融','软件']});
-        const link={action:'link-stop',positionKey:'V|V|USD|STK|NYSE',snapshotDate:'2026-12-24',quantity:1,decisionId:'a9424b3d-b5ca-48ae-b924-42b86d4b8759',approvalRevision:2,validThrough:'2027-01-31'};
+        expect((await POST(req('',c))).status).toBe(200);expect(mocks.setClassification).toHaveBeenLastCalledWith('owner1',{instrumentKey:'V|USD',industry:'Payments',themes:['金融','软件'],expectedVersion:0});
+        const link={action:'link-stop',positionKey:'V|V|USD|STK|NYSE',snapshotDate:'2026-12-24',quantity:1,decisionId:'a9424b3d-b5ca-48ae-b924-42b86d4b8759',approvalRevision:2,validThrough:'2027-01-31',expectedVersion:0};
         expect((await POST(req('',{...link,quantity:0}))).status).toBe(400);expect((await POST(req('',{...link,validThrough:'2026-02-31'}))).status).toBe(400);
         expect((await POST(req('',link))).status).toBe(200);expect(mocks.linkStop).toHaveBeenLastCalledWith('owner1',expect.objectContaining({quantity:1,decisionId:link.decisionId}));
-        expect((await POST(req('',{action:'unlink-stop',positionKey:link.positionKey}))).status).toBe(200);expect(mocks.unlinkStop).toHaveBeenLastCalledWith('owner1',link.positionKey);
+        expect((await POST(req('',{action:'unlink-stop',positionKey:link.positionKey,expectedVersion:1}))).status).toBe(200);expect(mocks.unlinkStop).toHaveBeenLastCalledWith('owner1',link.positionKey,1);
     });
 
 });

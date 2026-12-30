@@ -9,9 +9,9 @@ export type RiskTheme=typeof RISK_THEMES[number];
 export type Classification={instrumentKey:string;industry:string|null;themes:RiskTheme[];version:number;updatedAt:string};
 export type ProfileEvidence={industry:string|null;source:'FMP'|null;observedAt:string|null};
 export type NavBasis={nav:number|null;date:string|null;currency:string|null;status:'reconciled'|'partial'|'unreconciled'|'unavailable';residual:number|null;roundingTolerance:number|null};
-export type FxSeries={from:string;to:string;source:'Yahoo Finance';observedAt:string;observations:{date:string;rate:number}[]};
+export type FxSeries={from:string;to:string;source:'Yahoo Finance';observedAt:string;pair?:string;exchangeTimezone?:string;observations:{date:string;rate:number}[]};
 export type StopApproval={id:string;symbol:string;currency:string;revision:number;approvedAt:string;stop:number|null;title:string;active:boolean;instrument:'equity'|'other'};
-export type StopLink={positionKey:string;decisionId:string;approvalRevision:number;stop:number|null;quantity:number;holdingQuantity:number;sourceDate:string;validThrough:string;linkedAt:string;version:number};
+export type StopLink={positionKey:string;decisionId:string;approvalRevision:number;stop:number|null;quantity:number;holdingQuantity:number;sourceDate:string;validThrough:string;linkedAt:string;version:number;unlinked?:boolean};
 const number=(v:unknown):v is number=>typeof v==='number'&&Number.isFinite(v);
 const positive=(v:unknown):v is number=>number(v)&&v>0;
 const date=(s:string|null|undefined):s is string=>typeof s==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(s)&&Number.isFinite(Date.parse(s))&&new Date(Date.parse(s)).toISOString().slice(0,10)===s;
@@ -164,14 +164,15 @@ export function staticRisk(positions:RiskPosition[]|null,basis:NavBasis,window:S
     const returns=chosenKeys.map(k=>selected.map(c=>c.returns.get(k)!)),fit=selected.length&&chosenKeys.length>=60?ledoitWolf(returns):null;
     const computed=fit?contributions(weights,fit.daily.map(r=>r.map(v=>v*252))):null;
     const portfolio=returns.map(r=>sum(r.map((v,i)=>v*weights[i])));
-    const benchmarkEvidence:{symbol:string;source:string|null;priceDate:string|null;observedAt:string|null;fxSource:string|null;fxObservedAt:string|null;intervals:string[];returns:number[]}[]=[];
+    const benchmarkEvidence:{symbol:string;source:string|null;priceDate:string|null;observedAt:string|null;fxSource:string|null;fxObservedAt:string|null;fxPair:string|null;fxTimezone:string|null;priceTimezone:string|null;intervals:string[];returns:number[]}[]=[];
     const betas=(['SPY','QQQ'] as const).map(symbol=>{
         const series=evidence.prices[symbol+'|USD'],fx=basis.currency==='USD'?undefined:evidence.fx['USD|'+basis.currency],map=intervalReturns(series,basis.currency,chosenKeys,fx);
-        const ids=chosenKeys.flatMap((k,i)=>map.has(k)?[i]:[]);benchmarkEvidence.push({symbol,source:series?.source??null,priceDate:series?.date??null,observedAt:series?.observedAt??null,fxSource:fx?.source??null,fxObservedAt:fx?.observedAt??null,intervals:ids.map(i=>chosenKeys[i]),returns:ids.map(i=>map.get(chosenKeys[i])!)});const value=computed?betaOf(ids.map(i=>portfolio[i]),ids.map(i=>map.get(chosenKeys[i])!)):null;
+        const ids=chosenKeys.flatMap((k,i)=>map.has(k)?[i]:[]);benchmarkEvidence.push({symbol,source:series?.source??null,priceDate:series?.date??null,observedAt:series?.observedAt??null,fxSource:fx?.source??null,fxObservedAt:fx?.observedAt??null,fxPair:fx?.pair??null,fxTimezone:fx?.exchangeTimezone??null,priceTimezone:series?.exchangeTimezone??null,intervals:ids.map(i=>chosenKeys[i]),returns:ids.map(i=>map.get(chosenKeys[i])!)});const value=computed?betaOf(ids.map(i=>portfolio[i]),ids.map(i=>map.get(chosenKeys[i])!)):null;
         return {symbol,beta:value,samples:ids.length,reason:!series?'missing_benchmark':series.currency!==basis.currency&&!fx?'missing_historical_fx':ids.length<60?'insufficient_common_intervals':value===null?'zero_variance_or_unavailable':null};
     });
-    const input={method:'ledoit-wolf-muI-mle',version:'risk-v03-lw-1',annualization:252,window,reportDate:basis.date,base:basis.currency,nav,intervals:chosenKeys,weights:selected.map((c,i)=>({key:c.group.key,weight:weights[i],gross:c.group.gross,priceSource:c.series.source,priceDate:c.series.date,priceObservedAt:c.series.observedAt??null,fxSource:c.fx?.source??null,fxObservedAt:c.fx?.observedAt??null})),returns,benchmarks:benchmarkEvidence};
-    return {method:input.method,version:input.version,window,requestedIntervals:keys.length,targetStart:keys[0]?.split('|')[0]??null,targetEnd:keys.at(-1)?.split('|')[1]??null,commonStart:chosenKeys[0]?.split('|')[0]??null,commonEnd:chosenKeys.at(-1)?.split('|')[1]??null,commonIntervals:chosenKeys.length,navStatus:basis.status,coveredGross,eligibleGross:eligible.eligibleGross,knownEligibleGross:eligible.knownEligibleGross,eligibleCoveragePct:pct(coveredGross,eligible.eligibleGross),grossNavPct:pct(coveredGross,basis.status==='unreconciled'?null:nav),missingValue:eligible.missingValue,missingIdentity:eligible.missingIdentity,partial:eligible.missingValue!==0||eligible.missingIdentity!==0||excluded.length>0||basis.status!=='reconciled'||chosenKeys.length<window,
+    const input={method:'ledoit-wolf-muI-mle',version:'risk-v03-lw-1',annualization:252,window,reportDate:basis.date,base:basis.currency,nav,intervals:chosenKeys,weights:selected.map((c,i)=>({key:c.group.key,weight:weights[i],gross:c.group.gross,priceSource:c.series.source,priceDate:c.series.date,priceObservedAt:c.series.observedAt??null,fxSource:c.fx?.source??null,fxObservedAt:c.fx?.observedAt??null,fxPair:c.fx?.pair??null,fxTimezone:c.fx?.exchangeTimezone??null,priceTimezone:c.series.exchangeTimezone??null})),returns,benchmarks:benchmarkEvidence};
+    const positiveContribution=computed?sum(computed.rows.map(r=>Math.max(0,r.volatilityPp))):null,negativeContribution=computed?sum(computed.rows.map(r=>Math.min(0,r.volatilityPp))):null;
+    return {positiveContribution,negativeContribution,grossContributionPp:positiveContribution!==null&&negativeContribution!==null?positiveContribution-negativeContribution:null,method:input.method,version:input.version,window,requestedIntervals:keys.length,targetStart:keys[0]?.split('|')[0]??null,targetEnd:keys.at(-1)?.split('|')[1]??null,commonStart:chosenKeys[0]?.split('|')[0]??null,commonEnd:chosenKeys.at(-1)?.split('|')[1]??null,commonIntervals:chosenKeys.length,navStatus:basis.status,coveredGross,eligibleGross:eligible.eligibleGross,knownEligibleGross:eligible.knownEligibleGross,eligibleCoveragePct:pct(coveredGross,eligible.eligibleGross),grossNavPct:pct(coveredGross,basis.status==='unreconciled'?null:nav),missingValue:eligible.missingValue,missingIdentity:eligible.missingIdentity,partial:eligible.missingValue!==0||eligible.missingIdentity!==0||excluded.length>0||basis.status!=='reconciled'||chosenKeys.length<window,
         volatilityPct:computed?.volatilityPct??null,lambda:fit?.lambda??null,sumVolatilityPp:computed?.sumVolatilityPp??null,sumSharesPct:computed?.sumSharesPct??null,reason:!nav?'nav_unavailable':basis.status==='unreconciled'?'nav_unreconciled':!selected.length?'insufficient_common_intervals':!computed?'zero_variance':null,
         rows:selected.map((c,i)=>({key:c.group.key,symbol:c.group.symbol,currency:c.group.currency,signedNavPct:weights[i]*100,gross:c.group.gross,usableIntervals:c.returns.size,volatilityPp:computed?.rows[i].volatilityPp??null,sharePct:computed?.rows[i].sharePct??null,priceDate:c.series.date,priceSource:c.series.source,fxSource:c.fx?.source??null})),excluded,betas,input};
 }
@@ -183,7 +184,7 @@ export function stopDistance(mark:number,stop:number,q:number,side:'long'|'short
     return {breached,distance:Math.max(0,side==='long'?mark-stop:stop-mark),amount:breached?null:Math.max(0,side==='long'?mark-stop:stop-mark)*q};
 }
 export function stopCoverage(raw:FlexPosition[]|null,positions:RiskPosition[]|null,basis:NavBasis,links:StopLink[],approvals:StopApproval[],today:string){
-    const byLink=new Map(links.map(l=>[l.positionKey,l])),ap=new Map(approvals.map(a=>[a.id,a])),counts=new Map<string,number>(),rawKnown=raw??[];
+    const byLink=new Map(links.filter(l=>!l.unlinked).map(l=>[l.positionKey,l])),versions=new Map(links.map(l=>[l.positionKey,l.version])),ap=new Map(approvals.map(a=>[a.id,a])),counts=new Map<string,number>(),rawKnown=raw??[];
     rawKnown.filter(p=>p.quantity!==0).forEach(p=>{const key=positionKey(p);if(key)counts.set(key,(counts.get(key)??0)+1);});
     const eligible=(positions??[]).filter(eligibleSecurity),base=basis.currency;
     const rows=rawKnown.filter(p=>p.quantity!==0).flatMap((p,i)=>{
@@ -192,25 +193,32 @@ export function stopCoverage(raw:FlexPosition[]|null,positions:RiskPosition[]|nu
             gross=number(risk?.value)?Math.abs(risk!.value!):null,quantity=Math.abs(p.quantity),side=p.quantity>0?'long' as const:'short' as const,
             mark=positive(p.markPrice)?p.markPrice:null,fx=validCurrency(base)?p.currency===base?1:positive(p.fx)?p.fx:null:null;
         const matching=approvals.filter(a=>!!canonicalSymbol(p.appSymbol)&&a.active&&a.instrument==='equity'&&a.currency===p.currency&&canonicalSymbol(a.symbol)===canonicalSymbol(p.appSymbol)&&side==='long');
-        let status='unlinked',coveredQty=0,loss:number|null=null,distance:number|null=null,stop:number|null=null;
+        let status='unlinked',linkedQty=0,coveredQty=0,loss:number|null=null,distance:number|null=null,stop:number|null=null;
         if(!key||counts.get(key)!==1||!positive(quantity))status='ambiguous_position';
         else if(side==='short')status='short_approval_unsupported';
         else if(link){
             if(!basis.date||!date(link.sourceDate)||link.sourceDate>basis.date||!date(link.validThrough)||link.validThrough<today||link.validThrough<basis.date)status='expired_or_snapshot_unavailable';
             else if(link.holdingQuantity!==p.quantity||link.quantity>quantity||!positive(link.quantity))status='holding_changed';
             else if(!approval?.active||approval.instrument!=='equity'||approval.revision!==link.approvalRevision||approval.currency!==p.currency||canonicalSymbol(approval.symbol)!==canonicalSymbol(p.appSymbol)||approval.stop!==link.stop)status='approval_changed';
-            else if(link.stop===null){status='explicit_no_stop';}
-            else if(mark===null||fx===null||gross===null)status='missing_mark_or_fx';
             else {
-                stop=link.stop;const d=stopDistance(mark,stop,link.quantity,side);
-                if(d){coveredQty=link.quantity;distance=d.distance;status=d.breached?'breached':'covered';loss=d.amount===null?null:d.amount*fx;}else status='invalid_stop';
+                linkedQty=link.quantity;stop=link.stop;
+                if(stop===null)status='explicit_no_stop';
+                else if(!positive(stop))status='invalid_stop';
+                else {
+                    coveredQty=linkedQty;
+                    const d=mark===null?null:stopDistance(mark,stop,linkedQty,side);
+                    if(d?.breached){status='breached';distance=d.distance;}
+                    else if(!d||fx===null||!risk)status='missing_mark_or_fx';
+                    else {status='covered';distance=d.distance;loss=d.amount===null?null:d.amount*fx;}
+                }
             }
         }
-        return [{positionKey:key,symbol:p.symbol,currency:p.currency,quantity,side,gross,mark,fx,coveredQty,uncoveredQty:Math.max(0,quantity-coveredQty),coveredGross:gross===null?null:gross*coveredQty/quantity,loss,distance,stop,status,link:link??null,availableApprovals:matching.map(a=>({id:a.id,revision:a.revision,title:a.title,stop:a.stop,approvedAt:a.approvedAt}))}];
+        return [{positionKey:key,symbol:p.symbol,currency:p.currency,quantity,side,gross,mark,fx,linkedQty,linkedGross:gross===null?null:gross*linkedQty/quantity,linkVersion:key?versions.get(key)??0:0,coveredQty,uncoveredQty:Math.max(0,quantity-coveredQty),coveredGross:gross===null?null:gross*coveredQty/quantity,loss,distance,stop,status,link:link??null,availableApprovals:matching.map(a=>({id:a.id,revision:a.revision,title:a.title,stop:a.stop,approvedAt:a.approvedAt}))}];
     });
     const knownEligibleGross=sum(eligible.filter(p=>number(p.value)).map(p=>Math.abs(p.value!))),eligibleGross=positions===null||eligible.some(p=>!number(p.value))?null:knownEligibleGross,coveredGross=sum(rows.map(r=>r.coveredGross??0));
     const priced=rows.filter(r=>r.status==='covered'&&r.loss!==null),breaches=rows.filter(r=>r.status==='breached');
-    return {rows,reportAvailable:raw!==null&&positions!==null,reportDate:basis.date,today,eligibleGross,knownEligibleGross,coveredGross,coveragePct:pct(coveredGross,eligibleGross),grossNavPct:pct(coveredGross,basis.status==='unreconciled'?null:basis.nav),estimatedLoss:priced.length?sum(priced.map(r=>r.loss!)):null,estimatedLossNavPct:priced.length?pct(sum(priced.map(r=>r.loss!)),basis.status==='unreconciled'?null:basis.nav):null,breached:raw===null||positions===null?null:breaches.length,unlinked:raw===null||positions===null?null:rows.filter(r=>r.status==='unlinked').length,uncovered:raw===null||positions===null?null:rows.filter(r=>r.uncoveredQty>0||r.status==='breached').length,partial:positions===null||eligibleGross===null||rows.some(r=>r.uncoveredQty>0||r.status==='breached')};
+    const linkedGross=sum(rows.map(r=>r.linkedGross??0)),pricedGross=sum(priced.map(r=>r.coveredGross??0)),breachedGross=sum(breaches.map(r=>r.coveredGross??0));
+    return {rows,linkedGross:raw===null?null:linkedGross,linkedCoveragePct:pct(linkedGross,eligibleGross),pricedGross:raw===null?null:pricedGross,pricedCoveragePct:pct(pricedGross,eligibleGross),breachedGross:raw===null?null:breachedGross,knownUnpricedGross:raw===null?null:Math.max(0,knownEligibleGross-pricedGross),missingGrossCount:raw===null?null:rows.filter(r=>r.gross===null).length,reportAvailable:raw!==null&&positions!==null,reportDate:basis.date,today,eligibleGross,knownEligibleGross,coveredGross,coveragePct:pct(coveredGross,eligibleGross),grossNavPct:pct(coveredGross,basis.status==='unreconciled'?null:basis.nav),estimatedLoss:priced.length?sum(priced.map(r=>r.loss!)):null,estimatedLossNavPct:priced.length?pct(sum(priced.map(r=>r.loss!)),basis.status==='unreconciled'?null:basis.nav):null,breached:raw===null||positions===null?null:breaches.length,unlinked:raw===null||positions===null?null:rows.filter(r=>r.status==='unlinked').length,uncovered:raw===null||positions===null?null:rows.filter(r=>r.uncoveredQty>0||r.status!=='covered').length,partial:positions===null||eligibleGross===null||rows.some(r=>r.uncoveredQty>0||r.status!=='covered')};
 }
 export function occOption(p:FlexPosition){
     if(p.asset!=='OPT'||p.currency!=='USD'||!p.underlying||!positive(p.multiplier)||!Number.isInteger(p.multiplier)||!Number.isInteger(p.quantity)||p.quantity===0)return null;

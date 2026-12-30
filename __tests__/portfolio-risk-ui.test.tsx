@@ -105,7 +105,7 @@ describe('Risk page user entry and interaction',()=>{
         const series=(symbol:string):RiskPriceSeries=>({symbol,currency:'USD',source:'Yahoo Finance',date:'2026-12-24',exchangeTimezone:'America/New_York',observations:ds.map((date,i)=>({date,adjustedClose:100+i/10+Math.sin(i/3)*3}))});
         const {input:provenance,...stat}=staticRisk(positions,basis,252,{prices:{'V|USD':series('V'),'SPY|USD':series('SPY'),'QQQ|USD':series('QQQ')},fx:{}});
         const approval:StopApproval={id:'a9424b3d-b5ca-48ae-b924-42b86d4b8759',symbol:'V',currency:'USD',title:'V approved',revision:2,approvedAt:'2026-12-20T00:00Z',active:true,stop:200,instrument:'equity'};
-        const v03:NonNullable<RiskDashboardData['v03']>={basis,concentration:calculateConcentration(positions,basis,{'V|USD':{industry:'Payments',source:'FMP',observedAt:'2026-12-24T00:00Z'}}),static:{...stat,provenance:{...provenance,returns:undefined,benchmarks:provenance.benchmarks.map(({returns,...b})=>b),digest:'d'.repeat(64)}},stops:stopCoverage(raw,positions,basis,[],[approval],'2026-12-24'),derivatives:derivativeExposure(raw,basis,positions)};
+        const v03:NonNullable<RiskDashboardData['v03']>={basis,concentration:calculateConcentration(positions,basis,{'V|USD':{industry:'Payments',source:'FMP',observedAt:'2026-12-24T00:00Z'}}),static:{...stat,provenance:{...provenance,digestVersion:'risk-v03-input-2',digest:'d'.repeat(64)}},stops:stopCoverage(raw,positions,basis,[],[approval],'2026-12-24'),derivatives:derivativeExposure(raw,basis,positions)};
         const original=fetchMock.getMockImplementation()!;
         fetchMock.mockImplementation(async(_url,init)=>init?.method==='POST'?Response.json({ok:true}):Response.json({...data(),v03}));
         try{
@@ -117,16 +117,21 @@ describe('Risk page user entry and interaction',()=>{
             fireEvent.click(screen.getByRole('button',{name:'编辑 V'}));fireEvent.change(screen.getByRole('textbox',{name:'Manual industry'}),{target:{value:'Manual sector'}});
             fireEvent.click(screen.getByRole('checkbox',{name:'软件'}));fireEvent.click(screen.getByRole('button',{name:'保存分类'}));
             await waitFor(()=>expect(fetchMock.mock.calls.some(([,i])=>i?.method==='POST'&&JSON.parse(String(i.body)).action==='set-classification')).toBe(true));
-            expect(fetchMock.mock.calls.filter(([,i])=>i?.method==='POST').map(([,i])=>JSON.parse(String(i!.body)))).toContainEqual({action:'set-classification',instrumentKey:'V|USD',industry:'Manual sector',themes:['软件']});
+            expect(fetchMock.mock.calls.filter(([,i])=>i?.method==='POST').map(([,i])=>JSON.parse(String(i!.body)))).toContainEqual({action:'set-classification',instrumentKey:'V|USD',industry:'Manual sector',themes:['软件'],expectedVersion:0});
             await waitFor(()=>expect(screen.queryByRole('textbox',{name:'Manual industry'})).toBeNull());
             fireEvent.click(screen.getByRole('button',{name:'关联 V'}));fireEvent.change(screen.getByRole('combobox',{name:'Approved stop plan'}),{target:{value:approval.id}});
             fireEvent.change(screen.getByRole('spinbutton',{name:'Linked stop quantity'}),{target:{value:'4'}});fireEvent.change(screen.getByLabelText('Stop valid through'),{target:{value:'2027-01-31'}});
             fireEvent.click(screen.getByRole('button',{name:'确认关联'}));await waitFor(()=>expect(fetchMock.mock.calls.some(([,i])=>i?.method==='POST'&&JSON.parse(String(i.body)).action==='link-stop')).toBe(true));
-            expect(fetchMock.mock.calls.filter(([,i])=>i?.method==='POST').map(([,i])=>JSON.parse(String(i!.body)))).toContainEqual({action:'link-stop',positionKey:v03.stops.rows[0].positionKey,snapshotDate:'2026-12-24',quantity:4,decisionId:approval.id,approvalRevision:2,validThrough:'2027-01-31'});
+            expect(fetchMock.mock.calls.filter(([,i])=>i?.method==='POST').map(([,i])=>JSON.parse(String(i!.body)))).toContainEqual({action:'link-stop',positionKey:v03.stops.rows[0].positionKey,snapshotDate:'2026-12-24',quantity:4,decisionId:approval.id,approvalRevision:2,validThrough:'2027-01-31',expectedVersion:0});
             await waitFor(()=>expect(screen.queryByRole('combobox',{name:'Approved stop plan'})).toBeNull());
             fireEvent.click(screen.getByRole('button',{name:'Correlation & Drawdown · 相关性与回撤'}));await screen.findByText('静态证券风险贡献 CCTR');await screen.findByText('年化波动率');
             fireEvent.change(screen.getByRole('combobox',{name:'Static risk trading intervals'}),{target:{value:'60'}});
             await waitFor(()=>expect(fetchMock).toHaveBeenCalledWith('/api/portfolio-risk?benchmark=SPY&window=90&staticWindow=60',{cache:'no-store'}));
+            await waitFor(()=>expect((screen.getByRole('button',{name:'Refresh'}) as HTMLButtonElement).disabled).toBe(false));
+            fireEvent.click(screen.getByRole('button',{name:'Exposure · 风险敞口'}));fireEvent.click(screen.getByRole('button',{name:'编辑 V'}));
+            fetchMock.mockImplementation(async(_url,init)=>init?.method==='POST'?Response.json({ok:true}):Response.json({error:'risk_unavailable'},{status:503}));
+            fireEvent.click(screen.getByRole('button',{name:'保存分类'}));await screen.findByText('设置已保存，但刷新失败；请刷新后再编辑。');expect(screen.queryByText('保存失败或版本已变化，请刷新持仓后重试。')).toBeNull();
+
         }finally{fetchMock.mockImplementation(original);}
     });
 

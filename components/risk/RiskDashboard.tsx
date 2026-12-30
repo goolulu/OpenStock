@@ -133,8 +133,8 @@ export default function RiskDashboard(){
     const newest=useRef(0);
     const load=useCallback(async ()=>{
         const request=++newest.current;setLoading(true);setError('');
-        try{const res=await fetch('/api/portfolio-risk?benchmark='+benchmark+'&window='+window+(staticWindow===252?'':'&staticWindow='+staticWindow),{cache:'no-store'});const body=await res.json();if(!res.ok)throw new Error(body.error??'risk_unavailable');if(request!==newest.current)return;setData(body as RiskDashboardData);setLimits(Object.fromEntries(RISK_RULES.map(r=>[r.key,String(body.limits[r.key])])));}
-        catch(e){if(request===newest.current)setError(e instanceof Error?e.message:'risk_unavailable');}
+        try{const res=await fetch('/api/portfolio-risk?benchmark='+benchmark+'&window='+window+(staticWindow===252?'':'&staticWindow='+staticWindow),{cache:'no-store'});const body=await res.json();if(!res.ok)throw new Error(body.error??'risk_unavailable');if(request!==newest.current)return false;setData(body as RiskDashboardData);setLimits(Object.fromEntries(RISK_RULES.map(r=>[r.key,String(body.limits[r.key])])));return true;}
+        catch(e){if(request===newest.current)setError(e instanceof Error?e.message:'risk_unavailable');return false;}
         finally{if(request===newest.current)setLoading(false);}
     },[benchmark,window,staticWindow]);
     const invalidate=useCallback(()=>{newest.current++;},[]);
@@ -144,12 +144,13 @@ export default function RiskDashboard(){
         setSaving(true);setSavedMessage('');try{await post({action:'save-limits',limits:next});setSavedMessage('限额已保存。');await load();}catch{setSavedMessage('保存失败，请重试。');}finally{setSaving(false);}
     }
     async function ack(id:string){setSaving(true);try{await post({action:'acknowledge',id});await load();}catch{setSavedMessage('确认失败，请刷新重试。');}finally{setSaving(false);}}
-    async function editV03(input:unknown){setSaving(true);try{await post(input);await load();}finally{setSaving(false);}}
+    async function editV03(input:unknown){setSaving(true);setSavedMessage('');try{await post(input);const refreshed=await load();setSavedMessage(refreshed?'设置已保存。':'设置已保存，但刷新失败；请刷新后再编辑。');}finally{setSaving(false);}}
     const c=data?.currency??null,sum=data?.exposure,risk=data?.risk,active=data?.alerts.filter(a=>!a.resolvedAt)??[];
     const controls=<div className="flex items-center gap-2"><select className="rounded-lg border border-line bg-frame px-2 py-1 text-sm" aria-label="Risk time window" value={window} onChange={e=>setWindow(Number(e.target.value) as RiskWindow)}>{RISK_WINDOWS.map(w=><option key={w} value={w}>{w}D</option>)}</select><select aria-label="Risk benchmark" className="rounded-lg border border-line bg-frame px-2 py-1 text-sm" value={benchmark} onChange={e=>setBenchmark(e.target.value as RiskBenchmark)}><option>SPY</option><option>QQQ</option></select></div>;
     return <>
         <header className="page-head flex flex-wrap gap-3 items-center justify-between"><div><h1 className="page-title flex items-center gap-2"><ShieldCheck className="size-6"/> Risk <span className="text-faint text-lg font-normal">组合风险</span></h1><p className="page-sub">IBKR Flex · Read-only risk analytics · {c??'未连接'} · 证券风险不等同券商保证金</p></div><div className="flex gap-2 items-center flex-wrap"><span className={cn('pill',data?.fresh?'text-up':'text-warn')}>{data?.positionDate?'Position '+data.positionDate:'No position report'}</span><button onClick={()=>setView('limits')} className="btn btn-ghost"><Settings2 className="size-4"/> 风险限额</button><button className="btn btn-primary" disabled={loading||saving} onClick={()=>void load()}><RefreshCw className={cn('size-4',loading&&'animate-spin')}/> {loading?'Refreshing…':'Refresh'}</button></div></header>
         <nav aria-label="Risk sections" className="flex gap-1 flex-wrap border-b border-line pb-2">{navs.map(([key,label])=><button key={key} onClick={()=>setView(key)} className={cn('btn btn-ghost text-sm',key===view&&'bg-brand-soft text-brand-ink')} aria-pressed={key===view}>{label}</button>)}</nav>
+        {savedMessage&&view!=='limits'&&<p role="status" className="text-xs text-brand-ink">{savedMessage}</p>}
         {error&&<div role="alert" className="rounded-lg border border-line px-3 py-2 text-warn">风险数据未能加载。{data?'当前展示上次加载的数据，请刷新。':''} <button className="underline" onClick={()=>void load()}>Retry</button></div>}
         {data&&!data.fresh&&<div className="rounded-lg border border-line bg-frame px-3 py-2 text-warn text-sm flex items-center gap-2"><AlertTriangle className="size-4 shrink-0"/>{data.staleReason}；绝不将缺失数据当作零风险。<Link className="underline" href="/portfolio">Portfolio</Link></div>}
         {data?.lastError&&<div className="rounded-lg border border-line bg-frame px-3 py-2 text-warn text-xs">最近一次 Flex 同步有错误；请检查 Portfolio 同步状态。风险展示按报告日期，不是实时报价。</div>}
@@ -177,7 +178,7 @@ export default function RiskDashboard(){
         {data&&sum&&view==='exposure'&&<>
             <div className="grid grid-cols-2 xl:grid-cols-4 gap-3"><KPI label="证券总敞口 (绝对市值)" value={percent(sum.grossPct)} hint={money(sum.gross,c)}/><KPI label="多头敞口" value={percent(sum.longPct)} hint={money(sum.long,c)} tone="text-up"/><KPI label="空头敞口" value={percent(sum.shortPct)} hint={money(sum.short,c)} tone="text-down"/><KPI label="净敞口" value={percent(sum.netPct)} hint={money(sum.net,c)}/><KPI label="净现金 / NAV" value={percent(sum.cashPct)} hint={money(sum.cash,c)}/><KPI label="负净现金" value={money(sum.borrowed,c)} hint="不等于实际保证金借款"/><KPI label="前三直接股票集中度" value={percent(sum.topThree)} hint="同一证券绝对市值汇总"/><KPI label="资产 / NAV 未分配差额" value={money(sum.residual,c)} hint="NAV − 净证券市值 − 净现金；非零不假定分配"/></div>
             <div className="grid gap-3 xl:grid-cols-2"><Panel title="按资产类型"><ExposureBreakdown data={data}/></Panel><Panel title="按币种"><ExposureBreakdown data={data} kind="currency"/></Panel><Panel title="直接股票发行人板块"><ExposureBreakdown data={data} kind="sector"/></Panel><Panel title="数据覆盖"><div className="space-y-2 text-sm"><p>同报告日 Base 市值：{sum.knownCount} / {sum.positionCount??'—'}</p><p>未分类证券：{sum.unclassifiedCount??'—'} · 未核实股票板块：{sum.missingSectorCount??'—'}</p><p className="text-faint text-xs">ETF 无穿透成分，不作为直接股票行业敞口；期权仅有报告市值，无可靠 Delta/名义敞口，不能作为最大损失。</p></div></Panel></div>
-            {data.v03&&<><RiskConcentration v={data.v03} onSave={editV03} disabled={loading||saving}/><RiskStopDetails v={data.v03} onSave={editV03} disabled={loading||saving}/><RiskDerivatives v={data.v03}/></>}
+            {data.v03&&<><RiskConcentration v={data.v03} onSave={editV03} disabled={loading||saving||!!error}/><RiskStopDetails v={data.v03} onSave={editV03} disabled={loading||saving||!!error}/><RiskDerivatives v={data.v03}/></>}
             <Panel title="全部持仓" sub="来自 IBKR Flex 同步报告，不依赖实时交易接口"><ExposureTable data={data}/></Panel>
         </>}
         {data&&risk&&view==='correlation'&&<>

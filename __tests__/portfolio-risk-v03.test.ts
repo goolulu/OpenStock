@@ -65,6 +65,7 @@ describe('portfolio risk v0.3 exposure and covariance',()=>{
     expect(staticRisk(rows.slice(0,1),{...base,nav:null,status:'unavailable'},60,{prices,fx:{}}).volatilityPct).toBeNull();
  });
 });
+it('NYSE December 31 2021 was an open regular session',()=>{expect(staticIntervals('2022-01-03',60)).toContain('2021-12-31|2022-01-03');});
 describe('explicit stop coverage and verified derivatives',()=>{
  const approval:StopApproval={id:'decision1',symbol:'V',currency:'USD',revision:2,approvedAt:'2026-12-20T00:00Z',stop:90,title:'V plan',active:true,instrument:'equity'};
  const position=p('V'),key=positionKey(position)!;
@@ -82,7 +83,7 @@ describe('explicit stop coverage and verified derivatives',()=>{
     expect(calc(p('V',11)).rows[0].status).toBe('holding_changed');expect(calc(position,[link],[{...approval,revision:3}]).rows[0].status).toBe('approval_changed');
     expect(calc(position,[link],[approval],'2027-02-01').rows[0].status).toBe('expired_or_snapshot_unavailable');
     expect(calc(position,[{...link,quantity:11}]).rows[0].status).toBe('holding_changed');
-    expect(calc(p('V',10,100,{markPrice:null})).rows[0].status).toBe('missing_mark_or_fx');
+    expect(calc(p('V',10,100,{markPrice:null}))).toMatchObject({linkedGross:400,pricedGross:0,estimatedLoss:null,partial:true,rows:[{status:'missing_mark_or_fx',linkedQty:4,coveredQty:4}]});
     expect(stopCoverage([position,position],deriveRiskPositions([position,position],100),base,[link],[approval],asOf).rows.every(r=>r.status==='ambiguous_position')).toBe(true);
  });
  it('aligns exact nonzero filtered positions even when zero rows occur before and between holdings',()=>{

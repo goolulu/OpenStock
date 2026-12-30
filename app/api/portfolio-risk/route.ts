@@ -44,16 +44,16 @@ export async function POST(r:NextRequest){
         }
 
         if(input.action==='set-classification'){
-            const v=z.strictObject({action:z.literal('set-classification'),instrumentKey:z.string().regex(/^[A-Z0-9][A-Z0-9.\-&]{0,24}\|[A-Z]{3}$/),industry:z.string().trim().min(1).max(100).nullable(),themes:z.array(z.enum(RISK_THEMES)).max(RISK_THEMES.length).refine(x=>new Set(x).size===x.length)}).safeParse(input);
-            if(!v.success)return json({error:'invalid_request'},400);const {instrumentKey,industry,themes}=v.data;return json(await (await service()).setClassification(owner,{instrumentKey,industry,themes}));
+            const v=z.strictObject({action:z.literal('set-classification'),instrumentKey:z.string().regex(/^[A-Z0-9][A-Z0-9.\-&]{0,24}\|[A-Z]{3}$/),industry:z.string().trim().min(1).max(100).nullable(),expectedVersion:z.number().int().nonnegative(),themes:z.array(z.enum(RISK_THEMES)).max(RISK_THEMES.length).refine(x=>new Set(x).size===x.length)}).safeParse(input);
+            if(!v.success)return json({error:'invalid_request'},400);const {instrumentKey,industry,themes,expectedVersion}=v.data;return json(await (await service()).setClassification(owner,{instrumentKey,industry,themes,expectedVersion}));
         }
         if(input.action==='link-stop'){
-            const v=z.strictObject({action:z.literal('link-stop'),positionKey:z.string().min(1).max(500),snapshotDate:z.iso.date(),quantity:z.number().finite().positive().max(1e12),decisionId:z.uuid(),approvalRevision:z.number().int().positive(),validThrough:z.iso.date()}).safeParse(input);
+            const v=z.strictObject({action:z.literal('link-stop'),positionKey:z.string().min(1).max(500),snapshotDate:z.iso.date(),quantity:z.number().finite().positive().max(1e12),decisionId:z.uuid(),approvalRevision:z.number().int().positive(),validThrough:z.iso.date(),expectedVersion:z.number().int().nonnegative()}).safeParse(input);
             if(!v.success)return json({error:'invalid_request'},400);const {action:_a,...link}=v.data;return json(await (await service()).linkStop(owner,link));
         }
         if(input.action==='unlink-stop'){
-            const v=z.strictObject({action:z.literal('unlink-stop'),positionKey:z.string().min(1).max(500)}).safeParse(input);
-            if(!v.success)return json({error:'invalid_request'},400);return json(await (await service()).unlinkStop(owner,v.data.positionKey));
+            const v=z.strictObject({action:z.literal('unlink-stop'),positionKey:z.string().min(1).max(500),expectedVersion:z.number().int().positive()}).safeParse(input);
+            if(!v.success)return json({error:'invalid_request'},400);return json(await (await service()).unlinkStop(owner,v.data.positionKey,v.data.expectedVersion));
         }
         return json({error:'invalid_request'},400);
     }catch(e){return error(e);}
