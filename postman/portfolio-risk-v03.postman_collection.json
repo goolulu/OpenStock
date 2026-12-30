@@ -1,0 +1,159 @@
+{
+  "info": {
+    "name": "OpenStock Risk v0.3 contract (fixture account only)",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json",
+    "description": "Use an isolated fixture account; no production settings writes."
+  },
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "http://localhost:3000"
+    },
+    {
+      "key": "sessionCookie",
+      "value": ""
+    }
+  ],
+  "item": [
+    {
+      "name": "Unauthenticated risk",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": "{{baseUrl}}/api/portfolio-risk"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 401', () => pm.response.to.have.status(401));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Static 60 / legacy 90-day TWR separate",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Cookie",
+            "value": "{{sessionCookie}}"
+          }
+        ],
+        "url": "{{baseUrl}}/api/portfolio-risk?benchmark=SPY&window=90&staticWindow=60"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+              "pm.test('separate risk methods', () => {const j=pm.response.json();pm.expect(j.risk.window).to.eql(90);pm.expect(j.v03.static.window).to.eql(60);pm.expect(j.v03.static.provenance.digest).to.have.lengthOf(64);});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Reject invalid static window",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Cookie",
+            "value": "{{sessionCookie}}"
+          }
+        ],
+        "url": "{{baseUrl}}/api/portfolio-risk?staticWindow=90"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 400', () => pm.response.to.have.status(400));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Reject owner override",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Cookie",
+            "value": "{{sessionCookie}}"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "Origin",
+            "value": "{{baseUrl}}"
+          }
+        ],
+        "url": "{{baseUrl}}/api/portfolio-risk",
+        "body": {
+          "mode": "raw",
+          "raw": "{\"action\": \"set-classification\", \"owner\": \"victim\", \"instrumentKey\": \"V|USD\", \"industry\": \"Payments\", \"themes\": [\"\\u91d1\\u878d\"]}"
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 400', () => pm.response.to.have.status(400));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Reject invalid approval/link body",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Cookie",
+            "value": "{{sessionCookie}}"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "Origin",
+            "value": "{{baseUrl}}"
+          }
+        ],
+        "url": "{{baseUrl}}/api/portfolio-risk",
+        "body": {
+          "mode": "raw",
+          "raw": "{\"action\": \"link-stop\", \"positionKey\": \"V|V|USD|STK|NYSE\", \"snapshotDate\": \"2026-12-24\", \"quantity\": 0, \"decisionId\": \"a9424b3d-b5ca-48ae-b924-42b86d4b8759\", \"approvalRevision\": 2, \"validThrough\": \"2027-01-31\"}"
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 400', () => pm.response.to.have.status(400));"
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}

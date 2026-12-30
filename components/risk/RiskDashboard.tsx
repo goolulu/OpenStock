@@ -6,6 +6,8 @@ import Panel from '@/components/Panel';
 import {cn} from '@/lib/utils';
 import {DEFAULT_RISK_LIMITS,RISK_RULES,RISK_WINDOWS,stressTest,validateRiskLimits,validateStressInput,type RiskBenchmark,type RiskStatus,type RiskWindow,type RiskDrawdownPoint,type StressInput} from '@/lib/portfolio-risk';
 import type {RiskDashboardData} from '@/lib/services/portfolio-risk';
+import {RiskV03Overview,RiskConcentration,RiskStaticContribution,RiskStopDetails,RiskDerivatives} from './RiskV03Panels';
+import type {StaticRiskWindow} from '@/lib/portfolio-risk-v03';
 
 const navs=[['overview','Overview · 风险总览'],['exposure','Exposure · 风险敞口'],['correlation','Correlation & Drawdown · 相关性与回撤'],['stress','Stress test · 压力测试'],['limits','Limits & Alerts · 限额与告警']] as const;
 type View=typeof navs[number][0];
@@ -125,16 +127,16 @@ function StressPanel({data}:{data:RiskDashboardData}){
 }
 async function post(input:unknown){const res=await fetch('/api/portfolio-risk',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(input)});const data=await res.json();if(!res.ok)throw new Error(data.error??'risk_unavailable');return data;}
 export default function RiskDashboard(){
-    const [view,setView]=useState<View>('overview'),[data,setData]=useState<RiskDashboardData|null>(null),[benchmark,setBenchmark]=useState<RiskBenchmark>('SPY'),[window,setWindow]=useState<RiskWindow>(90),[loading,setLoading]=useState(true),[error,setError]=useState(''),[saving,setSaving]=useState(false);
+    const [view,setView]=useState<View>('overview'),[data,setData]=useState<RiskDashboardData|null>(null),[benchmark,setBenchmark]=useState<RiskBenchmark>('SPY'),[window,setWindow]=useState<RiskWindow>(90),[staticWindow,setStaticWindow]=useState<StaticRiskWindow>(252),[loading,setLoading]=useState(true),[error,setError]=useState(''),[saving,setSaving]=useState(false);
     const [limits,setLimits]=useState<Record<string,string>>(()=>Object.fromEntries(RISK_RULES.map(r=>[r.key,String(DEFAULT_RISK_LIMITS[r.key])])));
     const [savedMessage,setSavedMessage]=useState('');
     const newest=useRef(0);
     const load=useCallback(async ()=>{
         const request=++newest.current;setLoading(true);setError('');
-        try{const res=await fetch('/api/portfolio-risk?benchmark='+benchmark+'&window='+window,{cache:'no-store'});const body=await res.json();if(!res.ok)throw new Error(body.error??'risk_unavailable');if(request!==newest.current)return;setData(body as RiskDashboardData);setLimits(Object.fromEntries(RISK_RULES.map(r=>[r.key,String(body.limits[r.key])])));}
+        try{const res=await fetch('/api/portfolio-risk?benchmark='+benchmark+'&window='+window+(staticWindow===252?'':'&staticWindow='+staticWindow),{cache:'no-store'});const body=await res.json();if(!res.ok)throw new Error(body.error??'risk_unavailable');if(request!==newest.current)return;setData(body as RiskDashboardData);setLimits(Object.fromEntries(RISK_RULES.map(r=>[r.key,String(body.limits[r.key])])));}
         catch(e){if(request===newest.current)setError(e instanceof Error?e.message:'risk_unavailable');}
         finally{if(request===newest.current)setLoading(false);}
-    },[benchmark,window]);
+    },[benchmark,window,staticWindow]);
     const invalidate=useCallback(()=>{newest.current++;},[]);
     useEffect(()=>{void load();return invalidate;},[load,invalidate]);
     async function saveLimits(){
@@ -142,6 +144,7 @@ export default function RiskDashboard(){
         setSaving(true);setSavedMessage('');try{await post({action:'save-limits',limits:next});setSavedMessage('限额已保存。');await load();}catch{setSavedMessage('保存失败，请重试。');}finally{setSaving(false);}
     }
     async function ack(id:string){setSaving(true);try{await post({action:'acknowledge',id});await load();}catch{setSavedMessage('确认失败，请刷新重试。');}finally{setSaving(false);}}
+    async function editV03(input:unknown){setSaving(true);try{await post(input);await load();}finally{setSaving(false);}}
     const c=data?.currency??null,sum=data?.exposure,risk=data?.risk,active=data?.alerts.filter(a=>!a.resolvedAt)??[];
     const controls=<div className="flex items-center gap-2"><select className="rounded-lg border border-line bg-frame px-2 py-1 text-sm" aria-label="Risk time window" value={window} onChange={e=>setWindow(Number(e.target.value) as RiskWindow)}>{RISK_WINDOWS.map(w=><option key={w} value={w}>{w}D</option>)}</select><select aria-label="Risk benchmark" className="rounded-lg border border-line bg-frame px-2 py-1 text-sm" value={benchmark} onChange={e=>setBenchmark(e.target.value as RiskBenchmark)}><option>SPY</option><option>QQQ</option></select></div>;
     return <>
@@ -159,6 +162,7 @@ export default function RiskDashboard(){
                 <KPI label="年化波动 / Beta" value={percent(risk.volatility)} hint={risk.benchmark+' Beta '+num(risk.beta)+' · '+risk.returnSamples+' 个有效收益'}/>
                 <KPI label={'最大回撤 '+risk.window+'D'} value={percent(risk.maxDrawdown)} hint={'当前 '+percent(risk.currentDrawdown)+' · '+risk.drawdownCoverage.valid+'/'+risk.drawdownCoverage.total+' 报告'} tone="text-down"/>
             </div>
+            {data.v03&&<RiskV03Overview v={data.v03} onExposure={()=>setView('exposure')} onCorrelation={()=>setView('correlation')}/>}
             <div className="grid gap-3 xl:grid-cols-2">
                 <Panel title="资产敞口" sub="基准币 · NAV 权重" action={<button className="btn btn-ghost" onClick={()=>setView('exposure')}>展开明细 <ArrowRight className="size-3"/></button>}><ExposureBreakdown data={data}/><div className="flex flex-wrap justify-between mt-2 text-xs"><span>现金 {money(sum.cash,c)} ({percent(sum.cashPct)})</span><span className="text-brand-ink">Long {percent(sum.longPct)} / Short {percent(sum.shortPct)}</span></div></Panel>
                 <Panel title="集中度" sub="按限额比较" action={<span className="pill text-warn">{active.length} 项未恢复</span>}><Concentration data={data} open={()=>setView('limits')}/></Panel>
@@ -173,12 +177,14 @@ export default function RiskDashboard(){
         {data&&sum&&view==='exposure'&&<>
             <div className="grid grid-cols-2 xl:grid-cols-4 gap-3"><KPI label="证券总敞口 (绝对市值)" value={percent(sum.grossPct)} hint={money(sum.gross,c)}/><KPI label="多头敞口" value={percent(sum.longPct)} hint={money(sum.long,c)} tone="text-up"/><KPI label="空头敞口" value={percent(sum.shortPct)} hint={money(sum.short,c)} tone="text-down"/><KPI label="净敞口" value={percent(sum.netPct)} hint={money(sum.net,c)}/><KPI label="净现金 / NAV" value={percent(sum.cashPct)} hint={money(sum.cash,c)}/><KPI label="负净现金" value={money(sum.borrowed,c)} hint="不等于实际保证金借款"/><KPI label="前三直接股票集中度" value={percent(sum.topThree)} hint="同一证券绝对市值汇总"/><KPI label="资产 / NAV 未分配差额" value={money(sum.residual,c)} hint="NAV − 净证券市值 − 净现金；非零不假定分配"/></div>
             <div className="grid gap-3 xl:grid-cols-2"><Panel title="按资产类型"><ExposureBreakdown data={data}/></Panel><Panel title="按币种"><ExposureBreakdown data={data} kind="currency"/></Panel><Panel title="直接股票发行人板块"><ExposureBreakdown data={data} kind="sector"/></Panel><Panel title="数据覆盖"><div className="space-y-2 text-sm"><p>同报告日 Base 市值：{sum.knownCount} / {sum.positionCount??'—'}</p><p>未分类证券：{sum.unclassifiedCount??'—'} · 未核实股票板块：{sum.missingSectorCount??'—'}</p><p className="text-faint text-xs">ETF 无穿透成分，不作为直接股票行业敞口；期权仅有报告市值，无可靠 Delta/名义敞口，不能作为最大损失。</p></div></Panel></div>
+            {data.v03&&<><RiskConcentration v={data.v03} onSave={editV03} disabled={loading||saving}/><RiskStopDetails v={data.v03} onSave={editV03} disabled={loading||saving}/><RiskDerivatives v={data.v03}/></>}
             <Panel title="全部持仓" sub="来自 IBKR Flex 同步报告，不依赖实时交易接口"><ExposureTable data={data}/></Panel>
         </>}
         {data&&risk&&view==='correlation'&&<>
             <div className="flex flex-wrap gap-2 items-center justify-between"><p className="text-sm text-faint">实有报告 {risk.observationStart??'—'} → {risk.end??'—'} · 时间加权收益 · 至少 30 个有效日</p>{controls}</div>
             <div className="grid grid-cols-2 xl:grid-cols-4 gap-3"><KPI label="年化波动率" value={percent(risk.volatility)} hint={risk.returnSamples+' 有效日收益 × √252'}/><KPI label={'Beta vs '+risk.benchmark} value={num(risk.beta)} hint={risk.betaSamples+' 个同区间样本 · '+(risk.benchmarkPriceDate??'—')}/><KPI label="最大回撤" value={percent(risk.maxDrawdown)} hint={risk.drawdownCoverage.valid+'/'+risk.drawdownCoverage.total+' 连续报告'} tone="text-down"/><KPI label="当前回撤 / 修复幅度" value={percent(risk.currentDrawdown)} hint={risk.recovery===null?'未知':num(risk.recovery,1)+' 个百分点'}/></div>
             <Panel title="组合回撤时间轴" sub="报告序列存在缺失或断链时，不显示完整最大回撤；不将存取款算作收益"><DrawdownChart points={risk.chart} bench={risk.benchmarkChart} benchmark={risk.benchmark}/></Panel>
+            {data.v03&&<RiskStaticContribution v={data.v03} window={staticWindow} onWindow={setStaticWindow} disabled={loading||saving}/>}
             <Panel title="相关性矩阵" sub={'前 '+data.metadata.matrixLimit+' 大可映射持仓 · '+data.metadata.available+'/'+data.metadata.total+' 已有复权行情'}><CorrelationMatrix rows={data.matrix}/></Panel>
             <Panel title="行情证据"><div className="overflow-x-auto"><table className={tableClass}><thead><tr><th>标的</th><th>价格币种</th><th>最后有效复权观察日</th><th>来源</th><th>同币种覆盖</th></tr></thead><tbody>{data.matrix.map(r=><tr key={r.symbol}><td className="mono">{r.symbol}</td><td>{r.currency}</td><td>{r.date||'不可用'}</td><td>{r.date?'Yahoo Finance adjusted close':'—'}</td><td>{r.currency===c?'Same currency':'FX conversion unavailable'}</td></tr>)}</tbody></table></div></Panel>
         </>}

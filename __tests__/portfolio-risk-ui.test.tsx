@@ -4,6 +4,9 @@ import {afterEach,beforeEach,describe,it,expect,vi} from 'vitest';
 import {act,cleanup,fireEvent,render,screen,waitFor} from '@testing-library/react';
 import RiskPage from '@/app/(root)/risk/page';
 import {calculateExposure,calculateReturnRisk,deriveRiskPositions,DEFAULT_RISK_LIMITS,limitStatuses,type RiskLimits} from '@/lib/portfolio-risk';
+import {calculateConcentration,navBasis,staticRisk,stopCoverage,derivativeExposure,staticIntervals,type StopApproval} from '@/lib/portfolio-risk-v03';
+import type {FlexPosition} from '@/lib/ibkr-flex-core';
+import type {RiskPriceSeries} from '@/lib/portfolio-risk';
 import type {RiskDashboardData} from '@/lib/services/portfolio-risk';
 vi.mock('next/link',()=>({default:({href,children,...props}:React.ComponentProps<'a'>)=><a href={href} {...props}>{children}</a>}));
 const positions=deriveRiskPositions([{conid:'V',symbol:'V',asset:'STK',underlying:'V',appSymbol:'V',currency:'USD',exchange:'NYSE',fx:1,multiplier:1,description:'DEMO',quantity:10,value:2500,valueBase:2500,costPrice:200,markPrice:250,unrealized:500,unrealizedBase:500}],10000,{V:{kind:'Stock',sector:'Financial',industry:'Payments'}})!;
@@ -96,4 +99,35 @@ describe('Risk page user entry and interaction',()=>{
         await waitFor(()=>expect(fetchMock.mock.calls.some(([,init])=>init?.method==='POST'&&JSON.parse(String(init.body)).limits.singleStock===30)).toBe(true));
         await screen.findByRole('status');
     });
+    it('v0.3 user entry shows separate static/TWR risk, enables explicit classification and stop mapping only on save',async()=>{
+        const raw:FlexPosition[]=[{conid:'V',symbol:'V',asset:'STK',underlying:'V',appSymbol:'V',currency:'USD',exchange:'NYSE',fx:1,multiplier:1,description:'DEMO',quantity:10,value:2500,valueBase:2500,costPrice:200,markPrice:250,unrealized:500,unrealizedBase:500}];
+        const basis=navBasis(10000,7500,positions,'2026-12-24','USD'),keys=staticIntervals(basis.date,252),ds=[keys[0].split('|')[0],...keys.map(k=>k.split('|')[1])];
+        const series=(symbol:string):RiskPriceSeries=>({symbol,currency:'USD',source:'Yahoo Finance',date:'2026-12-24',exchangeTimezone:'America/New_York',observations:ds.map((date,i)=>({date,adjustedClose:100+i/10+Math.sin(i/3)*3}))});
+        const {input:provenance,...stat}=staticRisk(positions,basis,252,{prices:{'V|USD':series('V'),'SPY|USD':series('SPY'),'QQQ|USD':series('QQQ')},fx:{}});
+        const approval:StopApproval={id:'a9424b3d-b5ca-48ae-b924-42b86d4b8759',symbol:'V',currency:'USD',title:'V approved',revision:2,approvedAt:'2026-12-20T00:00Z',active:true,stop:200,instrument:'equity'};
+        const v03:NonNullable<RiskDashboardData['v03']>={basis,concentration:calculateConcentration(positions,basis,{'V|USD':{industry:'Payments',source:'FMP',observedAt:'2026-12-24T00:00Z'}}),static:{...stat,provenance:{...provenance,returns:undefined,benchmarks:provenance.benchmarks.map(({returns,...b})=>b),digest:'d'.repeat(64)}},stops:stopCoverage(raw,positions,basis,[],[approval],'2026-12-24'),derivatives:derivativeExposure(raw,basis,positions)};
+        const original=fetchMock.getMockImplementation()!;
+        fetchMock.mockImplementation(async(_url,init)=>init?.method==='POST'?Response.json({ok:true}):Response.json({...data(),v03}));
+        try{
+            render(<RiskPage/>);await screen.findByText('静态组合风险与止损覆盖');
+            expect(screen.queryByText('已越过止损')).toBeNull();
+            expect(fetchMock.mock.calls.filter(([,i])=>i?.method==='POST')).toHaveLength(0);
+            fireEvent.click(screen.getByRole('button',{name:'查看集中度、止损关联和衍生品 →'}));await screen.findByText('股票 + ETF 集中度');
+            await screen.findByText('止损预算与已批准计划关联');await screen.findByText('衍生品条件义务与到期分布');
+            fireEvent.click(screen.getByRole('button',{name:'编辑 V'}));fireEvent.change(screen.getByRole('textbox',{name:'Manual industry'}),{target:{value:'Manual sector'}});
+            fireEvent.click(screen.getByRole('checkbox',{name:'软件'}));fireEvent.click(screen.getByRole('button',{name:'保存分类'}));
+            await waitFor(()=>expect(fetchMock.mock.calls.some(([,i])=>i?.method==='POST'&&JSON.parse(String(i.body)).action==='set-classification')).toBe(true));
+            expect(fetchMock.mock.calls.filter(([,i])=>i?.method==='POST').map(([,i])=>JSON.parse(String(i!.body)))).toContainEqual({action:'set-classification',instrumentKey:'V|USD',industry:'Manual sector',themes:['软件']});
+            await waitFor(()=>expect(screen.queryByRole('textbox',{name:'Manual industry'})).toBeNull());
+            fireEvent.click(screen.getByRole('button',{name:'关联 V'}));fireEvent.change(screen.getByRole('combobox',{name:'Approved stop plan'}),{target:{value:approval.id}});
+            fireEvent.change(screen.getByRole('spinbutton',{name:'Linked stop quantity'}),{target:{value:'4'}});fireEvent.change(screen.getByLabelText('Stop valid through'),{target:{value:'2027-01-31'}});
+            fireEvent.click(screen.getByRole('button',{name:'确认关联'}));await waitFor(()=>expect(fetchMock.mock.calls.some(([,i])=>i?.method==='POST'&&JSON.parse(String(i.body)).action==='link-stop')).toBe(true));
+            expect(fetchMock.mock.calls.filter(([,i])=>i?.method==='POST').map(([,i])=>JSON.parse(String(i!.body)))).toContainEqual({action:'link-stop',positionKey:v03.stops.rows[0].positionKey,snapshotDate:'2026-12-24',quantity:4,decisionId:approval.id,approvalRevision:2,validThrough:'2027-01-31'});
+            await waitFor(()=>expect(screen.queryByRole('combobox',{name:'Approved stop plan'})).toBeNull());
+            fireEvent.click(screen.getByRole('button',{name:'Correlation & Drawdown · 相关性与回撤'}));await screen.findByText('静态证券风险贡献 CCTR');await screen.findByText('年化波动率');
+            fireEvent.change(screen.getByRole('combobox',{name:'Static risk trading intervals'}),{target:{value:'60'}});
+            await waitFor(()=>expect(fetchMock).toHaveBeenCalledWith('/api/portfolio-risk?benchmark=SPY&window=90&staticWindow=60',{cache:'no-store'}));
+        }finally{fetchMock.mockImplementation(original);}
+    });
+
 });

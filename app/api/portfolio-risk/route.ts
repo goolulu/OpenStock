@@ -1,4 +1,6 @@
 import {NextRequest,NextResponse} from 'next/server';
+import {z} from 'zod';
+import {STATIC_RISK_WINDOWS,RISK_THEMES,type StaticRiskWindow} from '@/lib/portfolio-risk-v03';
 import {readAuthoritativeSession} from '@/lib/better-auth/auth';
 import {connectToDatabase} from '@/database/mongoose';
 import {isRateLimited} from '@/lib/rate-limit';
@@ -21,10 +23,10 @@ async function body(r:Request):Promise<Record<string,unknown>>{
 export async function GET(r:NextRequest){
     const owner=(await readAuthoritativeSession(r.headers))?.user?.id;if(!owner)return json({error:'unauthorized'},401);
     try{
-        const raw=r.nextUrl.searchParams,benchmark=raw.get('benchmark')??'SPY',window=Number(raw.get('window')??'90');
-        if(!['SPY','QQQ'].includes(benchmark)||!RISK_WINDOWS.includes(window as RiskWindow))return json({error:'invalid_request'},400);
+        const raw=r.nextUrl.searchParams,benchmark=raw.get('benchmark')??'SPY',window=Number(raw.get('window')??'90'),staticRaw=raw.get('staticWindow'),staticWindow=Number(staticRaw??'252');
+        if(!['SPY','QQQ'].includes(benchmark)||!RISK_WINDOWS.includes(window as RiskWindow)||!STATIC_RISK_WINDOWS.includes(staticWindow as StaticRiskWindow))return json({error:'invalid_request'},400);
         if(await isRateLimited('portfolio-risk-read:'+owner,24,60))return json({error:'rate_limited'},429);
-        return json(await (await service()).dashboard(owner,benchmark as RiskBenchmark,window as RiskWindow));
+        const svc=await service();return json(await (staticRaw===null?svc.dashboard(owner,benchmark as RiskBenchmark,window as RiskWindow):svc.dashboard(owner,benchmark as RiskBenchmark,window as RiskWindow,staticWindow as StaticRiskWindow)));
     }catch(e){return error(e);}
 }
 export async function POST(r:NextRequest){
@@ -39,6 +41,19 @@ export async function POST(r:NextRequest){
             const {symbol,currency,amount}=input;
             if(typeof symbol!=='string'||!/[A-Z0-9]/.test(symbol)||!/^[A-Z0-9.\-&]{1,25}$/.test(symbol)||typeof currency!=='string'||!/^[A-Z]{3}$/.test(currency)||typeof amount!=='number'||!Number.isFinite(amount)||amount<=0||amount>1e12)return json({error:'invalid_request'},400);
             return json(await (await service()).preview(owner,{symbol,currency,amount}));
+        }
+
+        if(input.action==='set-classification'){
+            const v=z.strictObject({action:z.literal('set-classification'),instrumentKey:z.string().regex(/^[A-Z0-9][A-Z0-9.\-&]{0,24}\|[A-Z]{3}$/),industry:z.string().trim().min(1).max(100).nullable(),themes:z.array(z.enum(RISK_THEMES)).max(RISK_THEMES.length).refine(x=>new Set(x).size===x.length)}).safeParse(input);
+            if(!v.success)return json({error:'invalid_request'},400);const {instrumentKey,industry,themes}=v.data;return json(await (await service()).setClassification(owner,{instrumentKey,industry,themes}));
+        }
+        if(input.action==='link-stop'){
+            const v=z.strictObject({action:z.literal('link-stop'),positionKey:z.string().min(1).max(500),snapshotDate:z.iso.date(),quantity:z.number().finite().positive().max(1e12),decisionId:z.uuid(),approvalRevision:z.number().int().positive(),validThrough:z.iso.date()}).safeParse(input);
+            if(!v.success)return json({error:'invalid_request'},400);const {action:_a,...link}=v.data;return json(await (await service()).linkStop(owner,link));
+        }
+        if(input.action==='unlink-stop'){
+            const v=z.strictObject({action:z.literal('unlink-stop'),positionKey:z.string().min(1).max(500)}).safeParse(input);
+            if(!v.success)return json({error:'invalid_request'},400);return json(await (await service()).unlinkStop(owner,v.data.positionKey));
         }
         return json({error:'invalid_request'},400);
     }catch(e){return error(e);}

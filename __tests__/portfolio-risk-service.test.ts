@@ -8,6 +8,9 @@ vi.mock('@/lib/services/yahoo-fetch',()=>({fetchYahooFinance:mocks.yahoo}));
 vi.mock('@/lib/fmp-client',()=>({hasFmpKey:mocks.hasFmp,fetchFmp:mocks.fmp}));
 import {createPortfolioRiskService,clearRiskMarketCache,readRiskPortfolio,riskMarketEvidence} from '@/lib/services/portfolio-risk';
 import {DEFAULT_RISK_LIMITS} from '@/lib/portfolio-risk';
+import {emptyDecision} from '@/lib/investment-decision';
+import {positionKey} from '@/lib/portfolio-risk-v03';
+import {expectedSessions} from '@/lib/backtest-calendar';
 let mongo:MongoMemoryServer,client:MongoClient,db:Db;
 const now=new Date('2026-12-27T00:00:00Z');
 const date='2026-12-24';
@@ -74,4 +77,46 @@ describe('risk service owner isolation and persistence',()=>{
         expect(await db.collection('portfolio_risk_preferences').countDocuments()).toBe(0);
         expect((await readRiskPortfolio(db,'owner1',now)).positions?.[0].valueBase).toBe(2500);
     });
+    it('v0.3 computes full common window with frozen input digest and preserves existing actual risk',async()=>{
+        const ds=expectedSessions('2025-10-01',date);
+        mocks.yahoo.mockImplementation((url:string)=>{const symbol=new URL(url).pathname.split('/').at(-1)!;return Promise.resolve(new Response(JSON.stringify({chart:{result:[{meta:{symbol,currency:'USD',instrumentType:symbol==='V'?'EQUITY':'ETF',exchangeTimezoneName:'America/New_York'},timestamp:ds.map(d=>Date.parse(d+'T21:00:00Z')/1000),indicators:{adjclose:[{adjclose:ds.map((_,i)=>100+i*.1+Math.sin(i/3)*4)}]}}]}}),{status:200}));});
+        mocks.fmp.mockImplementation((_end:string,{symbol}:{symbol:string})=>Promise.resolve([{symbol,currency:'USD',isEtf:symbol!=='V',isFund:false,sector:'Financial',industry:'Payments'}]));
+        const svc=createPortfolioRiskService(db,()=>now),full=await svc.readDashboard('owner1','SPY',90),short=await svc.readDashboard('owner1','SPY',90,60),again=await svc.readDashboard('owner1','SPY',90);
+        expect(full.risk).toEqual(short.risk);expect(full.v03.basis.status).toBe('reconciled');expect(full.v03.static.commonIntervals).toBe(252);expect(short.v03.static.commonIntervals).toBe(60);
+        expect(full.v03.static.provenance.digest).toHaveLength(64);expect(full.v03.static.provenance.digest).toBe(again.v03.static.provenance.digest);expect(full.v03.static.provenance.digest).not.toBe(short.v03.static.provenance.digest);
+        expect(full.v03.static.rows[0].signedNavPct).toBe(25);expect(full.v03.static.betas.map(x=>x.beta)).toEqual([expect.closeTo(.25,8),expect.closeTo(.25,8)]);
+        expect(await db.collection('portfolio_risk_classifications').countDocuments()).toBe(0);expect(await db.collection('portfolio_risk_stop_links').countDocuments()).toBe(0);expect(await db.collection('portfolio_risk_preferences').countDocuments()).toBe(0);
+    });
+    it('owner/account-scoped classification and explicit approved stop mapping require exact snapshot and bounded size',async()=>{
+        const svc=createPortfolioRiskService(db,()=>now),decisionId='a9424b3d-b5ca-48ae-b924-42b86d4b8759',draft=emptyDecision();draft.title='V plan';draft.stage='monitoring';draft.thesis='Investment';draft.invalidation='Invalidation';draft.plan.stop=90;
+        const approved={revision:2,at:'2026-12-20T00:00:00Z',draft},doc={_id:decisionId,owner:'owner1',symbol:'V',approved,revision:3,draft};
+        await db.collection('investment_decisions').insertOne(doc as never);
+        const position=positionKey((await readRiskPortfolio(db,'owner1',now)).positions![0])!;
+        await svc.setClassification('owner1',{instrumentKey:'V|USD',industry:'Custom payments',themes:['软件','金融']});
+        const again=await svc.setClassification('owner1',{instrumentKey:'V|USD',industry:'Custom payments',themes:['金融']});expect(again.classification.version).toBe(2);
+        const input={positionKey:position,snapshotDate:date,quantity:10,decisionId,approvalRevision:2,validThrough:'2027-01-31'};
+        await expect(svc.linkStop('owner2',input)).rejects.toMatchObject({code:'risk_position_quantity_or_side_invalid'});
+        await expect(svc.linkStop('owner2',{...input,quantity:1})).rejects.toMatchObject({code:'risk_approval_not_found_or_changed'});
+        await expect(svc.linkStop('owner1',{...input,snapshotDate:'2026-12-23'})).rejects.toMatchObject({code:'risk_snapshot_or_expiry_invalid'});
+        await expect(svc.linkStop('owner1',{...input,quantity:26})).rejects.toMatchObject({code:'risk_position_quantity_or_side_invalid'});
+        await expect(svc.linkStop('owner1',{...input,approvalRevision:3})).rejects.toMatchObject({code:'risk_approval_not_found_or_changed'});
+        await expect(svc.linkStop('owner1',{...input,validThrough:'2026-12-25'})).rejects.toMatchObject({code:'risk_snapshot_or_expiry_invalid'});
+        await svc.linkStop('owner1',input);
+        const own=await svc.readDashboard('owner1','SPY',90),other=await svc.readDashboard('owner2','SPY',90);
+        expect(own.v03.concentration.rows[0]).toMatchObject({industry:'Custom payments',industrySource:'manual',themes:['金融']});
+        expect(other.v03.concentration.rows[0]).toMatchObject({industry:'Payments',industrySource:'FMP',themes:[]});
+        expect(own.v03.stops).toMatchObject({estimatedLoss:100,coveragePct:40,uncovered:1});
+        expect(other.v03.stops.rows[0]).toMatchObject({status:'unlinked',availableApprovals:[],link:null});
+        expect(JSON.stringify(own)).not.toContain('accountRef');
+        expect(await db.collection('investment_decisions').findOne({_id:decisionId} as never)).toMatchObject(doc);
+        await expect(svc.unlinkStop('owner2',position)).rejects.toMatchObject({code:'risk_stop_link_not_found'});
+        await db.collection('investment_decisions').updateOne({_id:decisionId} as never,{$set:{'approved.revision':4}});
+        expect((await svc.readDashboard('owner1','SPY',90)).v03.stops.rows[0].status).toBe('approval_changed');
+        await svc.unlinkStop('owner1',position);
+        expect((await svc.readDashboard('owner1','SPY',90)).v03.stops.rows[0].status).toBe('unlinked');
+        // Moving to another broker account never imports prior settings or links.
+        await db.collection('ibkr_flex_configs').updateOne({_id:'owner1'} as never,{$set:{accountId:'old-account'}});
+        expect((await svc.readDashboard('owner1','SPY',90)).v03.concentration.rows[0].industrySource).toBe('FMP');
+    });
+
 });

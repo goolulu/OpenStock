@@ -30,7 +30,7 @@ export type RiskStatus='normal'|'warning'|'breach'|'unknown';
 export type RiskLimitRow={key:RiskLimitKey;label:string;mode:'min'|'max';value:number|null;threshold:number;status:RiskStatus};
 export type RiskAlert={id:string;key:RiskLimitKey;status:'warning'|'breach';value:number;threshold:number;firstSeen:string;lastSeen:string;acknowledgedAt:string|null;resolvedAt:string|null;};
 export type RiskObservation={date:string;adjustedClose:number};
-export type RiskPriceSeries={symbol:string;currency:string;source:'Yahoo Finance';date:string;observations:RiskObservation[];profile?:RiskProfile};
+export type RiskPriceSeries={symbol:string;currency:string;source:'Yahoo Finance';date:string;observations:RiskObservation[];profile?:RiskProfile;exchangeTimezone?:string;observedAt?:string};
 export type RiskHistory={days:FlexDailyResult[];prices:Record<string,RiskPriceSeries>;window:RiskWindow;benchmark:RiskBenchmark;end:string|null};
 const DAY=86_400_000;
 const n=(v:unknown):v is number=>typeof v==='number'&&Number.isFinite(v);
@@ -49,7 +49,7 @@ export function deriveRiskPositions(positions:FlexPosition[]|null,nav:number|nul
     if(positions===null)return null;
     return positions.filter(p=>p.quantity!==0).map((p,i)=>{
         const inferred:RiskAssetKind=p.asset==='ETF'||p.asset==='FUND'||p.asset==='MF'?'ETF / fund':['BOND','BILL','TBILL'].includes(p.asset)?'Bond':['OPT','FOP','FUT','CFD','WAR','SSOPT','SWAP'].includes(p.asset)?'Derivative':'Unclassified';
-        const profile=p.appSymbol?profiles[p.appSymbol]:undefined;
+        const profile=p.appSymbol?profiles[p.appSymbol.toUpperCase().replace(/\.([A-Z])$/,'-$1')+'|'+p.currency]??profiles[p.appSymbol]:undefined;
         // IBKR STK can represent ETFs. Direct equity only when provider confirms instrument type.
         const kind=p.asset==='STK'?(profile?.kind==='Stock'||profile?.kind==='ETF / fund'?profile.kind:'Unclassified'):inferred;
         const value=n(p.valueBase)&&n(p.quantity)&&(p.valueBase===0||Math.sign(p.quantity)===Math.sign(p.valueBase))?p.valueBase:null;
