@@ -18,3 +18,4 @@ Historical data validation uses the requested replay or checkpoint end for requi
 - 后台自动登记、仅读评价，不下单，不影响当前线上标记。新入口 `/backtest?chartJob=<UUID>&timeframe=1d|1w` 链接对应记录，登记未完成时显示等待。
 - `GET /api/backtest?chartMode=historical&cohort=simulation&timeframe=1d&window=5&groupBy=pattern`：只读会话用户的模拟样本。自动组使用 `chartMode=scheduled&cohort=prospective|archive`。`window=5|20|60`，`groupBy=symbol|pattern|direction`，可选精确 `symbol`。分组统计覆盖全部主样本，展示最近200条记录和最多200个分组。混合 cohort 返回 400。
 - `GET /api/backtest?chartJob=<UUID>&timeframe=1d|1w`：指定分析的本周期验证记录。未自动登记为 409 `validation_pending`，其他账户或未知记录为 404。
+- 绝对方向命中按标的总收益正负评价，另保留相对 SPY 的方向评价；两者不能互相替代。后台在短时间内复用同一标的/区间的已取得行情，减少重复基准请求，失败不缓存，也不影响冻结原始分数。
