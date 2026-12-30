@@ -84,7 +84,7 @@ describe('risk exposure coverage receipts',()=>{
  });
  it('independent no-new-candidate fixture never triggers reconciliation or fabricates a claim',()=>{
     const main=valid(),recall=validateCoverage({...raw(),events:[],rows},trace(),asOf,at,'recall');const merged=mergeCoverage(main,recall,'No new candidates','fixture',100);
-    expect(merged.recall.candidateIds).toEqual([]);expect(merged.recall.status).toBe('no-new-candidate');expect(finalizeCoverage(merged).status).toBe('checked');expect(recallPrompt('TEST',asOf,main)).not.toMatch(/AMAT|PRAX|MATCH Act/);
+    expect(merged.recall.candidateIds).toEqual([]);expect(merged.recall.status).toBe('no-new-candidate');expect(finalizeCoverage(merged).status).toBe('checked');expect(recallPrompt('TEST',asOf,main)).not.toMatch(/AMAT|PRAX|MATCH Act/);expect(recallPrompt('TEST',asOf,main)).toContain('立即实际打开最权威的原始公开文件');expect(recallPrompt('TEST',asOf,main)).toContain('预留至少后半段时间');
  });
  it('adds validated new candidate, rejects unsupported reconciliation, preserves conflict as partial, and retains prior facts',()=>{
     const main=valid(),r=raw();r.events=[{...event,id:'T2',status:'enacted',occurrenceOn:'2026-12-23',relativeDeadline:null}];r.rows=r.rows.map(x=>x.status==='found'?{...x,eventIds:['T2']}:x);
