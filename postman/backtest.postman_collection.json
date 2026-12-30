@@ -11,6 +11,10 @@
     {
       "key": "sessionCookie",
       "value": ""
+    },
+    {
+      "key": "chartJobId",
+      "value": ""
     }
   ],
   "item": [
@@ -141,6 +145,80 @@
             "type": "text/javascript",
             "exec": [
               "pm.test('expected status', () => pm.response.to.have.status(202));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Scheduled chart validation summary",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Cookie",
+            "value": "{{sessionCookie}}"
+          }
+        ],
+        "url": "{{baseUrl}}/api/backtest?chartMode=scheduled&cohort=prospective&timeframe=1d&window=20&groupBy=symbol"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('status', () => pm.response.to.have.status(200));",
+              "pm.test('isolated cohort', () => pm.response.json().rows.every(v => v.cohort === 'prospective' && v.chartMode === 'scheduled'));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Historical simulation summary",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Cookie",
+            "value": "{{sessionCookie}}"
+          }
+        ],
+        "url": "{{baseUrl}}/api/backtest?chartMode=historical&cohort=simulation&timeframe=1w&window=5&groupBy=pattern"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('status', () => pm.response.to.have.status(200));",
+              "pm.test('isolated simulation', () => pm.response.json().rows.every(v => v.cohort === 'simulation'));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Reject mixed chart cohort",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Cookie",
+            "value": "{{sessionCookie}}"
+          }
+        ],
+        "url": "{{baseUrl}}/api/backtest?chartMode=historical&cohort=prospective&timeframe=1d&window=5"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('status', () => pm.response.to.have.status(400));"
             ]
           }
         }

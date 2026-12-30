@@ -3,18 +3,18 @@ import {z} from 'zod';
 import type {Db} from 'mongodb';
 import {runCodexSeat,codexSettings} from './decision-codex';
 import {BacktestError,createBacktestService} from './backtest-service';
-import type {Explanation,Run,Validation} from '@/lib/backtest';
+import type {Explanation,Run,Validation,ValidationWindow} from '@/lib/backtest';
 const reportSchema=z.strictObject({summary:z.string().min(1).max(1500),drivers:z.array(z.string().min(1).max(800)).max(6),limitations:z.array(z.string().min(1).max(800)).max(6),improvements:z.array(z.string().min(1).max(800)).max(6)});
-type Row=Explanation&{_id:string;owner:string;target:'run'|'validation';targetId:string;window?:30|90|180;active:boolean;lease?:string;leaseUntil?:Date;input:unknown};
+type Row=Explanation&{_id:string;owner:string;target:'run'|'validation';targetId:string;window?:ValidationWindow;active:boolean;lease?:string;leaseUntil?:Date;input:unknown};
 const LEASE=90000,timeout=30*60000;
 export function explanationService(db:Db,config=codexSettings(),seat=runCodexSeat){
 const jobs=db.collection<Row>('backtest_explanations');let init:Promise<unknown>|undefined;
 const ready=()=>init??=Promise.all([jobs.createIndex({owner:1,active:1},{unique:true,partialFilterExpression:{active:true}}),jobs.createIndex({owner:1,targetId:1,createdAt:-1})]).catch(e=>{init=undefined;throw e;});
-async function start(owner:string,target:'run'|'validation',id:string,window?:30|90|180){
+async function start(owner:string,target:'run'|'validation',id:string,window?:ValidationWindow){
 if(!config||config.owner!==owner)throw new BacktestError('codex_not_configured',409);await ready();
 const svc=createBacktestService(db);let input:unknown;
 if(target==='run'){const r=await svc.readRun(owner,id);if(r.status!=='complete'||!r.result)throw new BacktestError('result_not_ready',409);input={config:r.config,source:r.source?{thesis:r.source.thesis,invalidation:r.source.invalidation,plan:r.source.plan}:null,metrics:r.result.metrics,executionState:r.result.executionState,fills:r.result.fills.slice(0,200),warnings:r.result.warnings};}
-else{if(!window)throw new BacktestError('invalid_request');const v=await svc.readValidation(owner,id),c=v.checkpoints.find(x=>x.window===window);if(!c||c.status!=='scored')throw new BacktestError('result_not_ready',409);input={source:{thesis:v.source.thesis,invalidation:v.source.invalidation,plan:v.source.plan,issuedAt:v.source.issuedAt,direction:v.source.direction},checkpoint:{window,stockReturn:c.stockReturn,spyReturn:c.spyReturn,qqqReturn:c.qqqReturn,excessSpy:c.excessSpy,excessQqq:c.excessQqq,directionalVerdict:c.directionalVerdict,planState:c.planState,planReturn:c.planReturn,planExcess:c.planExcess,planReason:c.planReason,planMetrics:c.planResult?.metrics},thesisEvidence:v.thesisEvidence?.filter(e=>e.window===window)??[]};}
+else{if(!window)throw new BacktestError('invalid_request');const v=await svc.readValidation(owner,id),c=v.checkpoints.find(x=>x.window===window);if(!c||c.status!=='scored')throw new BacktestError('result_not_ready',409);input={source:{thesis:v.source.thesis,invalidation:v.source.invalidation,plan:v.source.plan,issuedAt:v.source.issuedAt,chartMode:v.source.chartMode,asOf:v.source.asOf,direction:v.source.direction},checkpoint:{window,stockReturn:c.stockReturn,spyReturn:c.spyReturn,qqqReturn:c.qqqReturn,excessSpy:c.excessSpy,excessQqq:c.excessQqq,directionalVerdict:c.directionalVerdict,planState:c.planState,planReturn:c.planReturn,planExcess:c.planExcess,planReason:c.planReason,planMetrics:c.planResult?.metrics},thesisEvidence:v.thesisEvidence?.filter(e=>e.window===window)??[]};}
 const active=await jobs.findOne({owner,active:true});if(active){if(active.targetId===id&&active.target===target&&active.window===window)return {id:active.id,status:active.status};throw new BacktestError('explanation_busy',409);}
 const uuid=randomUUID(),row:Row={_id:uuid,id:uuid,owner,target,targetId:id,...(window?{window}:{}),active:true,status:'queued',createdAt:new Date().toISOString(),input};
 try{await jobs.insertOne(row);}catch(e){if((e as {code?:number})?.code===11000)throw new BacktestError('explanation_busy',409);throw e;}return {id:uuid,status:'queued'};

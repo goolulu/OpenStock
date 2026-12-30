@@ -8,3 +8,13 @@ USD US-listed equities and ETFs, daily, long-only. No order placement or account
 - Overview shows selected cohort and latest single-strategy simulation, not a fabricated combined portfolio. Multi-stock portfolio simulator, options, shorts, intraday, more intricate partial targets and automated multi-source thesis evidence deferred. Thesis facts and outcomes stay separate from price scores. POST action thesis-evidence appends an evidenced, dated owner observation bounded to the matured checkpoint; never changes a score. Optional action explain queues a separate closed-mode Codex explanation based on frozen inputs and deterministic metrics, with owner-scoped durable result, no daily quota. No current web evidence is passed off as historical evidence.
 
 Historical data validation uses the requested replay or checkpoint end for required OHLC/adjusted-close rows, while querying the latest completed date for later split evidence. A malformed later bar does not invalidate an earlier complete period; a missing required bar fails closed and can be retried independently without changing any scored checkpoint.
+
+## Chart AI：历史模拟、自动计划与回测联动
+
+- K线历史模拟的原始 job 保留真实生成时间 `finishedAt`，行情截点单独保存为 `asOf`。仅明确的历史模拟样本用下一交易日作为假定交易起点；不混入前瞻统计。即使隐藏标的和时点，模型训练记忆以及供应商的事后修正仍可能带来未来视角，故此结果只能作为探索性测试。
+- 自动分析保存真实完成时间、独立计划 ID、日/周截点与原始指标；实际执行窗口从完成后首个可交易日开始；迟到不倒推，不伪造旧分析。自动登记超过十分钟的原始结果放入延迟登记组。
+- 5、20、60 个**交易日**（非自然日）独立到期，按纽约市场交易日日历、SPY/QQQ 完整日线核对。原始日K和周K分别统计；同标的、截点和周期重复版本只将首个完整版本计入主样本。绝对价格计划遇拆股或行情缺失拒绝模拟；没有成交和无法评分单独标出。HOLD 不计方向命中；SELL 仅评估相对表现，不模拟做空。
+- BUY 价格计划默认 10,000 USD 模拟账户、20% 最大仓位、每笔 $1 手续费、5 bps 滑点、保守同日止损顺序。报告股价及基准收益、方向命中、模拟计划收益、最大回撤、成交后止损及目标触发率。统计分组维度为标的、模型原始形态标签或信号类型；重复样本与相互重叠窗口不是统计独立样本。
+- 后台自动登记、仅读评价，不下单，不影响当前线上标记。新入口 `/backtest?chartJob=<UUID>&timeframe=1d|1w` 链接对应记录，登记未完成时显示等待。
+- `GET /api/backtest?chartMode=historical&cohort=simulation&timeframe=1d&window=5&groupBy=pattern`：只读会话用户的模拟样本。自动组使用 `chartMode=scheduled&cohort=prospective|archive`。`window=5|20|60`，`groupBy=symbol|pattern|direction`，可选精确 `symbol`。分组统计覆盖全部主样本，展示最近200条记录和最多200个分组。混合 cohort 返回 400。
+- `GET /api/backtest?chartJob=<UUID>&timeframe=1d|1w`：指定分析的本周期验证记录。未自动登记为 409 `validation_pending`，其他账户或未知记录为 404。

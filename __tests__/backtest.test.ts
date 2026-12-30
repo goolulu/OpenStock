@@ -30,3 +30,13 @@ it('ignores later incomplete OHLC while retaining later splits; missing required
  expect(expectedSessions('2026-12-31','2027-01-04')).toEqual(['2026-12-31','2027-01-04']);
 });
 });
+
+it('retrospective date does not overwrite issue time and a delayed schedule cannot backdate trades',()=>{
+ const all=expectedSessions('2026-01-05','2026-02-02'),stock=hist('V',all.map(d=>b(d))),sp=hist('SPY',all.map(d=>b(d)));
+ const simulation:Source={...source,chartMode:'historical',asOf:'2026-01-02',issuedAt:'2026-12-01T22:00:00Z'};
+ const score=evaluate(5,simulation,stock,sp,sp,'2026-01-09','actual scoring');expect(score.start).toBe('2026-01-05');expect(score.end).toBe('2026-01-09');
+ expect(score.planResult?.warnings.some(w=>w.includes('Not prospective'))).toBe(true);
+ const scheduled:Source={...simulation,chartMode:'scheduled',issuedAt:'2026-01-05T15:00:00Z'};
+ expect(evaluate(5,scheduled,stock,sp,sp,'2026-01-09','later').status).toBe('pending');
+ expect(evaluate(5,scheduled,stock,sp,sp,'2026-01-12','later').start).toBe('2026-01-06');
+});
