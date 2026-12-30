@@ -150,6 +150,9 @@ export function finalizeCoverage(c:ResearchRiskCoverage,raw?:unknown):ResearchRi
  if(!c.recall.candidateIds.length)return {...c,status:(c.structuralPartial??c.status==='partial')||c.recall.status==='partial'?'partial':'checked'};
  const parsed=coverageReconciliationSchema.safeParse(raw);if(!parsed.success)return markCoveragePartial(c,'发现新候选事件，补充分析未通过格式校验；原报告和候选来源保留。');
  const candidates=c.events.filter(e=>c.recall.candidateIds.includes(e.id)),required=uniq(candidates.flatMap(e=>e.sourceIds)),valid=new Set(c.sources.map(s=>s.id)),candidateSet=new Set(candidates.map(e=>e.id));
- if(parsed.data.riskClaims.some(x=>x.kind==='unknown'||!x.evidenceIds.length||x.evidenceIds.some(id=>!valid.has(id))||x.eventIds.some(id=>!candidateSet.has(id)||!candidates.find(e=>e.id===id)!.sourceIds.some(source=>x.evidenceIds.includes(source))))||required.some(id=>!parsed.data.riskClaims.some(x=>x.evidenceIds.includes(id)))||candidates.some(e=>!parsed.data.riskClaims.some(x=>x.eventIds.includes(e.id))))return markCoveragePartial(c,'补充分析引用未覆盖全部新候选或包含未知来源；原报告不覆盖。');
- return {...c,status:(c.structuralPartial??c.status==='partial')?'partial':'checked',recall:{...c.recall,status:'reconciled'},reconciliation:{...parsed.data,overviewAddendum:parsed.data.riskClaims.map(x=>(x.kind==='inference'?'【推断】':'')+x.statement+' ['+x.evidenceIds.join(', ')+']').join('；').slice(0,700)}};
+ const grounded=parsed.data.riskClaims.filter(x=>x.kind!=='unknown');
+ // Explicit caveats are legitimate, but never count towards evidence or
+ // candidate coverage. Require grounded claims alone to cover every new event.
+ if(parsed.data.riskClaims.some(x=>(x.kind!=='unknown'&&!x.evidenceIds.length)||x.evidenceIds.some(id=>!valid.has(id))||x.eventIds.some(id=>!candidateSet.has(id)||(x.evidenceIds.length>0&&!candidates.find(e=>e.id===id)!.sourceIds.some(source=>x.evidenceIds.includes(source)))))||required.some(id=>!grounded.some(x=>x.evidenceIds.includes(id)))||candidates.some(e=>!grounded.some(x=>x.eventIds.includes(e.id))))return markCoveragePartial(c,'补充分析引用未覆盖全部新候选或包含未知来源；原报告不覆盖。');
+ return {...c,status:(c.structuralPartial??c.status==='partial')?'partial':'checked',recall:{...c.recall,status:'reconciled'},reconciliation:{...parsed.data,overviewAddendum:grounded.map(x=>(x.kind==='inference'?'【推断】':'')+x.statement+' ['+x.evidenceIds.join(', ')+']').join('；').slice(0,700)}};
 }
