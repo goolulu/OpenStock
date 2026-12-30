@@ -18,6 +18,8 @@ describe('portfolio risk v0.3 exposure and covariance',()=>{
     const incomplete=calculateConcentration([...rows,r('UNKNOWN',null)],base);
     expect(incomplete.eligibleGross).toBeNull();expect(incomplete.coveragePct).toBeNull();expect(incomplete.knownEligibleGross).toBe(110);expect(incomplete.partial).toBe(true);expect(incomplete.hhi).toBeCloseTo(a.hhi!);
     expect(navBasis(null,100,rows,asOf,'USD').nav).toBeNull();expect(navBasis(100,null,rows,asOf,'USD').status).toBe('partial');expect(navBasis(100,100,rows,asOf,'USD').status).toBe('unreconciled');
+    const unreconciled=calculateConcentration(rows,{...base,status:'unreconciled'});expect(unreconciled.hhi).toBeCloseTo(a.hhi!);expect(unreconciled.top3NavPct).toBeNull();expect(unreconciled.rows[0].navPct).toBeNull();
+    expect(calculateConcentration(rows,{...base,status:'partial'}).top3NavPct).toBe(110);
  });
  it('uses book-consistent golden Ledoit–Wolf fixture independently computed with NumPy trace/dot and verified sklearn 1.10.0',()=>{
     const x=[[1,.3,2],[2,.8,1.7],[-1,-.5,-1.3],[4,2.2,3.1],[3,1.9,3],[-2,-1.1,-1.8],[-4,-1.8,-2.8],[0,.1,.2],[1,.6,.9],[-1,-.3,-1.2]].map(a=>a.map(v=>v/100));
@@ -58,7 +60,7 @@ describe('portfolio risk v0.3 exposure and covariance',()=>{
     const prices=Object.fromEntries([...rows.map(r=>[r.symbol+'|USD',series(r.symbol,ds)]),['SPY|USD',series('SPY',ds)],['QQQ|USD',series('QQQ',ds)]]);
     const s=staticRisk(rows,base,60,{prices,fx:{}});expect(s.rows).toHaveLength(20);expect(s.excluded).toMatchObject([{key:'T20|USD',reason:'top20_cap'}]);expect(s.grossNavPct).toBe(230);expect(s.betas[0].beta).toBeCloseTo(2.30);expect(s.betas[1].beta).toBeCloseTo(2.30);
     const partial=staticRisk([...rows.slice(0,1),r('UNKNOWN',null)],{...base,status:'partial'},60,{prices,fx:{}});expect(partial.eligibleGross).toBeNull();expect(partial.eligibleCoveragePct).toBeNull();expect(partial.volatilityPct).not.toBeNull();
-    expect(staticRisk(rows,{...base,status:'unreconciled'},60,{prices,fx:{}}).volatilityPct).toBeNull();
+    expect(staticRisk(rows,{...base,status:'unreconciled'},60,{prices,fx:{}})).toMatchObject({volatilityPct:null,grossNavPct:null,reason:'nav_unreconciled'});
     const missingFx=staticRisk(rows.slice(0,1),{...base,currency:'HKD'},60,{prices,fx:{}});expect(missingFx.volatilityPct).toBeNull();expect(missingFx.excluded[0].reason).toBe('missing_historical_fx');
     expect(staticRisk(rows.slice(0,1),{...base,nav:null,status:'unavailable'},60,{prices,fx:{}}).volatilityPct).toBeNull();
  });
@@ -72,6 +74,7 @@ describe('explicit stop coverage and verified derivatives',()=>{
     expect(stopDistance(100,90,4,'long')).toEqual({breached:false,distance:10,amount:40});expect(stopDistance(100,110,4,'short')).toEqual({breached:false,distance:10,amount:40});
     expect(stopDistance(95,90,4,'short')?.amount).toBeNull();expect(stopDistance(85,90,4,'long')?.amount).toBeNull();
     const covered=calc();expect(covered.estimatedLoss).toBe(40);expect(covered.coveragePct).toBe(40);expect(covered.rows[0]).toMatchObject({coveredQty:4,uncoveredQty:6,status:'covered'});
+    const notReconciled=stopCoverage([position],deriveRiskPositions([position],100),{...base,status:'unreconciled'},[link],[approval],asOf);expect(notReconciled).toMatchObject({estimatedLoss:40,estimatedLossNavPct:null,grossNavPct:null,coveragePct:40});
     expect(calc(p('V',10,85)).rows[0]).toMatchObject({status:'breached',loss:null,coveredQty:4});
     expect(calc(position,[]).rows[0].status).toBe('unlinked');
     expect(calc(position,[{...link,stop:null}],[{...approval,stop:null}]).rows[0].status).toBe('explicit_no_stop');
