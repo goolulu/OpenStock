@@ -52,6 +52,16 @@ describe('risk exposure coverage receipts',()=>{
     const r=raw();r.events.push({...event,id:'T3',identity:'Public quarter milestone',category:'forward_catalysts',direction:'positive',status:'scheduled',occurrenceOn:null,effectiveOn:null,relativeDeadline:null,trigger:'Expected Q1, exact day not provided'});r.rows=r.rows.map(x=>x.category==='forward_catalysts'?{...x,status:'found',eventIds:['T3']}:x);
     const c=validateCoverage(r,trace(),asOf,at,'main');expect(c.status).toBe('partial');expect(c.events.find(e=>e.id==='T3')).toMatchObject({timingUnverified:true,occurrenceOn:null,effectiveOn:null});expect(c.rows.at(-1)).toMatchObject({status:'inconclusive',eventIds:['T3']});
  });
+ it('requires a current actual anchor, reuses exact previously verified public source without inventing a reread and rejects missing primary',()=>{
+    const prior={url:'https://example.com/prior',publishedOn:'2026-12-23',title:'Prior filing',finding:'Originally verified context',retrievedAt:'2026-12-29T12:00:00Z'};
+    const r=raw();r.sources.push({...source,id:'R2',url:prior.url,publishedOn:prior.publishedOn,finding:'Unverified new claim about old filing'},{...source,id:'R3',url:'https://example.com/missing'});
+    r.events=[{...event,id:'T1',sourceIds:['R1','R2']},{...event,id:'T2',identity:'Missing supplemental source',sourceIds:['R1','R3']},{...event,id:'T3',identity:'Missing primary',sourceIds:['R3','R1']}];r.rows=r.rows.map(x=>x.category==='law_regulation'?{...x,status:'found',eventIds:['T1','T2','T3']}:x);
+    const c=validateCoverage(r,trace(),asOf,at,'recall',[prior]);
+    expect(c.sources.find(s=>s.id==='R2')).toMatchObject({finding:prior.finding,retrievedAt:prior.retrievedAt,originPhase:'main'});
+    expect(c.events.find(e=>e.id==='T1')?.sourceIds).toEqual(['R1','R2']);
+    expect(c.events.find(e=>e.id==='T2')).toMatchObject({evidencePartial:true,sourceIds:['R1'],missingSourceIds:['recall_R3']});
+    expect(c.events.some(e=>e.id==='T3')).toBe(false);expect(c.rejectedEvents?.some(e=>e.identity==='Missing primary')).toBe(true);expect(c.rows.filter(x=>x.category==='law_regulation').every(x=>x.status==='inconclusive')).toBe(true);
+ });
  it('independent no-new-candidate fixture never triggers reconciliation or fabricates a claim',()=>{
     const main=valid(),recall=validateCoverage({...raw(),events:[],rows},trace(),asOf,at,'recall');const merged=mergeCoverage(main,recall,'No new candidates','fixture',100);
     expect(merged.recall.candidateIds).toEqual([]);expect(merged.recall.status).toBe('no-new-candidate');expect(finalizeCoverage(merged).status).toBe('checked');expect(recallPrompt('TEST',asOf,main)).not.toMatch(/AMAT|PRAX|MATCH Act/);

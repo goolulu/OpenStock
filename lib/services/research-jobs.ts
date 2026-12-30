@@ -53,14 +53,14 @@ export function createResearchWorker(db:Db,config:Config|null,seat=runCodexSeat,
    try{
      const record=await records.read(config.owner,job.researchId);if(record.symbol!==job.symbol)throw Error('symbol_mismatch');
      if(job.workflowVersion===4){
-       let coverage=job.coverage,chapters=job.chapters,summary=job.agentSummary??'';
+       let coverage=job.coverage,chapters=job.chapters,summary=job.agentSummary??'',mainDiscovery=job.discovery;
        async function checkpoint(set:Partial<Job>){const saved=await svc.jobs.updateOne(where,{$set:{...set,updatedAt:now().toISOString()}});if(!saved.matchedCount||ctrl.signal.aborted)throw Error('run_interrupted');}
        if(!coverage){
          await checkpoint({phase:'agent'});
          const generated=await seat(config,autonomousResearchV4Prompt(job.symbol,job.asOf),autonomousResearchV4Schema,60*60000,ctrl.signal,true,true);
          const final=validateAutonomousResearchV4(generated.value,generated.trace??emptyResearchTrace(),job.symbol,job.asOf,now().toISOString(),generated.model);
          if(ctrl.signal.aborted)throw Error('run_interrupted');
-         chapters=final.chapters;summary=final.summary;coverage=final.coverage;
+         chapters=final.chapters;summary=final.summary;coverage=final.coverage;mainDiscovery=final.discovery;
          if(!final.groundedClaims){
            await svc.jobs.updateOne(where,{$set:{chapters,agentSummary:summary,coverage:markCoveragePartial(coverage,'主报告缺少经过核验的事实，请重新研究。'),discovery:final.discovery,models:Object.fromEntries(RESEARCH_SECTIONS.map(k=>[k,generated.model])),status:'failed',active:false,error:'research_no_valid_evidence',updatedAt:now().toISOString()},$unset:{lease:'',leaseUntil:'',current:''}});
            return true;
@@ -75,7 +75,8 @@ export function createResearchWorker(db:Db,config:Config|null,seat=runCodexSeat,
            const started=Date.now();
            const found=await seat(config,recallPrompt(job.symbol,job.asOf,coverage),recallCoverageSchema,10*60000,ctrl.signal,true,false);
            const {reason,...raw}=found.value;
-           const extra=validateCoverage(raw,found.trace??emptyResearchTrace(),job.asOf,now().toISOString(),'recall');
+           const priorPublic=[...coverage.sources,...(mainDiscovery?.evidence.filter(e=>e.origin==='web')??[])];
+           const extra=validateCoverage(raw,found.trace??emptyResearchTrace(),job.asOf,now().toISOString(),'recall',priorPublic);
            coverage=mergeCoverage(coverage,extra,reason,found.model,Date.now()-started);
            await checkpoint({phase:'reconcile',coverage});
          }
