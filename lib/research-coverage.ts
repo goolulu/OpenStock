@@ -53,7 +53,7 @@ export function coveragePrompt(symbol:string,asOf:string){
  '请独立查找截止 '+asOf+' 前30日及90日的公司/同行公告和监管披露、重大新闻、国会/立法机构法案进展、行政监管规则、制裁/出口/许可证/准入限制；不仅查公司名称，也按行业、产品、客户、供应链、国家和监管机构检索。正面和负面同等重视。另查未来180日已经披露的政策生效、表决、诉讼、审批、监管、财报/指引、经营里程碑等已知催化剂。每个暴露选择真正相关的类别，事件 sourceIds 第一条为本轮实际打开且具有相应公布日期的原文，不用固定百分比衡量；解释对收入、盈利、现金流、许可/准入、成本、竞争、反证的传导。不能证明不相关就不填 not-applicable；查无确证不是该事件不存在。',
  '补充 riskCoverage 为结构化公开证据：exposures（ID E1...、种类、名称、暴露依据和来源），sources（独立的 R1...关键事件来源，最多12，不占原有18网页来源；真实机构 publisher、公告日期、文档编号如有、实际打开HTTPS URL、具体 finding），events（ID T1...、清晰稳定事件身份/文档编号、类别、positive/negative/mixed、法律/公司事件真实状态、披露/发生/生效日期分别记录、materiality、trigger、来源）。保留原有六章和 W/M 引用；重要事件在风险章节和核心结论尽量也使用既有 W/M 来源。',
  '日期严格区分已发生、已披露未来计划、拟议/通过/送签/生效/撤回/不确定；不能用新闻发布日期代替生效日。相对期限写 relativeDeadline 的 baseEvent/offsetDays/baseDate/sourceIds，若基准事件尚未发生或日期不明，baseDate、effectiveOn 均为 null，绝不换算一个日历日。只采用截止前公开的信息；不要引用截止后的报道。不要编造来源，也不要将传闻/预计法案视为已生效。',
- 'rows 对每个 category/window 给出 found、none-found、inconclusive、not-applicable；公司披露、行业竞争、立法监管、制裁准入、重大新闻各有30d和90d；forward_catalysts 用180d-forward。注明 exposureIds/sourceIds/eventIds；queries 只记录真正使用的搜索原文（不是建议关键词），系统将与真实服务端工具回执精确核对；若无法确定搜索原文就留空并解释。not-applicable 必须有真实暴露依据和可核实来源；none-found 必须实际检索、打开相关公开来源并解释范围。未查或只读搜索摘要用 inconclusive。所有输出仅 public facts，不登录、不访问账户/持仓/私人数据、不下单、不执行命令。'
+ 'rows 对每个 category/window 给出 found、none-found、inconclusive、not-applicable；公司披露、行业竞争、立法监管、制裁准入、重大新闻各有30d和90d；forward_catalysts 用180d-forward。注明 exposureIds/sourceIds/eventIds；queries 只记录真正使用的搜索原文（不是建议关键词），系统将与真实服务端工具回执精确核对；若无法确定搜索原文就留空并解释。not-applicable 必须有真实暴露依据和可核实来源；none-found 必须实际检索、打开相关公开来源并解释范围；每个无新增事件检查项至少引用一个独属该类别/时间窗的实际检索词，不得用一条通用检索替代多个检查。历史事件按披露、发生或生效日在回顾窗内核对，旧披露新生效也要检查。未查或只读搜索摘要用 inconclusive。所有输出仅 public facts，不登录、不访问账户/持仓/私人数据、不下单、不执行命令。'
  ].join('\n');
 }
 export function recallPrompt(symbol:string,asOf:string,existing:ResearchRiskCoverage){
@@ -74,7 +74,7 @@ export function validateCoverage(raw:unknown,trace:ResearchTrace,asOf:string,che
    if(!current&&!previous)continue;if(current)currentRefs.add(s.id);
    // Reuse old evidence only by exact public URL/date; retain its original findings and acquisition timestamp, not a fabricated reread.
    const value:Source={...s,url,publishedOn:s.publishedOn,retrievedAt:previous?.retrievedAt??checkedAt,title:previous?.title??s.title,finding:previous?.finding??s.finding,originPhase:previous?'main':phase},prior=valid.find(v=>sameSource(v,value));
-   if(prior){byId.set(s.id,prior.id);const finding=uniq([prior.finding,s.finding]).join('；');prior.finding=finding.slice(0,1000);if(prior.url!==url)prior.aliases=uniq([...(prior.aliases??[]),url]).slice(0,12);}else{byId.set(s.id,s.id);valid.push(value);}
+   if(prior){byId.set(s.id,prior.id);const finding=uniq([prior.finding,value.finding]).join('；');prior.finding=finding.slice(0,1000);if(prior.url!==url)prior.aliases=uniq([...(prior.aliases??[]),url]).slice(0,12);}else{byId.set(s.id,s.id);valid.push(value);}
  }
  const map=(ids:string[])=>uniq(ids.flatMap(id=>byId.has(id)?[byId.get(id)!]:[])),all=(ids:string[])=>ids.length>0&&ids.every(id=>byId.has(id));
  const exCounts=new Map<string,number>(),eventCounts=new Map<string,number>();for(const e of input.exposures)exCounts.set(e.id,(exCounts.get(e.id)??0)+1);for(const e of input.events)eventCounts.set(e.id,(eventCounts.get(e.id)??0)+1);
@@ -83,7 +83,7 @@ export function validateCoverage(raw:unknown,trace:ResearchTrace,asOf:string,che
  const reject=(e:RiskInput['events'][number],reason:string)=>rejectedEvents.push({identity:e.identity,phase,reason});
  function relevant(e:Event,w:'30d'|'90d'|'180d-forward'){
    if(w==='180d-forward')return [e.occurrenceOn,e.effectiveOn,e.relativeDeadline?.baseDate?day(e.relativeDeadline.baseDate,e.relativeDeadline.offsetDays):null].some(x=>!!x&&x>=asOf&&x<=day(asOf,180));
-   return e.disclosedOn>=day(asOf,w==='30d'?-30:-90)&&e.disclosedOn<=asOf;
+   return [e.disclosedOn,e.occurrenceOn,e.effectiveOn].some(x=>!!x&&x>=day(asOf,w==='30d'?-30:-90)&&x<=asOf);
  }
  for(const e of input.events){
    if(eventCounts.get(e.id)!==1){reject(e,'事件编号重复');continue;}
@@ -95,8 +95,8 @@ export function validateCoverage(raw:unknown,trace:ResearchTrace,asOf:string,che
    const missingSourceIds=e.sourceIds.filter(id=>!byId.has(id)).map(id=>phase+'_'+id);const evidencePartial=missingSourceIds.length>0;
    if(e.relativeDeadline&&(!all(e.relativeDeadline.sourceIds)||!e.relativeDeadline.baseDate&&e.effectiveOn!==null||e.relativeDeadline.baseDate&&e.relativeDeadline.baseDate>asOf)){reject(e,'相对期限来源或基准日期未通过校验');continue;}
    if(['enacted','withdrawn'].includes(e.status)&&(!e.occurrenceOn||e.occurrenceOn>asOf)){reject(e,'法律状态缺少已发生日期');continue;}
-   if((e.status==='occurred'||e.status==='effective')&&e.occurrenceOn&&e.occurrenceOn>asOf)continue;
-   if(['announced','proposed','passed','enrolled'].includes(e.status)&&e.occurrenceOn&&e.occurrenceOn>asOf)continue;
+   if((e.status==='occurred'||e.status==='effective')&&e.occurrenceOn&&e.occurrenceOn>asOf){reject(e,'已发生/生效状态的发生日不能晚于截止日');continue;}
+   if(['announced','proposed','passed','enrolled'].includes(e.status)&&e.occurrenceOn&&e.occurrenceOn>asOf){reject(e,'已宣布、提议、通过或送签状态的发生日不能晚于截止日');continue;}
    if(e.status==='effective'&&(!e.effectiveOn||e.effectiveOn>asOf)){reject(e,'生效状态缺少截止日前的生效日期');continue;}
    if(e.effectiveOn&&e.relativeDeadline?.baseDate&&e.effectiveOn!==day(e.relativeDeadline.baseDate,e.relativeDeadline.offsetDays)){reject(e,'生效日期和已知相对期限不一致');continue;}
    const withinScope=requiredCoverage.some(r=>(r.category===e.category||r.category==='forward_catalysts')&&relevant(e,r.window));
@@ -109,6 +109,11 @@ export function validateCoverage(raw:unknown,trace:ResearchTrace,asOf:string,che
    const prior=events.find(v=>eventKey(v)===eventKey(value)&&v.category===value.category);if(prior){if(prior.status===value.status&&prior.effectiveOn===value.effectiveOn&&prior.occurrenceOn===value.occurrenceOn&&prior.direction===value.direction){prior.sourceIds=uniq([...prior.sourceIds,...value.sourceIds]).slice(0,12);eventRefs.set(e.id,prior.id);continue;}internalConflict=true;}
    events.push(value);eventRefs.set(e.id,e.id);
  }
+ // Every negative check needs at least one actual query unique to its row.
+ // Shared original documents may be relevant across categories, but one generic
+ // search cannot certify several distinct negative scopes.
+ const queryOwners=new Map<string,Set<string>>();
+ for(const r of input.rows.filter(r=>requiredCoverage.some(x=>sameRow(x,r))))for(const q of r.queries){const owners=queryOwners.get(norm(q))??new Set<string>();owners.add(r.category+'|'+r.window);queryOwners.set(norm(q),owners);}
  const rows:Row[]=requiredCoverage.map(required=>{
    const found=input.rows.filter(r=>sameRow(r,required));
    if(found.length!==1)return {...required,status:'inconclusive',exposureIds:[],sourceIds:[],eventIds:[],receiptIds:[],reason:found.length?'重复覆盖记录，未核验':'未检查 '+rowNeeded(required.category)};
@@ -119,10 +124,11 @@ export function validateCoverage(raw:unknown,trace:ResearchTrace,asOf:string,che
    const receiptIds=uniq([...matchedSearch,...matchedOpen].map(x=>x.id)).slice(0,32);
    const exposureValid=exposureIds.length>0&&r.exposureIds.every(x=>expIds.has(x));
    const searchValid=matchedSearch.length>0&&matchedOpen.length>0&&all(r.sourceIds);
+   const distinctNegativeQuery=matchedSearch.some(x=>x.queries.some(q=>r.queries.some(y=>norm(q)===norm(y))&&queryOwners.get(norm(q))?.size===1));
    const completeEvents=eventIds.length>0&&r.eventIds.every(id=>eventRefs.has(id)&&eventIds.includes(eventRefs.get(id)!))&&eventIds.every(id=>!events.find(e=>e.id===id)!.timingUnverified&&!events.find(e=>e.id===id)!.evidencePartial)&&eventIds.every(id=>events.find(e=>e.id===id)!.sourceIds.some(sid=>valid.filter(s=>s.id===sid).some(s=>matchedOpen.some(o=>o.url===s.url||(s.aliases??[]).includes(o.url??'')))));
    const contradictoryEvent=events.some(e=>(e.category===r.category||r.category==='forward_catalysts')&&relevant(e,r.window));
-   const ok=r.status==='found'?exposureValid&&completeEvents&&searchValid:r.status==='none-found'?exposureValid&&searchValid&&r.eventIds.length===0&&!contradictoryEvent:r.status==='not-applicable'?exposureValid&&all(r.sourceIds)&&matchedOpen.length>0&&r.eventIds.length===0&&!contradictoryEvent:false;
-   return {...required,status:ok?r.status:'inconclusive',exposureIds,sourceIds,eventIds,receiptIds,reason:(ok?r.reason:r.reason+'；未能核验完整暴露依据、事件、搜索原文或原文回执；不代表不存在。').slice(0,500)};
+   const ok=r.status==='found'?exposureValid&&completeEvents&&searchValid:r.status==='none-found'?exposureValid&&searchValid&&distinctNegativeQuery&&r.eventIds.length===0&&!contradictoryEvent:r.status==='not-applicable'?exposureValid&&all(r.sourceIds)&&matchedOpen.length>0&&r.eventIds.length===0&&!contradictoryEvent:false;
+   return {...required,status:ok?r.status:'inconclusive',exposureIds,sourceIds,eventIds,receiptIds,reason:(ok?r.reason:r.reason+(r.status==='none-found'&&!distinctNegativeQuery?'；缺少仅归属本检查项的真实检索词。':'')+'；未能核验完整暴露依据、事件、搜索原文或原文回执；不代表不存在。').slice(0,500)};
  });
  const partial=internalConflict||events.some(e=>e.timingUnverified||e.evidencePartial)||rows.some(r=>r.status==='inconclusive')||input.events.length!==events.length&&input.events.some(e=>!eventRefs.has(e.id));
  return {asOf,checkedAt,status:partial?'partial':'pending',structuralPartial:partial,exposures,rows,events,sources:valid,rejectedEvents,receipts:observed,recall:{status:'pending',reason:'等待独立漏项复查',candidateIds:[]}};
@@ -139,7 +145,7 @@ export function mergeCoverage(main:ResearchRiskCoverage,recall:ResearchRiskCover
  const rows=main.rows.map<Row>(r=>{const x=recall.rows.find(x=>sameRow(x,r));if(!x)return r;const candidate=x.eventIds.flatMap(id=>eventMap.has(id)?[eventMap.get(id)!]:[]);const recallStatus=x.status==='found'&&candidate.length===0?'inconclusive':x.status;
   // A negative recall cannot erase a validated positive event; incompatible positive vs not-applicable remains partial.
   const contradictory=(r.status==='found'&&recallStatus==='not-applicable')||(r.status==='not-applicable'&&recallStatus==='found');if(contradictory)conflict=true;
-  const selected:Row['status']=contradictory?'inconclusive':r.status==='found'||recallStatus==='found'?'found':r.status==='inconclusive'?recallStatus:r.status;
+  const selected:Row['status']=contradictory?'inconclusive':r.status==='found'||recallStatus==='found'?'found':r.status==='inconclusive'?recallStatus:recallStatus==='inconclusive'?'inconclusive':r.status;
   return {...r,status:selected,exposureIds:uniq([...r.exposureIds,...x.exposureIds.flatMap(id=>expMap.has(id)?[expMap.get(id)!]:[])]).slice(0,12),sourceIds:uniq([...r.sourceIds,...refs(x.sourceIds)]).slice(0,12),eventIds:uniq([...r.eventIds,...candidate]).slice(0,12),receiptIds:uniq([...r.receiptIds,...x.receiptIds]).slice(0,32),reason:(r.reason+'；复查：'+x.reason).slice(0,500)};
  });
  const partial=(main.structuralPartial??main.status==='partial')||(recall.structuralPartial??recall.status==='partial')||conflict||rows.some(r=>r.status==='inconclusive')||recall.rows.some(r=>r.status==='inconclusive');

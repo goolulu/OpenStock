@@ -7,9 +7,9 @@ const asOf='2026-12-29',at='2026-12-30T10:00:00Z';
 const url='https://example.com/filing',source={id:'R1',title:'Official disclosure',publisher:'Agency',publishedOn:'2026-12-22',documentId:'A-1',finding:'Disclosed public fact',url};
 const exp={id:'E1',kind:'country',name:'Region A',basis:'Published exposure basis',sourceIds:['R1']};
 const event:z.infer<typeof riskCoverageInputSchema>['events'][number]={id:'T1',identity:'Public rule A-1',category:'law_regulation',direction:'negative',status:'enrolled',disclosedOn:'2026-12-22',occurrenceOn:'2026-12-22',effectiveOn:null,relativeDeadline:{baseEvent:'Enactment',offsetDays:90,baseDate:null,sourceIds:['R1']},sourceIds:['R1'],materiality:'Potential market access and earnings effect',trigger:'Verify enactment'};
-const rows=requiredCoverage.map(r=>({...r,status:'none-found',exposureIds:['E1'],sourceIds:['R1'],eventIds:[],queries:['verified query'],reason:'Checked public source, no additional verified item'}));
+const rows=requiredCoverage.map(r=>({...r,status:'none-found',exposureIds:['E1'],sourceIds:['R1'],eventIds:[],queries:['verified '+r.category+' '+r.window],reason:'Checked public source, no additional verified item'}));
 const raw=()=>structuredClone({sources:[source],exposures:[exp],events:[event],rows:rows.map(r=>r.category==='law_regulation'?{...r,status:'found',eventIds:['T1']}:r)});
-const trace=():ResearchTrace=>({webUrls:[url],openedWebUrls:[url],webCalls:2,mcpEvidence:[],webReceipts:[{id:'search',kind:'search',queries:['verified query'],url:null,at},{id:'open',kind:'openPage',queries:[],url,at}]});
+const trace=():ResearchTrace=>({webUrls:[url],openedWebUrls:[url],webCalls:12,mcpEvidence:[],webReceipts:[{id:'open',kind:'openPage',queries:[],url,at},...rows.map((r,i)=>({id:'search'+i,kind:'search' as const,queries:r.queries,url:null,at}))]});
 const valid=()=>validateCoverage(raw(),trace(),asOf,at,'main');
 describe('risk exposure coverage receipts',()=>{
  it('bounded provider schemas avoid unsupported allOf, preserve autonomous research and no ticker-specific search terms',()=>{
@@ -28,11 +28,31 @@ describe('risk exposure coverage receipts',()=>{
  });
  it('missing categories, none-found without actual query/open, and unsupported not-applicable are inconclusive',()=>{
     const r=raw(),t=trace();r.rows=r.rows.slice(0,3);r.rows[0]={...r.rows[0],status:'not-applicable',exposureIds:[]};r.rows[1]={...r.rows[1],queries:['invented query']};
-    const c=validateCoverage(r,t,asOf,at,'main');expect(c.status).toBe('partial');expect(c.rows).toHaveLength(11);expect(c.rows[0].status).toBe('inconclusive');expect(c.rows[1].status).toBe('inconclusive');expect(c.rows[1].receiptIds).toEqual(['main_2']);
+    const c=validateCoverage(r,t,asOf,at,'main');expect(c.status).toBe('partial');expect(c.rows).toHaveLength(11);expect(c.rows[0].status).toBe('inconclusive');expect(c.rows[1].status).toBe('inconclusive');expect(c.rows[1].receiptIds).toEqual(['main_1']);
     const noMetadata=validateCoverage(raw(),{...t,webReceipts:[]},asOf,at,'main');expect(noMetadata.rows.every(r=>r.status==='inconclusive')).toBe(true);expect(noMetadata.events).toHaveLength(1);
  });
+ it('rejects an identical generic query/open pair reused by every negative row and preserves a distinct actual query',()=>{
+    const r=raw(),t=trace();r.rows=r.rows.map(x=>({...x,queries:['generic query']}));t.webReceipts=[{id:'search',kind:'search',queries:['generic query'],url:null,at},{id:'open',kind:'openPage',queries:[],url,at}];
+    let c=validateCoverage(r,t,asOf,at,'main');expect(c.rows.filter(x=>x.status==='none-found')).toHaveLength(0);expect(c.rows.filter(x=>x.status==='inconclusive')).toHaveLength(9);
+    r.rows[0].queries.push('distinct company 30d query');t.webReceipts.push({id:'distinct',kind:'search',queries:['distinct company 30d query'],url:null,at});
+    c=validateCoverage(r,t,asOf,at,'main');expect(c.rows.filter(x=>x.status==='none-found')).toHaveLength(1);expect(c.rows[0].status).toBe('none-found');
+ });
+ it('allows old disclosure with recent occurrence or effective date, rejects all-old dates and future statuses',()=>{
+    const r=raw();r.events=[
+      {...event,id:'T1',status:'effective',disclosedOn:'2026-01-01',occurrenceOn:'2026-01-01',effectiveOn:'2026-12-22',relativeDeadline:null},
+      {...event,id:'T2',identity:'Old announcement recent occurrence',status:'occurred',disclosedOn:'2026-01-01',occurrenceOn:'2026-12-20',relativeDeadline:null},
+      {...event,id:'T3',identity:'All-old event',disclosedOn:'2026-01-01',occurrenceOn:'2026-01-02',relativeDeadline:null},
+      {...event,id:'T4',identity:'Impossible future passed',status:'passed',occurrenceOn:'2027-01-01',relativeDeadline:null}];
+    r.rows=r.rows.map(x=>x.category==='law_regulation'?{...x,eventIds:['T1','T2']}:x);
+    const c=validateCoverage(r,trace(),asOf,at,'main');expect(c.events.map(e=>e.id)).toEqual(['T1','T2']);expect(c.rows.filter(x=>x.category==='law_regulation').every(x=>x.status==='found')).toBe(true);expect(c.rejectedEvents?.map(x=>x.identity)).toEqual(['All-old event','Impossible future passed']);
+ });
+ it('retains inconclusive independent recall for negative main coverage rather than showing a false negative',()=>{
+    const main=valid(),r=raw();r.rows[0].queries=['unverified recall query'];r.rows[1].status='not-applicable';const mainNA={...main,rows:main.rows.map((x,i)=>i===0?{...x,status:'not-applicable' as const}:x)};
+    const recall=validateCoverage(r,trace(),asOf,at,'recall');expect(recall.rows[0].status).toBe('inconclusive');
+    expect(mergeCoverage(main,recall,'partial','fixture',100).rows[0].status).toBe('inconclusive');expect(mergeCoverage(mainNA,recall,'partial','fixture',100).rows[0].status).toBe('inconclusive');
+ });
  it('rejects invalid, future/unopened sources, stale/invalid event dates and fabricated conditional dates',()=>{
-    const r=raw();r.sources.push({...source,id:'R2',publishedOn:'2026-02-30'},{...source,id:'R3',publishedOn:'2027-01-01'},{...source,id:'R4',url:'https://example.com/unopened'});r.events.push({...event,id:'T2',sourceIds:['R2']},{...event,id:'T3',disclosedOn:'2026-01-01'},{...event,id:'T4',effectiveOn:'2027-03-22'},{...event,id:'T5',occurrenceOn:'2026-02-31'},{...event,id:'T6',status:'enacted',occurrenceOn:'2027-01-01'});
+    const r=raw();r.sources.push({...source,id:'R2',publishedOn:'2026-02-30'},{...source,id:'R3',publishedOn:'2027-01-01'},{...source,id:'R4',url:'https://example.com/unopened'});r.events.push({...event,id:'T2',sourceIds:['R2']},{...event,id:'T3',disclosedOn:'2026-01-01',occurrenceOn:'2026-01-02'},{...event,id:'T4',effectiveOn:'2027-03-22'},{...event,id:'T5',occurrenceOn:'2026-02-31'},{...event,id:'T6',status:'enacted',occurrenceOn:'2027-01-01'});
     const c=validateCoverage(r,trace(),asOf,at,'main');expect(c.sources.map(s=>s.id)).toEqual(['R1']);expect(c.events.map(e=>e.id)).toEqual(['T1']);expect(c.status).toBe('partial');
  });
  it('deduplicates document identity and maintains claim/source mapping with separate critical cap',()=>{

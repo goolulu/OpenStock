@@ -122,9 +122,9 @@ it('v3 validates stable citation IDs, independent claims, MCP subject and reject
  expect(autonomousResearchSchema.safeParse(report).success).toBe(true);expect(autonomousResearchPrompt('V','2026-12-28')).toContain('不是执行顺序');
 });
 
-const covRows=requiredCoverage.map(r=>({...r,status:'none-found',exposureIds:['E1'],sourceIds:['R1'],eventIds:[],queries:['actual search'],reason:'Fixture searched published material'}));
+const covRows=requiredCoverage.map(r=>({...r,status:'none-found',exposureIds:['E1'],sourceIds:['R1'],eventIds:[],queries:['actual '+r.category+' '+r.window],reason:'Fixture searched published material'}));
 const cov={exposures:[{id:'E1',kind:'company',name:'V',basis:'Fictional verified basis',sourceIds:['R1']}],sources:[{id:'R1',title:source.title,url:source.url,publisher:'Issuer',publishedOn:source.publishedOn,documentId:'FY26',finding:source.finding}],events:[],rows:covRows};
-const covTrace={...trace,webReceipts:[{id:'q',kind:'search' as const,queries:['actual search'],url:null,at:now().toISOString()},{id:'o',kind:'openPage' as const,queries:[],url:source.url,at:now().toISOString()}]};
+const covTrace={...trace,webReceipts:[...covRows.map((r,i)=>({id:'q'+i,kind:'search' as const,queries:r.queries,url:null,at:now().toISOString()})),{id:'o',kind:'openPage' as const,queries:[],url:source.url,at:now().toISOString()}]};
 describe('research V4 durable independent coverage',()=>{
  it('uses one main turn, one independent negative recall, no reconciliation, preserves prior immutable report',async()=>{
     const svc=createResearchService(db,now),jobs=createResearchJobs(db,now),row=await svc.create('alice','V','Private name','private notes');const j=await jobs.start('alice',row);expect(j.workflowVersion).toBe(4);
