@@ -82,6 +82,16 @@ describe('explicit stop coverage and verified derivatives',()=>{
     expect(calc(p('V',10,100,{markPrice:null})).rows[0].status).toBe('missing_mark_or_fx');
     expect(stopCoverage([position,position],deriveRiskPositions([position,position],100),base,[link],[approval],asOf).rows.every(r=>r.status==='ambiguous_position')).toBe(true);
  });
+ it('aligns exact nonzero filtered positions even when zero rows occur before and between holdings',()=>{
+    const before=p('Z',0),interleaved=p('W',0),other=p('AAA',2,25);
+    const raw=[before,other,interleaved,position],derived=deriveRiskPositions(raw,100,{AAA:{kind:'Stock',sector:null,industry:null},V:{kind:'Stock',sector:null,industry:null}})!;
+    const coverage=stopCoverage(raw,derived,base,[link],[approval],asOf);
+    expect(coverage.rows.map(r=>[r.symbol,r.gross])).toEqual([['AAA',50],['V',1000]]);
+    expect(coverage.rows[1]).toMatchObject({status:'covered',coveredQty:4,coveredGross:400,loss:40});expect(coverage.eligibleGross).toBe(1050);
+    // If a caller supplies mismatched position order, never borrow another security's value.
+    const mismatched=stopCoverage(raw,[...derived].reverse(),base,[link],[approval],asOf);
+    expect(mismatched.rows.find(r=>r.symbol==='V')).toMatchObject({gross:null,status:'missing_mark_or_fx',loss:null});
+ });
  it('separates conditional gross option and futures obligations from marked notional and leaves unknowns explicit',()=>{
     const put=p('V  270115P00100000',-2,2.5,{asset:'OPT',underlying:'V',appSymbol:'V',multiplier:100});
     const call=p('V  270219C00150000',1,5,{asset:'OPT',underlying:'V',appSymbol:'V',multiplier:100});
@@ -92,6 +102,6 @@ describe('explicit stop coverage and verified derivatives',()=>{
     expect(occOption(put)).toMatchObject({expiry:'2027-01-15',strike:100,putCall:'put'});expect(occOption(bad)).toBeNull();
     expect(d.rows[0]).toMatchObject({side:'short',contractNotionalBase:20000,markedNotionalBase:500,conditionalCashBase:20000,cashKind:'short_put_assignment'});
     expect(d.optionalLongCallCashBase).toBe(15000);expect(d.rows[2].deliveryUnits).toBe(200);expect(d.rows[2].settlement).toBe('unverified');
-    expect(d.futureNotionalBase).toBe(10000);expect(d.rows[4].expiry).toBeNull();expect(d.within30).toMatchObject({positions:1,contracts:2});expect(d.days31to90.positions).toBe(2);expect(d.unknownExpiry.positions).toBe(2);expect(d.unknownNotionalCount).toBe(1);expect(d.coverageComplete).toBe(false);expect(d.greeks).toBeNull();expect(d.margin).toBeNull();
+    expect(d.futureNotionalBase).toBe(10000);expect(d.rows[4].expiry).toBeNull();expect(d.within30).toMatchObject({positions:1,contracts:2});expect(d.days31to90.positions).toBe(2);expect(d.unknownExpiry.positions).toBe(2);expect(d.unknownNotionalCount).toBe(1);expect(d.shortPutOrUnknownShortOptionCount).toBe(1);expect(d.optionalLongCallOrUnknownLongOptionCount).toBe(0);expect(d.coverageComplete).toBe(false);expect(d.greeks).toBeNull();expect(d.margin).toBeNull();expect(derivativeExposure(null,base)).toMatchObject({reportAvailable:false,positionCount:null,unknownNotionalCount:null,within30:{positions:null,contracts:null},shortPutCashBase:null});expect(stopCoverage(null,null,base,[],[],asOf)).toMatchObject({reportAvailable:false,breached:null,unlinked:null,uncovered:null});expect(derivativeExposure([put],{...base,currency:null},[r('V',500)]).shortPutCashBase).toBeNull();
  });
 });

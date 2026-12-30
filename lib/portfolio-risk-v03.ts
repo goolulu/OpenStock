@@ -123,6 +123,7 @@ export function ledoitWolf(rows:number[][]){
     }
     const mu=sum(emp.map((r,i)=>r[i]))/p;
     const delta=sum(emp.flatMap((r,i)=>r.map((v,j)=>(v-(i===j?mu:0))**2)))/p;
+    if(!number(mu)||!number(delta)||!number(betaSum))return null;
     const beta=Math.min(delta,Math.max(0,betaSum/(n*p))),lambda=p===1||delta<=0?0:Math.min(1,Math.max(0,beta/delta));
     return {daily:emp.map((r,i)=>r.map((v,j)=>(1-lambda)*v+(i===j?lambda*mu:0))),lambda,mu};
 }
@@ -183,14 +184,14 @@ export function stopDistance(mark:number,stop:number,q:number,side:'long'|'short
 }
 export function stopCoverage(raw:FlexPosition[]|null,positions:RiskPosition[]|null,basis:NavBasis,links:StopLink[],approvals:StopApproval[],today:string){
     const byLink=new Map(links.map(l=>[l.positionKey,l])),ap=new Map(approvals.map(a=>[a.id,a])),counts=new Map<string,number>(),rawKnown=raw??[];
-    rawKnown.forEach(p=>{const key=positionKey(p);if(key)counts.set(key,(counts.get(key)??0)+1);});
+    rawKnown.filter(p=>p.quantity!==0).forEach(p=>{const key=positionKey(p);if(key)counts.set(key,(counts.get(key)??0)+1);});
     const eligible=(positions??[]).filter(eligibleSecurity),base=basis.currency;
     const rows=rawKnown.filter(p=>p.quantity!==0).flatMap((p,i)=>{
         if(!eligibleSecurity(p))return [];
-        const risk=positions?.[rawKnown.slice(0,i).filter(x=>x.quantity!==0).length],key=positionKey(p),link=key?byLink.get(key):undefined,approval=link?ap.get(link.decisionId):undefined,
+        const candidate=positions?.[i],risk=candidate?.symbol===p.symbol&&candidate.currency===p.currency&&candidate.asset===p.asset&&candidate.quantity===p.quantity?candidate:null,key=positionKey(p),link=key?byLink.get(key):undefined,approval=link?ap.get(link.decisionId):undefined,
             gross=number(risk?.value)?Math.abs(risk!.value!):null,quantity=Math.abs(p.quantity),side=p.quantity>0?'long' as const:'short' as const,
-            mark=positive(p.markPrice)?p.markPrice:null,fx=p.currency===base?1:positive(p.fx)?p.fx:null;
-        const matching=approvals.filter(a=>a.active&&a.instrument==='equity'&&a.currency===p.currency&&canonicalSymbol(a.symbol)===canonicalSymbol(p.appSymbol)&&side==='long');
+            mark=positive(p.markPrice)?p.markPrice:null,fx=validCurrency(base)?p.currency===base?1:positive(p.fx)?p.fx:null:null;
+        const matching=approvals.filter(a=>!!canonicalSymbol(p.appSymbol)&&a.active&&a.instrument==='equity'&&a.currency===p.currency&&canonicalSymbol(a.symbol)===canonicalSymbol(p.appSymbol)&&side==='long');
         let status='unlinked',coveredQty=0,loss:number|null=null,distance:number|null=null,stop:number|null=null;
         if(!key||counts.get(key)!==1||!positive(quantity))status='ambiguous_position';
         else if(side==='short')status='short_approval_unsupported';
@@ -209,7 +210,7 @@ export function stopCoverage(raw:FlexPosition[]|null,positions:RiskPosition[]|nu
     });
     const knownEligibleGross=sum(eligible.filter(p=>number(p.value)).map(p=>Math.abs(p.value!))),eligibleGross=positions===null||eligible.some(p=>!number(p.value))?null:knownEligibleGross,coveredGross=sum(rows.map(r=>r.coveredGross??0));
     const priced=rows.filter(r=>r.status==='covered'&&r.loss!==null),breaches=rows.filter(r=>r.status==='breached');
-    return {rows,reportDate:basis.date,today,eligibleGross,knownEligibleGross,coveredGross,coveragePct:pct(coveredGross,eligibleGross),grossNavPct:pct(coveredGross,basis.nav),estimatedLoss:priced.length?sum(priced.map(r=>r.loss!)):null,estimatedLossNavPct:priced.length?pct(sum(priced.map(r=>r.loss!)),basis.nav):null,breached:breaches.length,unlinked:rows.filter(r=>r.status==='unlinked').length,uncovered:rows.filter(r=>r.uncoveredQty>0||r.status==='breached').length,partial:positions===null||eligibleGross===null||rows.some(r=>r.uncoveredQty>0||r.status==='breached')};
+    return {rows,reportAvailable:raw!==null&&positions!==null,reportDate:basis.date,today,eligibleGross,knownEligibleGross,coveredGross,coveragePct:pct(coveredGross,eligibleGross),grossNavPct:pct(coveredGross,basis.nav),estimatedLoss:priced.length?sum(priced.map(r=>r.loss!)):null,estimatedLossNavPct:priced.length?pct(sum(priced.map(r=>r.loss!)),basis.nav):null,breached:raw===null||positions===null?null:breaches.length,unlinked:raw===null||positions===null?null:rows.filter(r=>r.status==='unlinked').length,uncovered:raw===null||positions===null?null:rows.filter(r=>r.uncoveredQty>0||r.status==='breached').length,partial:positions===null||eligibleGross===null||rows.some(r=>r.uncoveredQty>0||r.status==='breached')};
 }
 export function occOption(p:FlexPosition){
     if(p.asset!=='OPT'||p.currency!=='USD'||!p.underlying||!positive(p.multiplier)||!Number.isInteger(p.multiplier)||!Number.isInteger(p.quantity)||p.quantity===0)return null;
@@ -226,7 +227,7 @@ export function derivativeExposure(raw:FlexPosition[]|null,basis:NavBasis,positi
     const directEquity=new Set((positions??[]).filter(p=>p.kind==='Stock'||p.kind==='ETF / fund').map(p=>instrumentKey(p)));
     const rows=(raw??[]).filter(p=>['OPT','FOP','FUT','CFD','WAR','SSOPT','SWAP'].includes(p.asset)&&p.quantity!==0).map(p=>{
         const quantity=Math.abs(p.quantity),multiplier=positive(p.multiplier)?p.multiplier:null,mark=number(p.markPrice)?p.markPrice:null,
-            fx=p.currency===basis.currency?1:positive(p.fx)?p.fx:null,side=p.quantity>0?'long':'short',opt=occOption(p),units=multiplier!==null&&number(quantity)?quantity*multiplier:null,
+            fx=validCurrency(basis.currency)?p.currency===basis.currency?1:positive(p.fx)?p.fx:null:null,side=p.quantity>0?'long':'short',opt=occOption(p),units=multiplier!==null&&positive(quantity)&&(['OPT','FOP','FUT'].includes(p.asset)?Number.isInteger(quantity):true)?quantity*multiplier:null,
             strikeNotional=opt&&units!==null?opt.strike*units:null,
             markedNotional=units!==null&&mark!==null?Math.abs(mark)*units:null,
             toBase=(v:number|null)=>v!==null&&fx!==null?v*fx:null;
@@ -242,10 +243,11 @@ export function derivativeExposure(raw:FlexPosition[]|null,basis:NavBasis,positi
             contractUnits:units,deliveryUnits,standardPhysical,settlement:'unverified' as const};
     });
     const bucket=(lo:number,hi:number)=>rows.filter(r=>r.expiryDays!==null&&r.expiryDays>=lo&&r.expiryDays<=hi);
-    const bucketRow=(list:typeof rows)=>({positions:list.length,contracts:sum(list.map(r=>r.quantity))});
+    const bucketRow=(list:typeof rows)=>({positions:raw===null?null:list.length,contracts:raw===null?null:sum(list.map(r=>r.quantity))});
     const sumKnown=(values:(number|null)[])=>{const known=values.filter(number);return known.length?sum(known):null;};
-    return {reportDate:basis.date,rows,shortPutCashBase:sumKnown(rows.filter(r=>r.cashKind==='short_put_assignment').map(r=>r.conditionalCashBase)),optionalLongCallCashBase:sumKnown(rows.filter(r=>r.cashKind==='long_call_exercise').map(r=>r.conditionalCashBase)),
-        futureNotionalBase:sumKnown(rows.filter(r=>r.asset==='FUT').map(r=>r.contractNotionalBase)),knownNotionalCount:rows.filter(r=>r.contractNotionalBase!==null).length,unknownNotionalCount:rows.filter(r=>r.contractNotionalBase===null).length,
+    return {reportAvailable:raw!==null,positionCount:raw===null?null:rows.length,reportDate:basis.date,rows,shortPutCashBase:sumKnown(rows.filter(r=>r.cashKind==='short_put_assignment').map(r=>r.conditionalCashBase)),optionalLongCallCashBase:sumKnown(rows.filter(r=>r.cashKind==='long_call_exercise').map(r=>r.conditionalCashBase)),
+        shortPutOrUnknownShortOptionCount:raw===null?null:rows.filter(r=>['OPT','FOP'].includes(r.asset)&&r.side==='short'&&(r.putCall===null||r.putCall==='put'&&r.conditionalCashBase===null)).length,optionalLongCallOrUnknownLongOptionCount:raw===null?null:rows.filter(r=>['OPT','FOP'].includes(r.asset)&&r.side==='long'&&(r.putCall===null||r.putCall==='call'&&r.conditionalCashBase===null)).length,
+        futureNotionalBase:sumKnown(rows.filter(r=>r.asset==='FUT').map(r=>r.contractNotionalBase)),knownNotionalCount:raw===null?null:rows.filter(r=>r.contractNotionalBase!==null).length,unknownNotionalCount:raw===null?null:rows.filter(r=>r.contractNotionalBase===null).length,
         within30:bucketRow(bucket(0,30)),days31to90:bucketRow(bucket(31,90)),after90:bucketRow(bucket(91,Infinity)),expired:bucketRow(bucket(-Infinity,-1)),unknownExpiry:bucketRow(rows.filter(r=>r.expiryDays===null)),
         coverageComplete:false,greeks:null,margin:null};
 }
