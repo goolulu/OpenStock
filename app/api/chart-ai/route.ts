@@ -4,11 +4,11 @@ import {readAuthoritativeSession} from '@/lib/better-auth/auth';
 import {isRateLimited} from '@/lib/rate-limit';
 import {connectToDatabase} from '@/database/mongoose';
 import {codexSettings} from '@/lib/services/decision-codex';
-import {getCandles,validateChartAnchors} from '@/lib/services/mcp-chart-history';
+import {getCandles,getJointChartCandles,validateChartAnchors} from '@/lib/services/mcp-chart-history';
 import {saveChartPattern} from '@/lib/services/chart-patterns';
 import {saveTradeSignal} from '@/lib/services/trade-signals';
 import {TOOL_SCHEMAS} from '@/lib/mcp/contracts';
-import {chartAiSelection,chartAiRequest,checkedSnapshot,checkedChartAi,chartAiPatternInput,chartAiSignalInput} from '@/lib/chart-ai';
+import {chartAiSelection,chartAiRequest,checkedSnapshot,checkedChartAi,companionTimeframe,chartAiPatternInput,chartAiSignalInput} from '@/lib/chart-ai';
 import {ChartAiError,createChartAiJobs} from '@/lib/services/chart-ai-jobs';
 import {DomainError} from '@/lib/services/errors';
 export const runtime='nodejs';export const dynamic='force-dynamic';
@@ -45,22 +45,33 @@ export async function POST(r:NextRequest){
         if(action==='generate'){
             const latest=await svc.latest(owner,s);if(latest?.status==='queued'||latest?.status==='running')return json(latest,202);
             // Codex subscription controls model quota; only the short request limiter and active-job lock remain.
-            const data=await getCandles({...s,limit:120});let snapshot;
-            try{snapshot=checkedSnapshot(s,data.source,data.currency,data.bars);}catch{throw new ChartAiError('chart_data_invalid');}
-            return json(await svc.start(owner,snapshot),202);
+            const data=await getJointChartCandles(symbol,120);
+            let snapshot,companion;
+            const other=companionTimeframe(timeframe),now=new Date();
+            try{
+                const main=timeframe==='1d'?data.daily:data.weekly,secondary=other==='1d'?data.daily:data.weekly;
+                snapshot=checkedSnapshot(s,main.source,main.currency,main.bars,now);
+                companion=checkedSnapshot({symbol,timeframe:other},secondary.source,secondary.currency,secondary.bars,now);
+            }catch{throw new ChartAiError('chart_data_invalid');}
+            return json(await svc.start(owner,snapshot,companion),202);
         }
-        const id=parsed.data.jobId,job=await svc.read(owner,id,s),result=checkedChartAi(job.snapshot,job.result);
+        const id=parsed.data.jobId,job=await svc.read(owner,id,s),result=checkedChartAi(job.snapshot,job.result),saveId=job.isCompanion?id+'-'+timeframe:id;
         if(action==='save-pattern'){
             if(job.savedPattern)return json({pattern:job.savedPattern});
-            const proposed=chartAiPatternInput(job.snapshot,result,id);if(!proposed)throw new ChartAiError('no_pattern');
+            const proposed=chartAiPatternInput(job.snapshot,result,saveId);if(!proposed)throw new ChartAiError('no_pattern');
             const {pattern}=await saveChartPattern(owner,TOOL_SCHEMAS.save_chart_pattern.parse(proposed),()=>validateChartAnchors(proposed));
-            await svc.saved(owner,id,{savedPattern:pattern});return json({pattern});
+            await svc.saved(owner,id,{savedPattern:pattern},job.isCompanion);return json({pattern});
         }
         if(job.savedSignal)return json({signal:job.savedSignal});
-        const proposed=chartAiSignalInput(job.snapshot,result,id);if(!proposed)throw new ChartAiError('no_signal');
-        const latest=await getCandles({...s,limit:1});
-        if(latest.bars.at(-1)?.time!==proposed.barTime||latest.currency!==job.snapshot.currency)throw new ChartAiError('stale_chart',409);
+        const proposed=chartAiSignalInput(job.snapshot,result,saveId);if(!proposed)throw new ChartAiError('no_signal');
+        if(job.comparison){
+            const latest=await getJointChartCandles(symbol,1),current=timeframe==='1d'?latest.daily:latest.weekly,other=timeframe==='1d'?latest.weekly:latest.daily;
+            if(current.bars.at(-1)?.time!==proposed.barTime||current.currency!==job.snapshot.currency||other.bars.at(-1)?.time!==job.comparison.snapshot.last||other.currency!==job.comparison.snapshot.currency)throw new ChartAiError('stale_chart',409);
+        }else{
+            const latest=await getCandles({...s,limit:1});
+            if(latest.bars.at(-1)?.time!==proposed.barTime||latest.currency!==job.snapshot.currency)throw new ChartAiError('stale_chart',409);
+        }
         const {signal}=await saveTradeSignal(owner,TOOL_SCHEMAS.save_trade_signal.parse(proposed));
-        await svc.saved(owner,id,{savedSignal:signal});return json({signal});
+        await svc.saved(owner,id,{savedSignal:signal},job.isCompanion);return json({signal});
     }catch(e){return safe(e);}
 }

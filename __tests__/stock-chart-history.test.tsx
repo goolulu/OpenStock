@@ -927,7 +927,7 @@ it('runs chart AI from the chart toolbar and saves each preview only after expli
     await screen.findByLabelText('Chart canvas');
     fireEvent.click(screen.getByTitle('AI K-line analysis'));
     const panel=screen.getByRole('region',{name:'AI chart analysis'});
-    const generate=within(panel).getByRole('button',{name:'Generate'});
+    const generate=within(panel).getByRole('button',{name:'Generate D/W'});
     await waitFor(()=>expect(generate).not.toHaveProperty('disabled',true));
     fireEvent.click(generate);
     await within(panel).findByText('Conditional breakout');

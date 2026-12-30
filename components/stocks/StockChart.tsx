@@ -462,7 +462,7 @@ export default function StockChart({ symbol, tvSymbol, scriptUrl, history, signa
         } else if (dailyStatus !== ChartHistoryStatus.Loading) setLocateNotice('This fill has no matching candle in available history.');
     }, [focusTrade, daily, interval, dailyStatus, loadOlderDaily]);
 
-    const aiSegments=useMemo(()=>buildAiOverlaySegments(aiHistory.data.versions,aiMode,aiVersion?.id??'',bars??[],chartCurrency).map(seg=>({...seg,levels:seg.levels.filter((_,i)=>!hiddenAiLevels.includes(seg.version.id+':'+i))})),[aiHistory.data.versions,aiMode,aiVersion?.id,bars,chartCurrency,hiddenAiLevels]);
+    const aiSegments=useMemo(()=>buildAiOverlaySegments(aiHistory.data.versions,aiMode,aiVersion?.id??'',bars??[],chartCurrency).map(seg=>({...seg,levels:seg.levels.filter((_,i)=>!hiddenAiLevels.includes(seg.version.id+':'+seg.version.timeframe+':'+i))})),[aiHistory.data.versions,aiMode,aiVersion?.id,bars,chartCurrency,hiddenAiLevels]);
     const currencyMatches = !!chartCurrency && selectedPattern?.currency === chartCurrency;
     const matchingDrawings = useMemo(() => {
         if (!selectedPattern || !bars) return [];

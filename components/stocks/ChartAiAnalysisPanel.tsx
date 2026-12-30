@@ -5,7 +5,7 @@ import type {ChartPattern} from '@/lib/chart-patterns';
 import type {TradeSignal} from '@/lib/services/trade-signals';
 import type {useChartAiHistory} from './use-chart-ai-history';
 type Props=ChartAiSelection&{onPattern:(p:ChartPattern)=>void;onSignal:(s:TradeSignal)=>void;history:ReturnType<typeof useChartAiHistory>;version:ChartAiView|null;mode:ChartAiVersionMode;onMode:(mode:ChartAiVersionMode,id?:string)=>void;visibleLevels:readonly string[];onToggleLevel:(key:string)=>void;};
-const errors:Record<string,string>={another_chart_running:'Another chart analysis is running. Try again later.',rate_limited:'Too many requests. Wait a moment and try again.',chart_data_invalid:'At least 20 valid candles are required.',stale_chart:'A newer candle is available. Generate a fresh analysis.',codex_timeout:'Analysis timed out. Try again.',worker_interrupted:'Worker interrupted. Try again.',chart_invalid_anchors:'AI returned invalid chart anchors. Generate again.',chart_invalid_signal:'AI returned invalid trade levels. Generate again.',chart_invalid_levels:'AI returned invalid key levels. Generate again.'};
+const errors:Record<string,string>={another_chart_running:'Another chart analysis is running. Try again later.',rate_limited:'Too many requests. Wait a moment and try again.',chart_data_invalid:'Both daily and weekly history need at least 20 valid candles.',stale_chart:'A newer candle is available. Generate a fresh analysis.',codex_timeout:'Analysis timed out. Try again.',worker_interrupted:'Worker interrupted. Try again.',chart_invalid_anchors:'AI returned invalid chart anchors. Generate again.',chart_invalid_signal:'AI returned invalid trade levels. Generate again.',chart_invalid_levels:'AI returned invalid key levels. Generate again.'};
 export default function ChartAiAnalysisPanel({symbol,timeframe,onPattern,onSignal,history,version,mode,onMode,visibleLevels,onToggleLevel}:Props){
     const [busy,setBusy]=useState(false),[error,setError]=useState('');
     const {data,loaded,active,load,update}=history,job=version??data.job,enabled=data.enabled;
@@ -19,25 +19,29 @@ export default function ChartAiAnalysisPanel({symbol,timeframe,onPattern,onSigna
     }
     const result=job?.result,snapshot=job?.snapshot,s=result?.signal;
     return <section aria-label="AI chart analysis" className="max-h-[42vh] overflow-y-auto border-b border-line bg-surface px-3 py-3 text-sm">
-        <div className="flex flex-wrap items-center justify-between gap-2"><div><strong>AI K-line analysis / AI K线分析</strong> <span className="text-faint">{symbol} · {timeframe}</span></div>
-            <button className="btn btn-ghost" disabled={!enabled||busy||active} onClick={()=>void submit('generate')}>{active?'Analyzing…':data.job?'Generate again':'Generate'}</button></div>
+        <div className="flex flex-wrap items-center justify-between gap-2"><div><strong>AI K-line analysis / AI K线分析</strong> <span className="text-faint">{symbol} · 日线 + 周线 · 当前 {timeframe}</span></div>
+            <button className="btn btn-ghost" disabled={!enabled||busy||active} onClick={()=>void submit('generate')}>{active?'Analyzing…':data.job?'Generate D/W again':'Generate D/W'}</button></div>
         {!loaded&&<p className="text-faint">Checking availability…</p>}
         {loaded&&!enabled&&<p className="text-faint">AI analysis is not enabled for this account.</p>}
-        {enabled&&<p className="text-xs text-faint">Recent real OHLCV · Background task, safe to close the page · Research only, no orders or automatic publication.</p>}
+        {enabled&&<p className="text-xs text-faint">One combined daily + weekly analysis · Background task, safe to close the page · Research only, no orders or automatic publication.</p>}
         {data.versions.length>0&&<div className="flex flex-wrap items-center gap-2 mt-2 text-xs">
             <label>分析版本 <select className="bg-frame border border-line rounded p-1" aria-label="分析版本" value={mode} onChange={e=>onMode(e.target.value as ChartAiVersionMode,version?.id)}>
                 <option value="latest">最新分析</option><option value="history">历史分析 / 时间分段</option><option value="specified">指定版本</option></select></label>
-            {mode==='specified'&&<select className="bg-frame border border-line rounded p-1" aria-label="指定分析版本" value={version?.id??''} onChange={e=>onMode('specified',e.target.value)}>{data.versions.map(v=><option key={v.id} value={v.id}>{(v.finishedAt??v.createdAt).slice(0,19).replace('T',' ')} UTC · {v.result?.keyLevels===undefined?'旧版':'完整'} </option>)}</select>}
+            {mode==='specified'&&<select className="bg-frame border border-line rounded p-1" aria-label="指定分析版本" value={version?.id??''} onChange={e=>onMode('specified',e.target.value)}>{data.versions.map(v=><option key={v.id} value={v.id}>{(v.finishedAt??v.createdAt).slice(0,19).replace('T',' ')} UTC · {v.comparison?'日+周':v.result?.keyLevels===undefined?'旧版':'单周期'} </option>)}</select>}
             {data.nextCursor&&<button className="btn btn-ghost text-xs" onClick={()=>void load(data.nextCursor!)}>加载更早版本</button>}
             <span className="text-faint">{mode==='history'?'图表按时间分段；此处展示最新详情。':mode==='specified'?'指定快照仅作对照，不代表之后持续有效。':'价位仅自分析时点向后有效。'}</span>
             </div>}
         {snapshot&&<p className="mt-2 text-xs text-faint">{snapshot.source} · {snapshot.count} candles · {snapshot.first} – {snapshot.last} · {snapshot.currency??'Unknown currency'} · Latest candle may be incomplete.</p>}
-        {active&&<p role="status" className="mt-2">{data.job?.status==='queued'?'Queued for background worker…':'AI is analyzing the snapshot…'} (up to 30 minutes)</p>}
+        {active&&<p role="status" className="mt-2">{data.job?.status==='queued'?'Queued for background worker…':'AI is analyzing daily and weekly snapshots…'} (up to 30 minutes)</p>}
         {(error||history.error||data.job?.error)&&<p role="alert" className="mt-2 text-rose-400">{errors[error||history.error||data.job?.error||'']??'Analysis unavailable. Please try again.'}</p>}
         {history.error&&<button className="btn btn-ghost text-xs" onClick={()=>void load()}>重试读取分析记录</button>}
         {job?.status==='succeeded'&&result&&<div className="mt-3 space-y-2">
-            <p className="whitespace-pre-wrap">{result.summary}</p>
-            <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-4" aria-label="AI key levels">{result.keyLevels===undefined?<p className="text-faint text-xs">旧版分析没有结构化关键价位，重新生成可绘图。</p>:result.keyLevels.length===0?<p className="text-faint text-xs">无可验证关键价位。</p>:result.keyLevels.map((level,i)=>{const color={support:'#36b8ad',core_support:'#579ee7',resistance:'#edb34e',upper_resistance:'#e97676'}[level.kind],key=job.id+':'+i,enabled=!visibleLevels.includes(key);
+            {job.combinedSummary&&<div className="rounded-md border border-line p-3"><h3 className="font-semibold">多周期综合判断 / Daily + Weekly</h3><p className="mt-1 whitespace-pre-wrap">{job.combinedSummary}</p></div>}
+            <div className="grid gap-2 md:grid-cols-2">
+                <div className="rounded border border-line p-3"><h3 className="font-semibold">{timeframe==='1d'?'日线':'周线'}分析 · 当前图表</h3><p className="mt-1 whitespace-pre-wrap">{result.summary}</p></div>
+                {job.comparison&&<div className="rounded border border-line p-3"><h3 className="font-semibold">{job.comparison.timeframe==='1d'?'日线':'周线'}分析</h3><p className="text-xs text-faint">{job.comparison.snapshot.count} candles · {job.comparison.snapshot.first} – {job.comparison.snapshot.last}</p><p className="mt-1 whitespace-pre-wrap">{job.comparison.summary}</p><p className="text-xs text-faint">切换对应 K 线周期查看形态、关键价位和交易信号。</p></div>}
+            </div>
+            <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-4" aria-label="AI key levels">{result.keyLevels===undefined?<p className="text-faint text-xs">旧版分析没有结构化关键价位，重新生成可绘图。</p>:result.keyLevels.length===0?<p className="text-faint text-xs">无可验证关键价位。</p>:result.keyLevels.map((level,i)=>{const color={support:'#36b8ad',core_support:'#579ee7',resistance:'#edb34e',upper_resistance:'#e97676'}[level.kind],key=job.id+':'+timeframe+':'+i,enabled=!visibleLevels.includes(key);
                 return <button key={key} aria-pressed={enabled} className="rounded-md border p-2 text-start" style={{borderColor:color,backgroundColor:color+'20',opacity:enabled?1:.45}} onClick={()=>onToggleLevel(key)} title={level.reason}><span className="text-xs" style={{color}}>{level.label} · {enabled?'显示中':'已隐藏'}</span><b className="block">{level.low.toFixed(2)}{level.low!==level.high?'–'+level.high.toFixed(2):''}</b><small className="text-faint">{level.reason}</small></button>;
             })}</div>
             <div className="grid gap-2 md:grid-cols-2">

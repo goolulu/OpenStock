@@ -1,0 +1,70 @@
+{
+  "info": {
+    "name": "Chart AI joint daily / weekly",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "http://localhost:3000"
+    },
+    {
+      "key": "symbol",
+      "value": "V"
+    }
+  ],
+  "item": [
+    {
+      "name": "Generate both periods once",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": "{{baseUrl}}/api/chart-ai",
+        "body": {
+          "mode": "raw",
+          "raw": "{\"action\": \"generate\", \"symbol\": \"{{symbol}}\", \"timeframe\": \"1d\"}"
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"queued joint job\",()=>{pm.response.to.have.status(202);const r=pm.response.json();pm.expect(r.timeframe).to.eql(\"1d\");pm.expect(r.comparison.timeframe).to.eql(\"1w\");pm.collectionVariables.set(\"jobId\",r.id);});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Read same job from weekly chart",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": "{{baseUrl}}/api/chart-ai?symbol={{symbol}}&timeframe=1w&history=1"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"same joint job, weekly projection\",()=>{pm.response.to.have.status(200);const r=pm.response.json().job;pm.expect(r.id).to.eql(pm.collectionVariables.get(\"jobId\"));pm.expect(r.timeframe).to.eql(\"1w\");pm.expect(r.comparison.timeframe).to.eql(\"1d\");});"
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}

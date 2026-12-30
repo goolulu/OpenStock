@@ -26,6 +26,18 @@ export async function getCandles({ symbol, timeframe, limit, from, to }: CandleR
     return { symbol, timeframe, source, currency, bars: matching.slice(-limit), hasMore: matching.length > limit };
 }
 
+// Derive both periods from one provider response, avoiding mismatched dates or adjustment bases.
+export async function getJointChartCandles(symbol:string,limit:number) {
+    const history=await getChartHistory(symbol);
+    if(!history)throw new DomainError('NOT_FOUND','No candle history is available for this symbol');
+    const weekStart=chartWeekStartsOn(formatSymbolForTradingView(symbol));
+    const shared={source:history.source,currency:history.currency??null};
+    return {
+        daily:{...shared,bars:history.bars.slice(-limit)},
+        weekly:{...shared,bars:weeklyChartBars(history.bars,weekStart).slice(-limit)}
+    };
+}
+
 export async function validateChartAnchors({ symbol, timeframe, currency, drawings }: ChartPatternInput) {
     const history = await loadCandles(symbol, timeframe);
     if (drawings.some(({ type }) => type !== 'candle_range') && (!history.currency || currency !== history.currency)) {
