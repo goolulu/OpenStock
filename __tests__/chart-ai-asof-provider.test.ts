@@ -9,7 +9,7 @@ describe('dedicated as-of market data',()=>{
  it('binds the actual provider request cutoff and filters any unexpected future response rows',async()=>{
     f.mockResolvedValueOnce(Response.json(fixture()));
     const h=await getHistoricalUsChartHistory('V','2026-01-23');
-    const url=new URL(f.mock.calls[0][0]);expect(url.pathname).toBe('/v8/finance/chart/V');expect(url.searchParams.get('period2')).toBe(String(Date.parse('2026-01-24')/1000));
+    const url=new URL(f.mock.calls[0][0]);expect(url.pathname).toBe('/v8/finance/chart/V');expect(url.searchParams.get('period1')).toBe(String((Date.parse('2026-01-23')-365*86400000)/1000));expect(url.searchParams.get('period2')).toBe(String(Date.parse('2026-01-24')/1000));
     expect(h?.bars.map(b=>b.time)).toEqual(['2026-01-22','2026-01-23']);
     expect(h?.bars.at(-1)).toMatchObject({close:103,volume:130});
  });

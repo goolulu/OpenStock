@@ -142,11 +142,11 @@ export async function getHistoricalUsChartHistory(symbol:string,asOf:string):Pro
     if(!cutoff)throw Error('chart_invalid_date');
     const end=Date.parse(cutoff);
     const data=await fetchYahoo(ticker,'1d',{
-        period1:Math.floor((end-910*DAY_MS)/1000),period2:Math.floor((end+DAY_MS)/1000)
+        period1:Math.floor((end-365*DAY_MS)/1000),period2:Math.floor((end+DAY_MS)/1000)
     },HISTORY_TTL);
     const meta=(data as {chart?:{result?:{meta?:{symbol?:string;currency?:string;instrumentType?:string;exchangeTimezoneName?:string;dataGranularity?:string}}[]}}|null)?.chart?.result?.[0]?.meta;
     if(meta?.symbol?.toUpperCase()!==ticker||meta.currency!=='USD'||!['EQUITY','ETF'].includes(meta.instrumentType??'')||meta.exchangeTimezoneName!=='America/New_York'||meta.dataGranularity!=='1d')return null;
-    const bars=yahooChartBars(data,920).filter(bar=>bar.time<=cutoff);
+    const bars=yahooChartBars(data,366).filter(bar=>bar.time<=cutoff);
     return bars.length?{bars,source:'Yahoo Finance',currency:'USD',timeZone:'America/New_York'}:null;
 }
 
