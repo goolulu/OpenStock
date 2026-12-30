@@ -51,9 +51,13 @@ export async function POST(r:NextRequest){
             const v=z.strictObject({action:z.literal('link-stop'),positionKey:z.string().min(1).max(500),snapshotDate:z.iso.date(),quantity:z.number().finite().positive().max(1e12),decisionId:z.uuid(),approvalRevision:z.number().int().positive(),validThrough:z.iso.date(),expectedVersion:z.number().int().nonnegative()}).safeParse(input);
             if(!v.success)return json({error:'invalid_request'},400);const {action:_a,...link}=v.data;return json(await (await service()).linkStop(owner,link));
         }
+        if(input.action==='approve-short-stop'){
+            const v=z.strictObject({action:z.literal('approve-short-stop'),positionKey:z.string().min(1).max(500),scope:z.string().regex(/^[a-f0-9]{64}$/),snapshotDate:z.iso.date(),currency:z.string().regex(/^[A-Z]{3}$/),holdingQuantity:z.number().finite().negative().min(-1e12),quantity:z.number().finite().positive().max(1e12),stop:z.number().finite().positive().max(1e12),validThrough:z.iso.date(),reason:z.string().trim().min(1).max(500),confirmed:z.literal(true),expectedVersion:z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER-1)}).safeParse(input);
+            if(!v.success)return json({error:'invalid_request'},400);const {action:_a,...approval}=v.data;return json(await (await service()).approveShortStop(owner,approval));
+        }
         if(input.action==='unlink-stop'){
-            const v=z.strictObject({action:z.literal('unlink-stop'),positionKey:z.string().min(1).max(500),expectedVersion:z.number().int().positive()}).safeParse(input);
-            if(!v.success)return json({error:'invalid_request'},400);return json(await (await service()).unlinkStop(owner,v.data.positionKey,v.data.expectedVersion));
+            const v=z.strictObject({action:z.literal('unlink-stop'),positionKey:z.string().min(1).max(500),expectedVersion:z.number().int().positive(),scope:z.string().regex(/^[a-f0-9]{64}$/).optional()}).safeParse(input);
+            if(!v.success)return json({error:'invalid_request'},400);const svc=await service();return json(await (v.data.scope===undefined?svc.unlinkStop(owner,v.data.positionKey,v.data.expectedVersion):svc.unlinkStop(owner,v.data.positionKey,v.data.expectedVersion,v.data.scope)));
         }
         return json({error:'invalid_request'},400);
     }catch(e){return error(e);}

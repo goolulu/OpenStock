@@ -11,7 +11,8 @@ export type ProfileEvidence={industry:string|null;source:'FMP'|null;observedAt:s
 export type NavBasis={nav:number|null;date:string|null;currency:string|null;status:'reconciled'|'partial'|'unreconciled'|'unavailable';residual:number|null;roundingTolerance:number|null};
 export type FxSeries={from:string;to:string;source:'Yahoo Finance';observedAt:string;pair?:string;exchangeTimezone?:string;observations:{date:string;rate:number}[]};
 export type StopApproval={id:string;symbol:string;currency:string;revision:number;approvedAt:string;stop:number|null;title:string;active:boolean;instrument:'equity'|'other'};
-export type StopLink={positionKey:string;decisionId:string;approvalRevision:number;stop:number|null;quantity:number;holdingQuantity:number;sourceDate:string;validThrough:string;linkedAt:string;version:number;unlinked?:boolean};
+export type ManualShortApproval={id:string;revision:number;approvedAt:string;side:'short';positionKey:string;currency:string;holdingQuantity:number;quantity:number;stop:number;sourceDate:string;validThrough:string;reason:string};
+export type StopLink={positionKey:string;decisionId:string;approvalRevision:number;stop:number|null;quantity:number;holdingQuantity:number;sourceDate:string;validThrough:string;linkedAt:string;version:number;unlinked?:boolean;manualApproval?:ManualShortApproval|null};
 const number=(v:unknown):v is number=>typeof v==='number'&&Number.isFinite(v);
 const positive=(v:unknown):v is number=>number(v)&&v>0;
 const date=(s:string|null|undefined):s is string=>typeof s==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(s)&&Number.isFinite(Date.parse(s))&&new Date(Date.parse(s)).toISOString().slice(0,10)===s;
@@ -183,6 +184,10 @@ export function stopDistance(mark:number,stop:number,q:number,side:'long'|'short
     // still-open downside; a 0 distance must not imply safe or closed.
     return {breached,distance:Math.max(0,side==='long'?mark-stop:stop-mark),amount:breached?null:Math.max(0,side==='long'?mark-stop:stop-mark)*q};
 }
+function validManualShort(link:StopLink,p:FlexPosition,key:string){
+    const a=link.manualApproval;
+    return !!a&&a.side==='short'&&a.id===link.decisionId&&a.revision===link.approvalRevision&&a.revision===link.version&&a.approvedAt===link.linkedAt&&Number.isFinite(Date.parse(a.approvedAt))&&a.positionKey===key&&a.currency===p.currency&&a.holdingQuantity===p.quantity&&a.quantity===link.quantity&&positive(a.stop)&&a.stop===link.stop&&a.sourceDate===link.sourceDate&&a.validThrough===link.validThrough&&typeof a.reason==='string'&&a.reason.trim().length>0;
+}
 export function stopCoverage(raw:FlexPosition[]|null,positions:RiskPosition[]|null,basis:NavBasis,links:StopLink[],approvals:StopApproval[],today:string){
     const byLink=new Map(links.filter(l=>!l.unlinked).map(l=>[l.positionKey,l])),versions=new Map(links.map(l=>[l.positionKey,l.version])),ap=new Map(approvals.map(a=>[a.id,a])),counts=new Map<string,number>(),rawKnown=raw??[];
     rawKnown.filter(p=>p.quantity!==0).forEach(p=>{const key=positionKey(p);if(key)counts.set(key,(counts.get(key)??0)+1);});
@@ -195,11 +200,10 @@ export function stopCoverage(raw:FlexPosition[]|null,positions:RiskPosition[]|nu
         const matching=approvals.filter(a=>!!canonicalSymbol(p.appSymbol)&&a.active&&a.instrument==='equity'&&a.currency===p.currency&&canonicalSymbol(a.symbol)===canonicalSymbol(p.appSymbol)&&side==='long');
         let status='unlinked',linkedQty=0,coveredQty=0,loss:number|null=null,distance:number|null=null,stop:number|null=null;
         if(!key||counts.get(key)!==1||!positive(quantity))status='ambiguous_position';
-        else if(side==='short')status='short_approval_unsupported';
         else if(link){
             if(!basis.date||!date(link.sourceDate)||link.sourceDate>basis.date||!date(link.validThrough)||link.validThrough<today||link.validThrough<basis.date)status='expired_or_snapshot_unavailable';
             else if(link.holdingQuantity!==p.quantity||link.quantity>quantity||!positive(link.quantity))status='holding_changed';
-            else if(!approval?.active||approval.instrument!=='equity'||approval.revision!==link.approvalRevision||approval.currency!==p.currency||canonicalSymbol(approval.symbol)!==canonicalSymbol(p.appSymbol)||approval.stop!==link.stop)status='approval_changed';
+            else if(side==='short'? !validManualShort(link,p,key) : !!link.manualApproval||!approval?.active||approval.instrument!=='equity'||approval.revision!==link.approvalRevision||approval.currency!==p.currency||canonicalSymbol(approval.symbol)!==canonicalSymbol(p.appSymbol)||approval.stop!==link.stop)status='approval_changed';
             else {
                 linkedQty=link.quantity;stop=link.stop;
                 if(stop===null)status='explicit_no_stop';

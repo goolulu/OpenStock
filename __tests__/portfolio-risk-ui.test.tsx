@@ -105,7 +105,7 @@ describe('Risk page user entry and interaction',()=>{
         const series=(symbol:string):RiskPriceSeries=>({symbol,currency:'USD',source:'Yahoo Finance',date:'2026-12-24',exchangeTimezone:'America/New_York',observations:ds.map((date,i)=>({date,adjustedClose:100+i/10+Math.sin(i/3)*3}))});
         const {input:provenance,...stat}=staticRisk(positions,basis,252,{prices:{'V|USD':series('V'),'SPY|USD':series('SPY'),'QQQ|USD':series('QQQ')},fx:{}});
         const approval:StopApproval={id:'a9424b3d-b5ca-48ae-b924-42b86d4b8759',symbol:'V',currency:'USD',title:'V approved',revision:2,approvedAt:'2026-12-20T00:00Z',active:true,stop:200,instrument:'equity'};
-        const v03:NonNullable<RiskDashboardData['v03']>={basis,concentration:calculateConcentration(positions,basis,{'V|USD':{industry:'Payments',source:'FMP',observedAt:'2026-12-24T00:00Z'}}),static:{...stat,provenance:{...provenance,digestVersion:'risk-v03-input-2',digest:'d'.repeat(64)}},stops:stopCoverage(raw,positions,basis,[],[approval],'2026-12-24'),derivatives:derivativeExposure(raw,basis,positions)};
+        const v03:NonNullable<RiskDashboardData['v03']>={basis,concentration:calculateConcentration(positions,basis,{'V|USD':{industry:'Payments',source:'FMP',observedAt:'2026-12-24T00:00Z'}}),static:{...stat,provenance:{...provenance,digestVersion:'risk-v03-input-2',digest:'d'.repeat(64)}},stops:{...stopCoverage(raw,positions,basis,[],[approval],'2026-12-24'),shortApprovalScope:'a'.repeat(64)},derivatives:derivativeExposure(raw,basis,positions)};
         const original=fetchMock.getMockImplementation()!;
         fetchMock.mockImplementation(async(_url,init)=>init?.method==='POST'?Response.json({ok:true}):Response.json({...data(),v03}));
         try{
@@ -132,6 +132,22 @@ describe('Risk page user entry and interaction',()=>{
             fetchMock.mockImplementation(async(_url,init)=>init?.method==='POST'?Response.json({ok:true}):Response.json({error:'risk_unavailable'},{status:503}));
             fireEvent.click(screen.getByRole('button',{name:'保存分类'}));await screen.findByText('设置已保存，但刷新失败；请刷新后再编辑。');expect(screen.queryByText('保存失败或版本已变化，请刷新持仓后重试。')).toBeNull();
 
+        }finally{fetchMock.mockImplementation(original);}
+    });
+
+    it('short approval editor requires affirmative confirmation and never selects a long Decision',async()=>{
+        const raw:FlexPosition[]=[{conid:'V',symbol:'V',asset:'STK',underlying:'V',appSymbol:'V',currency:'USD',exchange:'NYSE',fx:1,multiplier:1,description:'DEMO',quantity:-10,value:-1000,valueBase:-1000,costPrice:100,markPrice:100,unrealized:0,unrealizedBase:0}];
+        const shortPositions=[{...positions[0],quantity:-10,value:-1000,weight:-10}],basis=navBasis(10000,11000,shortPositions,'2026-12-24','USD'),{input:provenance,...stat}=staticRisk(shortPositions,basis,252,{prices:{},fx:{}});
+        const v03:NonNullable<RiskDashboardData['v03']>={basis,concentration:calculateConcentration(shortPositions,basis),static:{...stat,provenance:{...provenance,digestVersion:'risk-v03-input-2',digest:'d'.repeat(64)}},stops:{...stopCoverage(raw,shortPositions,basis,[],[],'2026-12-24'),shortApprovalScope:'a'.repeat(64)},derivatives:derivativeExposure(raw,basis,shortPositions)};
+        const original=fetchMock.getMockImplementation()!;fetchMock.mockImplementation(async(_url,init)=>init?.method==='POST'?Response.json({ok:true}):Response.json({...data(),v03,positions:shortPositions}));
+        try{
+            render(<RiskPage/>);await screen.findByText('静态组合风险与止损覆盖');fireEvent.click(screen.getByRole('button',{name:'Exposure · 风险敞口'}));
+            fireEvent.click(screen.getByRole('button',{name:'批准空头止损 V'}));expect(screen.queryByRole('combobox',{name:'Approved stop plan'})).toBeNull();
+            fireEvent.change(screen.getByLabelText('Short stop price'),{target:{value:'110'}});fireEvent.change(screen.getByLabelText('Short stop quantity'),{target:{value:'4'}});fireEvent.change(screen.getByLabelText('Short stop valid through'),{target:{value:'2027-01-31'}});fireEvent.change(screen.getByLabelText('Short stop approval reason'),{target:{value:'Manual short plan'}});
+            const submit=screen.getByRole('button',{name:'批准并关联空头止损'}) as HTMLButtonElement;expect(submit.disabled).toBe(true);expect(fetchMock.mock.calls.filter(([,i])=>i?.method==='POST')).toHaveLength(0);
+            fireEvent.click(screen.getByRole('checkbox',{name:'我明确批准此空头止损及数量，仅用于风控估计，不是实盘订单。'}));expect(submit.disabled).toBe(false);
+            fireEvent.click(submit);await waitFor(()=>expect(fetchMock.mock.calls.some(([,i])=>i?.method==='POST'&&JSON.parse(String(i.body)).action==='approve-short-stop')).toBe(true));
+            expect(fetchMock.mock.calls.filter(([,i])=>i?.method==='POST').map(([,i])=>JSON.parse(String(i!.body)))).toContainEqual({action:'approve-short-stop',positionKey:v03.stops.rows[0].positionKey,scope:'a'.repeat(64),expectedVersion:0,snapshotDate:'2026-12-24',currency:'USD',holdingQuantity:-10,quantity:4,stop:110,validThrough:'2027-01-31',reason:'Manual short plan',confirmed:true});
         }finally{fetchMock.mockImplementation(original);}
     });
 

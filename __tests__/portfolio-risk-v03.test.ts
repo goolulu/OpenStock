@@ -79,12 +79,27 @@ describe('explicit stop coverage and verified derivatives',()=>{
     expect(calc(p('V',10,85)).rows[0]).toMatchObject({status:'breached',loss:null,coveredQty:4});
     expect(calc(position,[]).rows[0].status).toBe('unlinked');
     expect(calc(position,[{...link,stop:null}],[{...approval,stop:null}]).rows[0].status).toBe('explicit_no_stop');
-    expect(calc(p('V',-10)).rows[0].status).toBe('short_approval_unsupported');
+    expect(calc(p('V',-10)).rows[0].status).toBe('holding_changed');
     expect(calc(p('V',11)).rows[0].status).toBe('holding_changed');expect(calc(position,[link],[{...approval,revision:3}]).rows[0].status).toBe('approval_changed');
     expect(calc(position,[link],[approval],'2027-02-01').rows[0].status).toBe('expired_or_snapshot_unavailable');
     expect(calc(position,[{...link,quantity:11}]).rows[0].status).toBe('holding_changed');
     expect(calc(p('V',10,100,{markPrice:null}))).toMatchObject({linkedGross:400,pricedGross:0,estimatedLoss:null,partial:true,rows:[{status:'missing_mark_or_fx',linkedQty:4,coveredQty:4}]});
     expect(stopCoverage([position,position],deriveRiskPositions([position,position],100),base,[link],[approval],asOf).rows.every(r=>r.status==='ambiguous_position')).toBe(true);
+ });
+ it('requires independently approved exact short risk linkage, computes partial coverage, and marks breached/expired/replaced approval unknown',()=>{
+    const short=p('V',-10),manualApproval={id:'manual-short',revision:1,approvedAt:link.linkedAt,side:'short' as const,positionKey:key,currency:'USD',holdingQuantity:-10,quantity:4,stop:110,sourceDate:link.sourceDate,validThrough:link.validThrough,reason:'Independent short stop'};
+    const shortLink:StopLink={...link,decisionId:manualApproval.id,approvalRevision:1,stop:110,holdingQuantity:-10,manualApproval};
+    expect(calc(short,[],[approval]).rows[0]).toMatchObject({side:'short',status:'unlinked',loss:null,availableApprovals:[]});
+    expect(calc(short,[{...link,holdingQuantity:-10}]).rows[0]).toMatchObject({status:'approval_changed',loss:null});
+    expect(calc(short,[shortLink])).toMatchObject({estimatedLoss:40,coveragePct:40,rows:[{status:'covered',linkedQty:4,coveredQty:4,uncoveredQty:6,loss:40}]});
+    expect(calc(p('V',-10,110),[shortLink])).toMatchObject({estimatedLoss:null,breached:1,rows:[{status:'breached',distance:0,loss:null}]});
+    expect(calc(p('V',-10,115),[shortLink]).rows[0]).toMatchObject({status:'breached',loss:null});
+    expect(calc(p('V',-11),[shortLink]).rows[0].status).toBe('holding_changed');
+    expect(calc(short,[{...shortLink,manualApproval:{...manualApproval,revision:2}}]).rows[0].status).toBe('approval_changed');
+    expect(calc(short,[{...shortLink,manualApproval:{...manualApproval,currency:'EUR'}}]).rows[0].status).toBe('approval_changed');
+    expect(calc(short,[shortLink],[],'2027-02-01').rows[0].status).toBe('expired_or_snapshot_unavailable');
+    expect(calc(short,[{...shortLink,unlinked:true}]).rows[0].status).toBe('unlinked');
+    expect(calc(short,[shortLink],[]).rows[0].status).toBe('covered');
  });
  it('aligns exact nonzero filtered positions even when zero rows occur before and between holdings',()=>{
     const before=p('Z',0),interleaved=p('W',0),other=p('AAA',2,25);

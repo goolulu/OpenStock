@@ -138,4 +138,37 @@ describe('risk service owner isolation and persistence',()=>{
         expect((await svc.readDashboard('owner1','SPY',90)).v03.concentration.rows[0].industrySource).toBe('FMP');
     });
 
+    it('explicit manual short stop is owner/account/snapshot scoped, versioned, auditable, and leaves Decision unchanged',async()=>{
+        const svc=createPortfolioRiskService(db,()=>now),short=position('V',-1000),draft=emptyDecision();draft.title='Existing approved long plan';draft.stage='monitoring';draft.thesis='Existing thesis';draft.invalidation='Existing invalidation';draft.plan.stop=90;
+        const decisionId='a9424b3d-b5ca-48ae-b924-42b86d4b8759',existingDecision={_id:decisionId,owner:'owner1',symbol:'V',approved:{revision:2,at:'2026-12-20T00:00:00Z',draft},revision:3,draft};
+        await db.collection('investment_decisions').insertOne(existingDecision as never);
+        await db.collection('ibkr_flex_daily').updateMany({owner:{$in:['owner1','owner2']}},{$set:{positions:[short],cash:11000}});
+        const first=await svc.readDashboard('owner1','SPY',90),other=await svc.readDashboard('owner2','SPY',90),scope=first.v03.stops.shortApprovalScope!,otherScope=other.v03.stops.shortApprovalScope!;
+        expect(scope).not.toBe(otherScope);expect(first.v03.stops.rows[0].status).toBe('unlinked');
+        const input={positionKey:positionKey(short)!,scope,snapshotDate:date,currency:'USD',holdingQuantity:-10,quantity:4,stop:110,validThrough:'2027-01-31',reason:'Short stop only',confirmed:true as const,expectedVersion:0};
+        await expect(svc.approveShortStop('owner2',input)).rejects.toMatchObject({status:409});
+        await expect(svc.linkStop('owner1',{positionKey:input.positionKey,snapshotDate:date,quantity:4,decisionId,approvalRevision:2,validThrough:input.validThrough,expectedVersion:0})).rejects.toMatchObject({code:'risk_position_quantity_or_side_invalid'});
+        await expect(svc.approveShortStop('owner1',{...input,quantity:11})).rejects.toMatchObject({status:409});
+        await expect(svc.approveShortStop('owner1',{...input,holdingQuantity:-11})).rejects.toMatchObject({status:409});
+        await expect(svc.approveShortStop('owner1',{...input,currency:'EUR'})).rejects.toMatchObject({status:409});
+        await expect(svc.approveShortStop('owner1',{...input,snapshotDate:'2026-12-23'})).rejects.toMatchObject({status:409});
+        await expect(svc.approveShortStop('owner1',{...input,validThrough:'2026-12-25'})).rejects.toMatchObject({status:409});
+        const saved=await svc.approveShortStop('owner1',input);expect(saved.link.manualApproval).toMatchObject({side:'short',quantity:4,revision:1,reason:'Short stop only',approvedAt:now.toISOString(),holdingQuantity:-10});
+        await expect(svc.approveShortStop('owner1',input)).rejects.toMatchObject({status:409});
+        const own=await svc.readDashboard('owner1','SPY',90);expect(own.v03.stops).toMatchObject({estimatedLoss:40,coveragePct:40,rows:[{status:'covered',uncoveredQty:6,availableApprovals:[]}]});
+        expect((await svc.readDashboard('owner2','SPY',90)).v03.stops.rows[0].status).toBe('unlinked');
+        await expect(svc.unlinkStop('owner1',input.positionKey,1)).rejects.toMatchObject({status:409});
+        await expect(svc.unlinkStop('owner1',input.positionKey,1,otherScope)).rejects.toMatchObject({status:409});
+        await expect(svc.unlinkStop('owner2',input.positionKey,1,scope)).rejects.toMatchObject({status:409});
+        const replaced=await svc.approveShortStop('owner1',{...input,stop:95,expectedVersion:1,reason:'Changed limit'});expect(replaced.link.approvalRevision).toBe(2);
+        expect((await svc.readDashboard('owner1','SPY',90)).v03.stops).toMatchObject({estimatedLoss:null,breached:1,rows:[{status:'breached',loss:null}]});
+        expect((await db.collection('portfolio_risk_stop_links').findOne({owner:'owner1'}))?.manualApprovalHistory).toMatchObject([{revision:1,stop:110,reason:'Short stop only'},{revision:2,stop:95,reason:'Changed limit'}]);
+        await expect(svc.unlinkStop('owner1',input.positionKey,1,scope)).rejects.toMatchObject({status:409});
+        await svc.unlinkStop('owner1',input.positionKey,2,scope);
+        expect((await svc.readDashboard('owner1','SPY',90)).v03.stops.rows[0]).toMatchObject({status:'unlinked',linkVersion:3});
+        expect(await db.collection('investment_decisions').countDocuments()).toBe(1);expect(await db.collection('investment_decisions').findOne({_id:decisionId} as never)).toEqual(existingDecision);
+        await db.collection('ibkr_flex_configs').updateOne({_id:'owner1'} as never,{$set:{accountId:'old-account'}});
+        await expect(svc.approveShortStop('owner1',{...input,expectedVersion:3})).rejects.toMatchObject({status:409});
+    });
+
 });

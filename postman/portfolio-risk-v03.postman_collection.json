@@ -44,6 +44,22 @@
     {
       "key": "fixtureStopVersion",
       "value": "0"
+    },
+    {
+      "key": "fixtureShortPositionKey",
+      "value": "SQQQ|SQQQ|USD|STK|NYSE"
+    },
+    {
+      "key": "fixtureShortHoldingQuantity",
+      "value": "-10"
+    },
+    {
+      "key": "fixtureShortScope",
+      "value": ""
+    },
+    {
+      "key": "fixtureShortStopVersion",
+      "value": "0"
     }
   ],
   "item": [
@@ -321,6 +337,100 @@
               "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
               "pm.test('removed',()=>pm.expect(pm.response.json().unlinked).to.eql(true));",
               "pm.collectionVariables.set('fixtureStopVersion', String(Number(pm.collectionVariables.get('fixtureStopVersion'))+1));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Fixture independent short approval CAS (requires seeded short holding)",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Cookie",
+            "value": "{{sessionCookie}}"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "Origin",
+            "value": "{{baseUrl}}"
+          }
+        ],
+        "url": "{{baseUrl}}/api/portfolio-risk",
+        "body": {
+          "mode": "raw",
+          "raw": "{\"action\":\"approve-short-stop\",\"positionKey\":\"{{fixtureShortPositionKey}}\",\"scope\":\"{{fixtureShortScope}}\",\"snapshotDate\":\"{{fixtureSnapshotDate}}\",\"currency\":\"USD\",\"holdingQuantity\":{{fixtureShortHoldingQuantity}},\"quantity\":1,\"stop\":110,\"validThrough\":\"{{fixtureValidThrough}}\",\"reason\":\"Fixture manual short risk approval\",\"confirmed\":true,\"expectedVersion\":{{fixtureShortStopVersion}}}"
+        }
+      },
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "if (pm.collectionVariables.get('fixtureWritesEnabled') !== 'true' || !/^http:\\/\\/(localhost|127\\.0\\.0\\.1)(:\\d+)?$/.test(pm.collectionVariables.get('baseUrl'))) { pm.execution.skipRequest(); }"
+            ]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 200',()=>pm.response.to.have.status(200));",
+              "pm.test('Explicit short approval',()=>pm.expect(pm.response.json().link.manualApproval.side).to.eql('short'));",
+              "pm.collectionVariables.set('fixtureShortStopVersion',String(pm.response.json().link.version));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Fixture revoke short approval CAS",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Cookie",
+            "value": "{{sessionCookie}}"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "Origin",
+            "value": "{{baseUrl}}"
+          }
+        ],
+        "url": "{{baseUrl}}/api/portfolio-risk",
+        "body": {
+          "mode": "raw",
+          "raw": "{\"action\":\"unlink-stop\",\"positionKey\":\"{{fixtureShortPositionKey}}\",\"scope\":\"{{fixtureShortScope}}\",\"expectedVersion\":{{fixtureShortStopVersion}}}"
+        }
+      },
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "if (pm.collectionVariables.get('fixtureWritesEnabled') !== 'true' || !/^http:\\/\\/(localhost|127\\.0\\.0\\.1)(:\\d+)?$/.test(pm.collectionVariables.get('baseUrl'))) { pm.execution.skipRequest(); }"
+            ]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 200',()=>pm.response.to.have.status(200));",
+              "pm.test('Unlinked',()=>pm.expect(pm.response.json().unlinked).to.eql(true));",
+              "pm.collectionVariables.set('fixtureShortStopVersion',String(Number(pm.collectionVariables.get('fixtureShortStopVersion'))+1));"
             ]
           }
         }

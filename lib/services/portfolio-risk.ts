@@ -8,7 +8,7 @@ import {fetchFmp,hasFmpKey} from '@/lib/fmp-client';
 import {toFmpSymbol} from '@/lib/fmp';
 import {hasFmpCompanyData} from '@/lib/markets';
 import {decisionDraftSchema,type DecisionApproval} from '@/lib/investment-decision';
-import {calculateConcentration,navBasis,staticRisk,stopCoverage,derivativeExposure,eligibleSecurity,instrumentKey,positionKey,type StaticRiskWindow,type ProfileEvidence,type FxSeries,type Classification,type RiskTheme,type StopLink,type StopApproval} from '@/lib/portfolio-risk-v03';
+import {calculateConcentration,navBasis,staticRisk,stopCoverage,derivativeExposure,eligibleSecurity,instrumentKey,positionKey,type StaticRiskWindow,type ProfileEvidence,type FxSeries,type Classification,type RiskTheme,type StopLink,type StopApproval,type ManualShortApproval} from '@/lib/portfolio-risk-v03';
 
 const DAY=86400000;
 const SYMBOL_BUDGET=20;
@@ -168,7 +168,7 @@ async function buildRiskState(db:Db,owner:string,benchmark:RiskBenchmark,window:
 }
 
 type ClassificationDoc=Classification&{_id:string;owner:string;accountRef:string};
-type StopDoc=StopLink&{_id:string;owner:string;accountRef:string};
+type StopDoc=StopLink&{_id:string;owner:string;accountRef:string;manualApprovalHistory?:ManualShortApproval[]};
 type DecisionDoc={_id:string;owner:string;symbol:string;approved:DecisionApproval|null};
 const classificationKey=(owner:string,accountRef:string,key:string)=>createHash('sha256').update(JSON.stringify([owner,accountRef,key])).digest('hex');
 function checkedApproval(doc:DecisionDoc,now:Date):StopApproval|null{
@@ -180,8 +180,9 @@ async function approvedStops(db:Db,owner:string,now:Date){
     const rows=await db.collection<DecisionDoc>('investment_decisions').find({owner,deletedAt:{$exists:false},approved:{$ne:null}},{projection:{_id:1,symbol:1,approved:1}}).limit(120).toArray();
     return rows.flatMap(r=>{const a=checkedApproval(r,now);return a?[a]:[];});
 }
+const shortScope=(accountRef:string)=>createHash('sha256').update('risk-short-stop\0'+accountRef).digest('hex');
 const publicClassification=({instrumentKey,industry,themes,version,updatedAt}:ClassificationDoc):Classification=>({instrumentKey,industry,themes,version,updatedAt});
-const publicStop=({positionKey,decisionId,approvalRevision,stop,quantity,holdingQuantity,sourceDate,validThrough,linkedAt,version,unlinked}:StopDoc):StopLink=>({positionKey,decisionId,approvalRevision,stop,quantity,holdingQuantity,sourceDate,validThrough,linkedAt,version,unlinked});
+const publicStop=({positionKey,decisionId,approvalRevision,stop,quantity,holdingQuantity,sourceDate,validThrough,linkedAt,version,unlinked,manualApproval}:StopDoc):StopLink=>({positionKey,decisionId,approvalRevision,stop,quantity,holdingQuantity,sourceDate,validThrough,linkedAt,version,unlinked,manualApproval});
 async function buildV03(db:Db,owner:string,state:RiskState,window:StaticRiskWindow,now:Date){
     const {read,positions,market}=state,accountRef=read.accountRef;
     const filter={owner,accountRef:accountRef??''};
@@ -195,7 +196,7 @@ async function buildV03(db:Db,owner:string,state:RiskState,window:StaticRiskWind
     const provenance={...input,digest:createHash('sha256').update(JSON.stringify(normalized)).digest('hex'),digestVersion:'risk-v03-input-2' as const};
     const stops=stopCoverage(read.positions,positions,basis,links.map(publicStop),approvals,now.toISOString().slice(0,10));
     const derivatives=derivativeExposure(read.positions,basis,positions);
-    return {basis,concentration,static:{...staticOutput,provenance},stops,derivatives};
+    return {basis,concentration,static:{...staticOutput,provenance},stops:{...stops,shortApprovalScope:accountRef?shortScope(accountRef):null},derivatives};
 }
 const freshPrefs=(owner:string):RiskPreference=>({_id:owner,version:0,limits:{...DEFAULT_RISK_LIMITS},accountRef:null,alerts:[],updatedAt:''});
 const publicPrefs=(prefs:RiskPreference)=>({limits:prefs.limits,alerts:prefs.alerts});
@@ -276,17 +277,33 @@ export function createPortfolioRiskService(db:Db,clock=()=>new Date()){
         if(!approval?.active||approval.instrument!=='equity'||approval.currency!==p.currency||instrumentKey({symbol:approval.symbol,appSymbol:approval.symbol,currency:approval.currency})!==instrumentKey(p)||approval.revision!==input.approvalRevision)throw new RiskServiceError('risk_approval_not_found_or_changed',409);
         const _id=classificationKey(owner,accountRef,input.positionKey);
         const expectedVersion=input.expectedVersion;
-        const row=await versionedWrite(()=>db.collection<StopDoc>('portfolio_risk_stop_links').findOneAndUpdate({_id,owner,accountRef,version:expectedVersion},{$set:{unlinked:false,positionKey:input.positionKey,decisionId:approval.id,approvalRevision:approval.revision,stop:approval.stop,quantity:input.quantity,holdingQuantity:p.quantity,sourceDate:read.positionDate,validThrough:input.validThrough,linkedAt:now.toISOString()},$setOnInsert:{_id,owner,accountRef},$inc:{version:1}},{upsert:expectedVersion===0,returnDocument:'after'}));
+        const row=await versionedWrite(()=>db.collection<StopDoc>('portfolio_risk_stop_links').findOneAndUpdate({_id,owner,accountRef,version:expectedVersion},{$set:{unlinked:false,manualApproval:null,positionKey:input.positionKey,decisionId:approval.id,approvalRevision:approval.revision,stop:approval.stop,quantity:input.quantity,holdingQuantity:p.quantity,sourceDate:read.positionDate,validThrough:input.validThrough,linkedAt:now.toISOString()},$setOnInsert:{_id,owner,accountRef},$inc:{version:1}},{upsert:expectedVersion===0,returnDocument:'after'}));
         if(!row)throw new RiskServiceError('risk_settings_conflict',409);
         return {link:publicStop(row)};
     }
-    async function unlinkStop(owner:string,key:string,expectedVersion:number){
+    // Explicit risk-only approval and linkage are a single compare-and-swap.
+    // Historical manual approvals are appended, never edited or reinterpreted.
+    async function approveShortStop(owner:string,input:{positionKey:string;snapshotDate:string;scope:string;currency:string;holdingQuantity:number;quantity:number;stop:number;validThrough:string;reason:string;confirmed:true;expectedVersion:number}){
+        const now=clock(),read=await readRiskPortfolio(db,owner,now),accountRef=read.accountRef;
+        if(!accountRef||input.scope!==shortScope(accountRef)||!read.fresh||!read.positionDate||read.positionDate!==input.snapshotDate||input.validThrough<now.toISOString().slice(0,10)||input.validThrough<read.positionDate)throw new RiskServiceError('risk_snapshot_or_expiry_invalid',409);
+        const matches=read.positions?.filter(p=>positionKey(p)===input.positionKey&&p.quantity!==0)??[];
+        if(matches.length!==1)throw new RiskServiceError('risk_position_not_found',404);
+        const p=matches[0];
+        if(!eligibleSecurity(p)||!p.appSymbol||p.currency!==input.currency||p.quantity>=0||p.quantity!==input.holdingQuantity||!finite(input.quantity)||input.quantity<=0||input.quantity>Math.abs(p.quantity)||!finite(input.stop)||input.stop<=0||input.stop>1e12||input.confirmed!==true||typeof input.reason!=='string'||!input.reason.trim()||input.reason.length>500||!Number.isSafeInteger(input.expectedVersion)||input.expectedVersion<0)throw new RiskServiceError('risk_position_quantity_or_side_invalid',409);
+        const _id=classificationKey(owner,accountRef,input.positionKey),expectedVersion=input.expectedVersion,approvedAt=now.toISOString(),
+            approval:ManualShortApproval={id:randomUUID(),revision:expectedVersion+1,approvedAt,side:'short',positionKey:input.positionKey,currency:p.currency,holdingQuantity:p.quantity,quantity:input.quantity,stop:input.stop,sourceDate:read.positionDate,validThrough:input.validThrough,reason:input.reason.trim()};
+        const row=await versionedWrite(()=>db.collection<StopDoc>('portfolio_risk_stop_links').findOneAndUpdate({_id,owner,accountRef,version:expectedVersion},{$set:{unlinked:false,positionKey:approval.positionKey,decisionId:approval.id,approvalRevision:approval.revision,stop:approval.stop,quantity:approval.quantity,holdingQuantity:p.quantity,sourceDate:read.positionDate!,validThrough:approval.validThrough,linkedAt:approvedAt,manualApproval:approval},$setOnInsert:{_id,owner,accountRef},$inc:{version:1},$push:{manualApprovalHistory:approval}},{upsert:expectedVersion===0,returnDocument:'after'}));
+        if(!row)throw new RiskServiceError('risk_settings_conflict',409);
+        return {link:publicStop(row)};
+    }
+    async function unlinkStop(owner:string,key:string,expectedVersion:number,scope?:string){
         const now=clock(),read=await readRiskPortfolio(db,owner,now),accountRef=read.accountRef;
         if(!accountRef)throw new RiskServiceError('risk_position_not_found',404);
-        const updated=await db.collection<StopDoc>('portfolio_risk_stop_links').updateOne({_id:classificationKey(owner,accountRef,key),owner,accountRef,version:expectedVersion,unlinked:{$ne:true}},{$set:{unlinked:true},$inc:{version:1}});
+        if(scope!==undefined&&scope!==shortScope(accountRef))throw new RiskServiceError('risk_settings_conflict',409);
+        const updated=await db.collection<StopDoc>('portfolio_risk_stop_links').updateOne({_id:classificationKey(owner,accountRef,key),owner,accountRef,version:expectedVersion,unlinked:{$ne:true},...(scope===undefined?{manualApproval:null}:{})},{$set:{unlinked:true},$inc:{version:1}});
         if(!updated.matchedCount)throw new RiskServiceError('risk_settings_conflict',409);
         return {unlinked:true};
     }
-    return {dashboard,readDashboard,saveLimits,acknowledge,preview,setClassification,linkStop,unlinkStop};
+    return {dashboard,readDashboard,saveLimits,acknowledge,preview,setClassification,linkStop,approveShortStop,unlinkStop};
 
 }
