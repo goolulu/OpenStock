@@ -45,8 +45,8 @@ export function createCommitteeWorker(db:Db,config:Parameters<typeof runDecision
         const stale=await jobs.find({owner:config.owner,workerVersion:2,status:'running',$or:[{deadline:{$lte:at}},{workerLeaseUntil:{$lte:at}}]}).toArray();
         for(const row of stale){
             const filter:Filter<CommitteeRow>={_id:row._id,owner:row.owner,status:'running',workerToken:row.workerToken,slotEpoch:row.slotEpoch,$or:[{deadline:{$lte:at}},{workerLeaseUntil:{$lte:at}}]};
-            const dispatched=Object.keys(row.dispatch??{}).length>0;
-            if(!dispatched)await jobs.updateOne(filter,{$set:{status:'queued',stage:'queued',waitingReason:'worker_recovered'},$unset:{deadline:'',startedAt:'',workerToken:'',workerLeaseUntil:'',slotId:'',slotEpoch:'',heartbeatAt:''}});
+            const remaining=(row.deadline??at).getTime()-at.getTime();
+            if(!uncertain(row)&&remaining>0)await jobs.updateOne(filter,{$set:{status:'queued',stage:'queued',waitingReason:'worker_recovered',remainingExecutionMs:remaining},$unset:{deadline:'',workerToken:'',workerLeaseUntil:'',slotId:'',slotEpoch:'',heartbeatAt:''}});
             else await jobs.updateOne(filter,{$set:{status:'failed',stage:'failed',failedStage:row.stage,error:'run_interrupted',finishedAt:at.toISOString(),unknownDispatch:uncertain(row),...(uncertain(row)?{retryNotBefore:(row.deadline??at).toISOString()}: {})},$unset:{workerToken:'',workerLeaseUntil:'',slotId:'',slotEpoch:''}});
         }
         // Recover reservations interrupted between slot reserve, job claim and bind.
@@ -84,10 +84,20 @@ export function createCommitteeWorker(db:Db,config:Parameters<typeof runDecision
                 const unknown=uncertain(current);
                 // Only a confirmed pre-accept rejection can be deferred automatically.
                 const code=errorCode(e),deferrals=current.deferrals??0;
-                const beforeDispatch=code==='run_interrupted'&&Object.keys(current.dispatch??{}).length===0;
-                const retryable=!unknown&&(code==='codex_rate_limited'||code==='codex_overloaded')&&deferrals<5;
-                const at=now(),delay=Math.max(Math.min(15*60_000,60_000*2**deferrals),e instanceof Error&&'retryAfterMs'in e&&typeof e.retryAfterMs==='number'&&Number.isFinite(e.retryAfterMs)?e.retryAfterMs:0)+Math.floor(Math.random()*1000);
-                const update:import('mongodb').UpdateFilter<CommitteeRow>=beforeDispatch?{$set:{status:'queued',stage:'queued',waitingReason:'worker_recovered'},$unset:{deadline:'',startedAt:'',workerToken:'',workerLeaseUntil:'',slotId:'',slotEpoch:'',heartbeatAt:''}}:retryable?{$set:{status:'queued' as const,stage:'queued',waitingReason:code,notBefore:new Date(at.getTime()+delay),deferrals:deferrals+1,remainingExecutionMs:Math.max(1,(current.deadline??at).getTime()-at.getTime())},$unset:{deadline:'',workerToken:'',workerLeaseUntil:'',slotId:'',slotEpoch:'',heartbeatAt:''}}:{$set:{status:'failed' as const,stage:'failed',failedStage:currentStage,error:code,finishedAt:at.toISOString(),unknownDispatch:unknown,...(unknown?{retryNotBefore:(current.deadline??at).toISOString()}: {})},$unset:{workerToken:'',workerLeaseUntil:'',slotId:'',slotEpoch:'',waitingReason:''}};
+                const beforeDispatch=code==='run_interrupted'&&!unknown;
+                const throttled=!unknown&&(code==='codex_rate_limited'||code==='codex_overloaded');
+                const maxDelay=15*60_000;
+                const hint=e instanceof Error&&'retryAfterMs'in e&&typeof e.retryAfterMs==='number'&&Number.isFinite(e.retryAfterMs)&&e.retryAfterMs>=0?e.retryAfterMs:0;
+                // Do not retry earlier than the provider's explicit reset time.
+                // Long reset hints stop this run rather than leave an active queue item indefinitely.
+                const retryable=throttled&&deferrals<5&&hint<=maxDelay;
+                const at=now(),remaining=Math.max(1,(current.deadline??at).getTime()-at.getTime());
+                const delay=Math.min(maxDelay,Math.max(60_000*2**deferrals,hint)+Math.floor(Math.random()*1000));
+                // A nonsensically large hint is not a credible reset timestamp. Fail closed
+                // for automatic dispatch and allow an explicit manual reassessment after 15m.
+                const invalidHint=hint>30*86400_000;
+                const retryAt=throttled&&hint>0?new Date(at.getTime()+(invalidHint?maxDelay:hint)).toISOString():undefined;
+                const update:import('mongodb').UpdateFilter<CommitteeRow>=beforeDispatch?{$set:{status:'queued',stage:'queued',waitingReason:'worker_recovered',remainingExecutionMs:remaining},$unset:{deadline:'',workerToken:'',workerLeaseUntil:'',slotId:'',slotEpoch:'',heartbeatAt:''}}:retryable?{$set:{status:'queued' as const,stage:'queued',waitingReason:code,notBefore:new Date(at.getTime()+delay),deferrals:deferrals+1,remainingExecutionMs:Math.max(1,(current.deadline??at).getTime()-at.getTime())},$unset:{deadline:'',workerToken:'',workerLeaseUntil:'',slotId:'',slotEpoch:'',heartbeatAt:''}}:{$set:{status:'failed' as const,stage:'failed',failedStage:currentStage,error:throttled&&invalidHint?'codex_retry_hint_invalid':code,finishedAt:at.toISOString(),unknownDispatch:unknown,...(unknown?{retryNotBefore:(current.deadline??at).toISOString()}:retryAt?{retryNotBefore:retryAt}:{})},$unset:{workerToken:'',workerLeaseUntil:'',slotId:'',slotEpoch:'',waitingReason:''}};
                 const failed=await jobs.updateOne(owned(),update);terminal=failed.matchedCount===1;
             }
         }finally{clearInterval(heartbeat);shutdown?.removeEventListener('abort',stop);if(terminal)await release(slot);}

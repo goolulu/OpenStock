@@ -72,6 +72,8 @@ export function createCommitteeService(db:Db,config:Parameters<typeof runDecisio
         await worker.ready();
         const existing=await jobs.findOne(activeFilter(owner,row));if(existing)return {...DTO(existing),deduplicated:true};
         const last=await jobs.find({owner,decisionId:row.id,revision:row.revision}).sort({createdAt:-1,attempt:-1,_id:-1}).limit(1).next();
+        if(last?.status==='cancelled'&&last.notBefore&&last.notBefore>now())throw new DecisionError('committee_retry_not_before',409,'Provider cooldown until '+last.notBefore.toISOString()+'.');
+        if(last?.status==='failed'&&last.retryNotBefore&&now().getTime()<Date.parse(last.retryNotBefore)&&!last.unknownDispatch)throw new DecisionError('committee_retry_not_before',409,'Provider requested a longer cooldown until '+last.retryNotBefore+'.');
         if(last?.status==='failed'&&last.unknownDispatch)throw new DecisionError('committee_unknown_dispatch',409,'Use explicit retry after the previous remote turn’s deadline; its completion is unknown.');
         if(generateDraft&&!row.draft.thesis.trim())throw new DecisionError('thesis_required',400,'Enter and save the core investment thesis first.');
         const input=await evidence(row,owner);
@@ -97,12 +99,24 @@ export function createCommitteeService(db:Db,config:Parameters<typeof runDecisio
     async function retry(owner:string,row:DecisionRecord,jobId:string,acknowledgeUnknown=false){
         if(!config||config.owner!==owner)throw new DecisionError('committee_not_configured',409);
         await worker.ready();
-        const original=await jobs.findOne({_id:jobId,owner,decisionId:row.id,status:'failed',revision:row.revision});
-        if(!original)throw new DecisionError('committee_retry_unavailable',409,'Retry requires a failed run of the current saved revision.');
+        let original=await jobs.findOne({_id:jobId,owner,decisionId:row.id,revision:row.revision,$or:[{status:'failed'},{status:'cancelled',retryOf:{$type:'string'},error:{$in:['user_cancelled','queue_expired']}}]});
+        if(!original)throw new DecisionError('committee_retry_unavailable',409,'Retry requires a failed run or a cancelled retry of the current saved revision.');
         if((original.attempt??1)>=3)throw new DecisionError('committee_retry_limit',409);
         if(original.unknownDispatch&&(!acknowledgeUnknown||(original.retryNotBefore&&now().getTime()<Date.parse(original.retryNotBefore))))throw new DecisionError('committee_unknown_dispatch',409,'A previous remote turn may still be running. Wait until the original deadline, then explicitly acknowledge the uncertainty before retrying.');
-        const rootRunId=original.rootRunId??original._id,attempt=(original.attempt??1)+1;
-        const prior=await jobs.findOne({owner,rootRunId,attempt});if(prior)return {...DTO(prior),deduplicated:true};
+        if(original.retryNotBefore&&now().getTime()<Date.parse(original.retryNotBefore))throw new DecisionError('committee_retry_not_before',409,'Provider requested a cooldown until '+original.retryNotBefore+'.');
+        if(original.notBefore&&original.notBefore>now())throw new DecisionError('committee_retry_not_before',409,'Provider cooldown until '+original.notBefore.toISOString()+'.');
+        const rootRunId=original.rootRunId??original._id;
+        let attempt=(original.attempt??1)+1;
+        // A cancelled retry is immutable history, not a permanent idempotency tombstone.
+        // Advance from its checkpoints; a live/failed/completed successor is returned unchanged.
+        for(;attempt<=3;attempt++){
+            const prior=await jobs.findOne({owner,rootRunId,attempt});
+            if(!prior)break;
+            if(prior.status!=='cancelled'||prior.error==='superseded')return {...DTO(prior),deduplicated:true};
+            if(prior.notBefore&&prior.notBefore>now())throw new DecisionError('committee_retry_not_before',409,'Provider cooldown until '+prior.notBefore.toISOString()+'.');
+            original=prior;
+        }
+        if(attempt>3)throw new DecisionError('committee_retry_limit',409);
         const existing=await jobs.findOne(activeFilter(owner,row));if(existing)return {...DTO(existing),deduplicated:true};
         const at=now();
         const job:Row={_id:randomUUID(),owner,decisionId:row.id,revision:row.revision,createdAt:at.toISOString(),enqueuedAt:at,status:'queued',stage:'queued',workerVersion:2,rootRunId,retryOf:original._id,attempt,partial:original.partial??{},input:original.input};

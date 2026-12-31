@@ -67,3 +67,54 @@ it('fences a stale worker after dispatch and blocks fresh-submission bypass of u
     expect((await svc.view('a',a.id)).runs[0]).toMatchObject({status:'failed',error:'run_interrupted'});
     expect(runner).toHaveBeenCalledTimes(1);
 });
+it('recovers a deferred claim with settled history without resetting its execution budget',async()=>{
+    let calls=0;
+    const runner=vi.fn(async(_cfg,_input,_stage,_seat,cp)=>{
+        calls++;if(calls===1){await cp?.dispatch?.('research');await cp?.settled?.('research');throw Error('codex_rate_limited');}
+        return output;
+    }) as unknown as typeof runDecisionCommittee;
+    const svc=createCommitteeService(db,config,runner,now),a=await fixture('V'),j=await svc.start('a',a);
+    await svc.runNext();
+    const jobs=db.collection<CommitteeRow>('investment_committee_runs');
+    const deferred=(await jobs.findOne({_id:j.id}))!;
+    expect(deferred.dispatch?.research?.state).toBe('settled');
+    t=new Date(t.getTime()+62_000);
+    const startedAt=deferred.startedAt;
+    const budget=deferred.remainingExecutionMs!;
+    // Second claim crashed before recording any new dispatch.
+    await jobs.updateOne({_id:j.id},{$set:{status:'running',stage:'preparing',workerToken:'orphan',slotEpoch:2,slotId:'committee-slot:0',deadline:new Date(t.getTime()+budget),workerLeaseUntil:new Date(t.getTime()+90_000)},$unset:{notBefore:''}});
+    await db.collection('investment_committee_leases').updateOne({_id:'committee-slot:0' as never},{$set:{reservationId:'orphan',epoch:2,jobId:j.id,until:new Date(t.getTime()+90_000)}});
+    t=new Date(t.getTime()+91_000);
+    const worker=createCommitteeWorker(db,config,runner,now,1);await worker.recover();
+    expect(await jobs.findOne({_id:j.id})).toMatchObject({status:'queued',startedAt,remainingExecutionMs:budget-91_000,waitingReason:'worker_recovered'});
+    expect(await worker.runNext()).toBe(true);expect(calls).toBe(2);
+    expect(await jobs.findOne({_id:j.id})).toMatchObject({status:'complete',startedAt});
+});
+it.each([3*3600_000,1e100])('stops rather than auto-deferring an excessive retryAfterMs %s',async(hint)=>{
+    const runner=vi.fn(async(_cfg,_input,_stage,_seat,cp)=>{
+        await cp?.dispatch?.('research');await cp?.settled?.('research');
+        throw Object.assign(Error('codex_rate_limited'),{retryAfterMs:hint});
+    }) as unknown as typeof runDecisionCommittee;
+    const svc=createCommitteeService(db,config,runner,now),a=await fixture('V'),j=await svc.start('a',a);
+    await svc.runNext();
+    const r=(await svc.view('a',a.id)).runs[0];
+    expect(r).toMatchObject({status:'failed',error:hint>30*86400_000?'codex_retry_hint_invalid':'codex_rate_limited',unknownDispatch:false});
+    expect(Date.parse(r.retryNotBefore!)).toBe(t.getTime()+Math.min(hint,hint>30*86400_000?900_000:hint));
+    expect(await svc.runNext()).toBe(false);
+    await expect(svc.retry('a',a,j.id)).rejects.toMatchObject({code:'committee_retry_not_before'});
+    await expect(svc.start('a',a)).rejects.toMatchObject({code:'committee_retry_not_before'});
+    if(hint<1e10){t=new Date(t.getTime()+hint);expect((await svc.retry('a',a,j.id)).status).toBe('queued');}
+});
+it('advances a cancelled retry lineage with preserved input and deduplicates concurrent retries',async()=>{
+    const runner=vi.fn(async()=>{throw Error('research_failed');}) as unknown as typeof runDecisionCommittee;
+    const svc=createCommitteeService(db,config,runner,now),a=await fixture('V'),first=await svc.start('a',a);
+    await svc.runNext();t=new Date(t.getTime()+1000);
+    const second=await svc.retry('a',a,first.id);expect(second.attempt).toBe(2);
+    await svc.cancel('a',a.id,second.id);t=new Date(t.getTime()+1000);
+    const next=await Promise.all([svc.retry('a',a,first.id),svc.retry('a',a,second.id)]);
+    expect(new Set(next.map(r=>r.id)).size).toBe(1);
+    expect(next[0]).toMatchObject({status:'queued',attempt:3,rootRunId:first.id,retryOf:second.id,input:first.input});
+    expect((await svc.view('a',a.id)).runs.find(r=>r.id===second.id)?.status).toBe('cancelled');
+    await svc.cancel('a',a.id,next[0].id);
+    await expect(svc.retry('a',a,first.id)).rejects.toMatchObject({code:'committee_retry_limit'});
+});
