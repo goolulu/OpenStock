@@ -19,8 +19,9 @@ export const COMMITTEE_WORKER_LEASE_MS=90_000;
 export const COMMITTEE_ROLES=['bull','base','bear'] as const;
 export type CommitteeRole=typeof COMMITTEE_ROLES[number];
 export type CommitteePartial=Partial<Record<CommitteeRole,{value:AnalystOpinion;model:string}>>;
-export type CommitteeRun={id:string;decisionId:string;revision:number;createdAt:string;finishedAt?:string;status:'running'|'complete'|'failed';stage:string;partial?:CommitteePartial;attempt?:number;heartbeatAt?:string;failedStage?:string;error?:string;input:CommitteeInput;result?:CommitteeResult};
-export type CommitteeView={enabled:boolean;runs:CommitteeRun[]};
+export type CommitteeRun={id:string;decisionId:string;revision:number;createdAt:string;finishedAt?:string;startedAt?:string;enqueuedAt?:string;rootRunId?:string;retryOf?:string;queuePosition?:number;retryNotBefore?:string;unknownDispatch?:boolean;deduplicated?:boolean;waitingReason?:string;status:'queued'|'running'|'complete'|'failed'|'cancelled';stage:string;partial?:CommitteePartial;attempt?:number;heartbeatAt?:string;failedStage?:string;error?:string;input:CommitteeInput;result?:CommitteeResult};
+export type CommitteeQueueEntry={id:string;decisionId:string;symbol:string;revision:number;status:CommitteeRun['status'];stage:string;enqueuedAt:string;asOf:string;startedAt?:string;position?:number;waitingReason?:string;nextAttemptAt?:string};
+export type CommitteeView={enabled:boolean;runs:CommitteeRun[];queue?:CommitteeQueueEntry[];concurrency?:number};
 export function checkedOpinion<T extends {claims:{kind:string;evidenceIds:string[]}[]}>(opinion:T,sourceIds:string[]){
     if(opinion.claims.some(c=>c.evidenceIds.some(id=>!sourceIds.includes(id))||(c.kind==='evidence'&&!c.evidenceIds.length)))throw Error('invalid_citations');
     return opinion;

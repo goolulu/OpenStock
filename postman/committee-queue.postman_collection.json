@@ -1,0 +1,142 @@
+{
+  "info": {
+    "name": "OpenStock Committee queue v2 (isolated fixture)",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json",
+    "description": "Run only with synthetic fixture account, temporary DB and worker stopped. Do not run against production."
+  },
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "http://127.0.0.1:3000"
+    },
+    {
+      "key": "sessionCookie",
+      "value": ""
+    },
+    {
+      "key": "decisionId",
+      "value": ""
+    },
+    {
+      "key": "revision",
+      "value": "1"
+    },
+    {
+      "key": "jobId",
+      "value": ""
+    }
+  ],
+  "item": [
+    {
+      "name": "Submit queued or deduplicated fixture",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Cookie",
+            "value": "{{sessionCookie}}"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "Origin",
+            "value": "{{baseUrl}}"
+          }
+        ],
+        "url": "{{baseUrl}}/api/decisions",
+        "body": {
+          "mode": "raw",
+          "raw": "{\"action\": \"committee\", \"id\": \"{{decisionId}}\", \"revision\": {{revision}}}"
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 202',()=>pm.response.to.have.status(202));",
+              "const j=pm.response.json(); pm.test('durable task ID',()=>pm.expect(j.id).to.be.a('string')); pm.collectionVariables.set('jobId',j.id);"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Repeat returns same active run",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Cookie",
+            "value": "{{sessionCookie}}"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "Origin",
+            "value": "{{baseUrl}}"
+          }
+        ],
+        "url": "{{baseUrl}}/api/decisions",
+        "body": {
+          "mode": "raw",
+          "raw": "{\"action\": \"committee\", \"id\": \"{{decisionId}}\", \"revision\": {{revision}}}"
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 202',()=>pm.response.to.have.status(202));",
+              "pm.test('deduplicated job',()=>pm.expect(pm.response.json().id).to.eql(pm.collectionVariables.get('jobId')));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Cancel queued fixture (worker stopped)",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Cookie",
+            "value": "{{sessionCookie}}"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "Origin",
+            "value": "{{baseUrl}}"
+          }
+        ],
+        "url": "{{baseUrl}}/api/decisions",
+        "body": {
+          "mode": "raw",
+          "raw": "{\"action\": \"committee-cancel\", \"id\": \"{{decisionId}}\", \"revision\": {{revision}}, \"jobId\": \"{{jobId}}\"}"
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 200',()=>pm.response.to.have.status(200));",
+              "pm.test('cancelled',()=>pm.expect(pm.response.json().status).to.eql('cancelled'));"
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}

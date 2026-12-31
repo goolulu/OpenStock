@@ -38,6 +38,17 @@ describe('Phase two panels',()=>{
     fireEvent.click(screen.getByRole('button',{name:'Retry unfinished seats / 重试未完成席位'}));await waitFor(()=>expect(fetchMock.mock.calls.some(c=>c[1]?.method==='POST')).toBe(true));
     const post=fetchMock.mock.calls.find(c=>c[1]?.method==='POST')!;expect(JSON.parse(post[1].body)).toEqual({action:'committee-retry',id,revision:3,jobId:'job'});
  });
+ it('shows other-symbol queue without blocking a new submission, and allows cancelling it',async()=>{
+    const q={id:'waiting',decisionId:'other-decision',symbol:'V',revision:2,status:'queued',stage:'queued',enqueuedAt:at,asOf:at,position:1};
+    fetchMock.mockImplementation(async(_path:string,init?:RequestInit)=>Response.json(init?.method==='POST'?{...completed,id:q.id,status:'cancelled'}:{enabled:true,runs:[completed],queue:[q],concurrency:1}));
+    render(<CommitteePanel record={record} dirty={false} onCopy={vi.fn()}/>);
+    expect(await screen.findByText('Committee queue / 分析队列')).toBeTruthy();
+    expect((screen.getByRole('button',{name:'Run committee · Full draft'}) as HTMLButtonElement).disabled).toBe(false);
+    fireEvent.click(screen.getByRole('button',{name:'取消排队'}));
+    await waitFor(()=>expect(fetchMock.mock.calls.some(c=>c[1]?.method==='POST')).toBe(true));
+    const call=fetchMock.mock.calls.find(c=>c[1]?.method==='POST')!;
+    expect(JSON.parse(call[1].body)).toEqual({action:'committee-cancel',id:q.decisionId,revision:2,jobId:q.id});
+ });
  it('requires a saved thesis before starting the full committee',async()=>{
     render(<CommitteePanel record={{...record,draft:{...record.draft,thesis:'  '}}} dirty={false} onCopy={vi.fn()}/>);await screen.findByText('Fixture conclusion');
     expect((screen.getByRole('button',{name:'Run committee · Full draft'}) as HTMLButtonElement).disabled).toBe(true);expect(screen.getByText('先填写并保存核心投资逻辑。')).toBeTruthy();
