@@ -97,9 +97,10 @@ export function createChartDrawingPrimitive(
     manual = false,
     patternLabel?:string,
     selectedIndex=-1,
+    patternColor?:string,
 ): ISeriesPrimitive & { setPreview: (preview: Preview) => void; drawingIndexAt: (point: Pixel, pane: PaneSize) => number; positionHandleAt:(point:Pixel)=>{index:number;handle:PositionHandle}|undefined; targetNote: (point: Pixel | undefined, pane: PaneSize, click?: boolean) => void } {
     const scale = chart.timeScale();
-    const color = manual ? '#67dbc5' : '#baa0ff';
+    const color = manual ? '#67dbc5' : patternColor??'#baa0ff';
     const xAt = (time: ChartTime) => scale.timeToCoordinate(toSeriesTime(time));
     const pixelAt = (point: DrawingPoint, spacing = 0): Pixel | undefined => {
         const x = xAt(point.time);
@@ -289,7 +290,7 @@ export function createChartDrawingPrimitive(
                     const left = start - inset;
                     const width = end - start + inset * 2;
                     if (drawing.type === 'candle_range') {
-                        context.fillStyle = 'rgba(99, 145, 247, 0.18)';
+                        context.fillStyle = patternColor?patternColor+'22':'rgba(99, 145, 247, 0.18)';
                         context.fillRect(left, 0, width, mediaSize.height);
                     } else {
                         const top = candles.priceToCoordinate(drawing.high);
@@ -297,9 +298,9 @@ export function createChartDrawingPrimitive(
                         if (!isCoordinate(top) || !isCoordinate(bottom) || !Number.isFinite(bottom - top)) continue;
                         const style=styleFor(drawing);
                         context.save();
-                        context.fillStyle = manual ? style?style.color+'29':'rgba(103, 219, 197, 0.16)' : 'rgba(183, 123, 250, 0.18)';
+                        context.fillStyle = manual ? style?style.color+'29':'rgba(103, 219, 197, 0.16)' : patternColor?patternColor+'2e':'rgba(183, 123, 250, 0.18)';
                         context.fillRect(left, top, width, bottom - top);
-                        context.strokeStyle = manual ? color : '#b77bfa';
+                        context.strokeStyle = manual ? color : patternColor??'#b77bfa';
                         context.lineWidth = 1;
                         context.setLineDash([4, 3]);
                         applyStyle(context,style,highlighted(drawing));

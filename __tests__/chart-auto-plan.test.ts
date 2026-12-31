@@ -130,7 +130,7 @@ it('integrates automatic plan → actual chart worker → permanent validation l
   await service.configure(owner,config(['explicit'],['V']));clock.now=new Date('2026-06-10T13:20Z');vi.setSystemTime(clock.now);expect(await service.runNext(owner)).toBe(true);
   const before=(await service.list(owner)).runs[0];expect(before.status).toBe('submitted');
   const chart=createChartAiJobs(db),snapshot=confirmedChartSnapshot('V',session,yahoo(),clock.now);
-  const seat=vi.fn(async(_cfg,prompt,schema)=>{const blind=prompt.includes('匿名指数');const generic={summary:'Observed structure',pattern:null,keyLevels:[],signal:{direction:'BUY',rationale:'Price condition',entryPrice:blind?100:102,stopLoss:blind?99:100,takeProfit:blind?101:104}};return {value:schema.parse({daily:generic,weekly:generic,combinedSummary:'Both frames'}),model:'fixture'};}) as unknown as typeof runCodexSeat;
+  const seat=vi.fn(async(_cfg,prompt,schema)=>{const blind=prompt.includes('匿名指数');const generic={summary:'Observed structure',selections:[],discoveries:[],supportingPatternIds:[],opposingPatternIds:[],keyLevels:[],signal:{direction:'HOLD',rationale:'No confirmed structure',entryPrice:null,stopLoss:null,takeProfit:null}};return {value:schema.parse({daily:generic,weekly:generic,combinedSummary:'Both frames'}),model:'fixture'};}) as unknown as typeof runCodexSeat;
   clock.now=new Date('2026-06-10T13:35Z');vi.setSystemTime(clock.now);
   expect(await createChartAiWorker(db,settings,seat).runNext()).toBe(true);
   await service.runNext(owner);

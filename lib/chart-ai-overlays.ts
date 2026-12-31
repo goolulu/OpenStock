@@ -1,4 +1,5 @@
 import type {ChartAiView,ChartAiVersionMode,ChartAiKeyLevel} from './chart-ai';
+import {PATTERN_COLORS} from './chart-pattern-v2';
 import type {ChartDrawing} from './chart-patterns';
 import type {ChartBar,ChartTime} from './chart-bars';
 /** Completion time controls prospective overlays, never the historical candle used as model input. */
@@ -12,8 +13,8 @@ export function activationIndex(v:ChartAiView,bars:readonly ChartBar<ChartTime>[
     const idx=bars.findIndex(b=>typeof b.time==='string'&&b.time>=at&&b.time>v.snapshot.last);
     return idx<0?bars.length:idx;
 }
-export type AiOverlaySegment={version:ChartAiView;start:number;end:number|null;referenceOnly?:boolean;levels:ChartAiKeyLevel[];signal:NonNullable<ChartAiView['result']>['signal'];drawings:ChartDrawing[]};
-export function buildAiOverlaySegments(versions:readonly ChartAiView[],mode:ChartAiVersionMode,selectedId:string,bars:readonly ChartBar<ChartTime>[],currency:string|undefined,historical=false):AiOverlaySegment[]{
+export type AiOverlaySegment={version:ChartAiView;start:number;end:number|null;referenceOnly?:boolean;levels:ChartAiKeyLevel[];signal:NonNullable<ChartAiView['result']>['signal'];drawings:ChartDrawing[];patternGroups?:{id:string;label:string;color:string;drawings:ChartDrawing[]}[]};
+export function buildAiOverlaySegments(versions:readonly ChartAiView[],mode:ChartAiVersionMode,selectedId:string,bars:readonly ChartBar<ChartTime>[],currency:string|undefined,historical=false,patternVisibility:Readonly<Record<string,boolean>>={},patternFilter:{category:string;status:string}={category:'all',status:'all'}):AiOverlaySegment[]{
     if(!bars.length)return [];
     const ordered=versions.filter(v=>v.status==='succeeded'&&v.result&&(v.mode==='historical')===historical).slice().sort((a,b)=> (a.finishedAt??a.createdAt).localeCompare(b.finishedAt??b.createdAt)||a.createdAt.localeCompare(b.createdAt)||a.id.localeCompare(b.id));
     const selected=historical?(selectedId||ordered.at(-1)?.id):mode==='latest'?ordered.at(-1)?.id:mode==='specified'?selectedId:null;
@@ -26,9 +27,11 @@ export function buildAiOverlaySegments(versions:readonly ChartAiView[],mode:Char
         // only the final one occupies the historical interval. Earlier versions remain selectable.
         if(!historical&&mode==='history'&&end!==null&&end<=start)return [];
         const matching=!!currency&&v.snapshot.currency===currency;
-        const drawings=(v.result?.pattern?.drawings??[]).filter(d=>d.type==='trend_line'?matching&&times.has(d.start.time)&&times.has(d.end.time):times.has(d.startTime)&&times.has(d.endTime)&&(d.type==='candle_range'||matching));
+        const visibleDrawing=(d:ChartDrawing)=>d.type==='trend_line'?matching&&times.has(d.start.time)&&times.has(d.end.time):times.has(d.startTime)&&times.has(d.endTime)&&(d.type==='candle_range'||matching);
+        const groups=v.result?.schemaVersion===2?(v.result.patterns??[]).filter(p=>(patternFilter.category==='all'||p.category===patternFilter.category)&&(patternFilter.status==='all'||p.status===patternFilter.status)).filter((p,i)=>patternVisibility[v.id+':'+v.timeframe+':'+p.id]??i<3).map(p=>({id:p.id,label:p.label+' · '+({forming:'形成中',confirmed:'已确认',invalidated:'已失效',ambiguous:'歧义',expired:'过期'}[p.status]??p.status),color:PATTERN_COLORS[p.category]??'#baa0ff',drawings:p.drawings.filter(visibleDrawing)})).filter(g=>g.drawings.length):undefined;
+        const drawings=groups?groups.flatMap(g=>g.drawings):(v.result?.pattern?.drawings??[]).filter(visibleDrawing);
         // Specified version is an explicitly labelled reference overlay, not its actual historical validity interval.
-        return [{version:v,start,end:historical||mode==='specified'?null:end,referenceOnly:historical||mode==='specified',levels:matching?v.result?.keyLevels??[]:[],signal:matching?v.result?.signal??null:null,drawings}];
+        return [{version:v,start,end:historical||mode==='specified'?null:end,referenceOnly:historical||mode==='specified',levels:matching?v.result?.keyLevels??[]:[],signal:matching?v.result?.signal??null:null,drawings,patternGroups:groups}];
     });
 }
 

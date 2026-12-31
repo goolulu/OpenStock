@@ -1,22 +1,24 @@
 'use client';
 import {useState} from 'react';
 import type {ChartAiSelection,ChartAiView,ChartAiVersionMode} from '@/lib/chart-ai';
+import {PATTERN_COLORS} from '@/lib/chart-pattern-v2';
 import type {ChartPattern} from '@/lib/chart-patterns';
 import type {TradeSignal} from '@/lib/services/trade-signals';
 import {lastCompletedDay} from '@/lib/backtest';
 import type {useChartAiHistory} from './use-chart-ai-history';
-type Props=ChartAiSelection&{simulation?:boolean;onSimulation?:(simulation:boolean)=>void;onPattern:(p:ChartPattern)=>void;onSignal:(s:TradeSignal)=>void;history:ReturnType<typeof useChartAiHistory>;version:ChartAiView|null;mode:ChartAiVersionMode;onMode:(mode:ChartAiVersionMode,id?:string)=>void;visibleLevels:readonly string[];onToggleLevel:(key:string)=>void;};
+type Props=ChartAiSelection&{simulation?:boolean;onSimulation?:(simulation:boolean)=>void;onPattern:(p:ChartPattern)=>void;onSignal:(s:TradeSignal)=>void;history:ReturnType<typeof useChartAiHistory>;version:ChartAiView|null;mode:ChartAiVersionMode;onMode:(mode:ChartAiVersionMode,id?:string)=>void;visibleLevels:readonly string[];onToggleLevel:(key:string)=>void;patternVisibility?:Readonly<Record<string,boolean>>;patternFilter?:{category:string;status:string};onPatternFilter?:(filter:{category:string;status:string})=>void;onTogglePattern?:(key:string,visible:boolean)=>void;};
 const errors:Record<string,string>={chart_invalid_date:'请选择已完成的美股交易日（纽约时间），不能选择未来、当天或非交易日。',chart_historical_data_unavailable:'无法获得该日期完整的美股/ETF历史数据，未进行模拟。',historical_publish_forbidden:'历史模拟不能发布为实时交易信号或形态。',another_chart_running:'Another chart analysis is running. Try again later.',rate_limited:'Too many requests. Wait a moment and try again.',chart_data_invalid:'Both daily and weekly history need at least 20 valid candles.',stale_chart:'A newer candle is available. Generate a fresh analysis.',codex_timeout:'Analysis timed out. Try again.',worker_interrupted:'Worker interrupted. Try again.',chart_invalid_anchors:'AI returned invalid chart anchors. Generate again.',chart_invalid_signal:'AI returned invalid trade levels. Generate again.',chart_invalid_levels:'AI returned invalid key levels. Generate again.'};
-export default function ChartAiAnalysisPanel({symbol,timeframe,onPattern,onSignal,history,version,mode,onMode,visibleLevels,onToggleLevel,simulation=false,onSimulation}:Props){
+export default function ChartAiAnalysisPanel({symbol,timeframe,onPattern,onSignal,history,version,mode,onMode,visibleLevels,onToggleLevel,patternVisibility={},patternFilter={category:'all',status:'all'},onPatternFilter,onTogglePattern,simulation=false,onSimulation}:Props){
     const [busy,setBusy]=useState(false),[error,setError]=useState('');
+    const {category,status}=patternFilter;const [selectedPattern,setSelectedPattern]=useState('');
     const maxDate=lastCompletedDay(new Date()),[asOf,setAsOf]=useState(maxDate);
     const {data,loaded,active,load,update}=history,job=version??data.job,enabled=data.enabled;
-    async function submit(action:'generate'|'save-pattern'|'save-signal'){
+    async function submit(action:'generate'|'save-pattern'|'save-signal',patternId?:string){
         setBusy(true);setError('');
         try{
-            const response=await fetch('/api/chart-ai',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({symbol,timeframe,action:action==='generate'&&simulation?'generate-historical':action,...(action==='generate'?(simulation?{asOf}:{}):{jobId:job?.id})})});
+            const response=await fetch('/api/chart-ai',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({symbol,timeframe,action:action==='generate'&&simulation?'generate-historical':action,...(action==='generate'?(simulation?{asOf}:{}):{jobId:job?.id,...(patternId?{patternId}:{})})})});
             const data=await response.json();if(!response.ok)throw Error(data.error||'chart_request_failed');
-            if(action==='generate'){update(data,true);onMode('latest');}else if(action==='save-pattern'&&job){onPattern(data.pattern);update({...job,savedPattern:data.pattern},false);}else if(job){onSignal(data.signal);update({...job,savedSignal:data.signal},false);}
+            if(action==='generate'){update(data,true);onMode('latest');}else if(action==='save-pattern'&&job){onPattern(data.pattern);update(data.patternId?{...job,savedPatterns:{...job.savedPatterns,[data.patternId]:data.pattern}}:{...job,savedPattern:data.pattern},false);}else if(job){onSignal(data.signal);update({...job,savedSignal:data.signal},false);}
         }catch(e){setError(e instanceof Error?e.message:'chart_request_failed');}finally{setBusy(false);}
     }
     const result=job?.result,snapshot=job?.snapshot,s=result?.signal;
@@ -57,7 +59,21 @@ export default function ChartAiAnalysisPanel({symbol,timeframe,onPattern,onSigna
             })}</div>
             <div className="grid gap-2 md:grid-cols-2">
                 <div className="rounded border border-line p-3"><h3 className="font-semibold">K-line pattern / K线形态</h3>
-                    {result.pattern?<><div className="mt-1">{result.pattern.label}</div><p className="text-xs text-faint whitespace-pre-wrap">{result.pattern.note}</p>
+                    {result.schemaVersion===2?<div className="space-y-2 mt-2">
+                    {result.scanSummary&&<p className="text-xs text-faint">全扫描 {result.scanSummary.rawCount} · 唯一候选 {result.scanSummary.uniqueCount} · AI 入选 {result.scanSummary.selectedCount} · 已完成交易日截至 {result.scanSummary.closedThroughSession??result.scanSummary.closedThrough??'未知'}</p>}
+                    <div className="flex gap-2 flex-wrap text-xs"><label>分类 <select aria-label="形态分类" className="bg-frame p-1" value={category} onChange={e=>onPatternFilter?.({...patternFilter,category:e.target.value})}><option value="all">全部</option><option value="trend">趋势</option><option value="consolidation">整理</option><option value="reversal">反转</option><option value="volume">量价</option></select></label><label>状态 <select aria-label="形态状态" className="bg-frame p-1" value={status} onChange={e=>onPatternFilter?.({...patternFilter,status:e.target.value})}><option value="all">全部</option><option value="forming">形成中</option><option value="confirmed">已确认</option><option value="invalidated">已失效</option><option value="ambiguous">歧义</option><option value="expired">过期</option></select></label></div>
+                    {!result.patterns?.length&&<p className="text-faint">无已验证形态。</p>}
+                    {(result.patterns??[]).filter(p=>(category==='all'||category===p.category)&&(status==='all'||status===p.status)).map((p,i)=>{
+                        const key=job.id+':'+timeframe+':'+p.id,visible=patternVisibility[key]??i<3,selected=selectedPattern===p.id,labels={forming:'形成中',confirmed:'已确认',invalidated:'已失效',ambiguous:'歧义',expired:'过期'};
+                        return <div key={p.id} className="rounded border p-2" style={{borderColor:PATTERN_COLORS[p.category]??'#baa0ff',backgroundColor:(PATTERN_COLORS[p.category]??'#baa0ff')+'16'}}>
+                         <button className="w-full text-left font-medium" aria-expanded={selected} onClick={()=>{setSelectedPattern(selected?'':p.id);if(!visible)onTogglePattern?.(key,true);}}>{p.rank}. {p.label} · {labels[p.status]} · {p.direction==='bullish'?'偏多':p.direction==='bearish'?'偏空':'中性'}</button>
+                         <label className="text-xs flex gap-1"><input type="checkbox" checked={visible} onChange={e=>onTogglePattern?.(key,e.target.checked)}/>显示色块</label>
+                         {selected&&<div className="text-xs space-y-1 mt-1"><p>{p.startTime} – {p.endTime} · 已知 {p.knownAt} · {p.source==='agent_discovery'?'AI自主发现':'扫描器候选'}</p><p>{p.note}</p><p>确认：{p.trigger.op==='close_above'?'收盘高于':'收盘低于'} {p.trigger.price.toFixed(2)}（{p.trigger.confirmBars}根）</p><p>失效：{p.invalidation.op==='close_above'?'收盘高于':'收盘低于'} {p.invalidation.price.toFixed(2)}</p><p>量能：{p.volumeAssessment==='confirmed'?'支持':p.volumeAssessment==='weak'?'证据较弱':'不可用'}</p><p>证据：{p.evidence.join('；')}</p><p>反证：{p.counterEvidence.join('；')}</p><p>锚点：{p.anchors.map(a=>a.time+' @ '+a.price.toFixed(2)).join(' / ')}</p>
+                         {job.mode!=='historical'&&<button className="btn btn-ghost" disabled={busy||!!job.savedPatterns?.[p.id]} onClick={()=>void submit('save-pattern',p.id)}>{job.savedPatterns?.[p.id]?'Saved ✓':'确认保存此形态'}</button>}</div>}
+                        </div>;
+                    })}
+                    {!!result.hypotheses?.length&&<details className="text-xs text-amber-400"><summary>未验证探索 ({result.hypotheses.length}) · 不用于信号</summary>{result.hypotheses.map((h,i)=><div key={i}><strong>{h.label}</strong> {h.note} · {h.reason}</div>)}</details>}
+                    </div>:result.pattern?<><div className="mt-1">{result.pattern.label} <small>旧版（未通过 V2 形态校验）</small></div><p className="text-xs text-faint whitespace-pre-wrap">{result.pattern.note}</p>
                         <ul className="mt-1 text-xs">{result.pattern.drawings.map((d,i)=><li key={i}>{d.type==='trend_line'?`${d.start.time} @ ${d.start.price} → ${d.end.time} @ ${d.end.price}`:d.type==='price_zone'?`${d.startTime} – ${d.endTime} · ${d.low} – ${d.high}`:`${d.startTime} – ${d.endTime}`}</li>)}</ul>
                         {job.mode!=='historical'&&<button className="btn btn-ghost mt-2" disabled={busy||!!job.savedPattern} onClick={()=>void submit('save-pattern')}>{job.savedPattern?'Saved ✓':'Confirm & save pattern'}</button>}</>:<p className="text-faint">No defensible pattern found.</p>}
                 </div>

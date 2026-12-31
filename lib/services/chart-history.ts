@@ -32,6 +32,7 @@ export type ChartHistory<T extends ChartTime = ChartTime> = {
     currency?: string;
     timeZone?: string;
     corporateActions?: ChartCorporateAction[];
+    calendarId?: 'US_REGULAR';
 };
 
 /** Candles strictly before the cursor, plus a full replacement for a truncated boundary candle when available. */
@@ -121,15 +122,17 @@ async function loadDailyHistory(ticker: string, longHistory = false): Promise<Ch
         // Do not render a single last-price observation as a historical index chart.
         if (history.length < (getMarketIndex(ticker) ? 2 : 1)) return null;
         const corporateActions = normalizeYahooCorporateActions(json).filter(event => event.date >= history[0].time && event.date <= history.at(-1)!.time);
-        return { bars: history, source: 'Yahoo Finance', currency: yahooChartCurrency(json), ...(corporateActions.length ? { corporateActions } : {}) };
+        const meta=(json as {chart?:{result?:{meta?:{currency?:string;instrumentType?:string;exchangeTimezoneName?:string;dataGranularity?:string}}[]}})?.chart?.result?.[0]?.meta;
+        const us=meta?.currency==='USD'&&['EQUITY','ETF'].includes(meta.instrumentType??'')&&meta.exchangeTimezoneName==='America/New_York'&&meta.dataGranularity==='1d';
+        return { bars: history, source: 'Yahoo Finance', currency: yahooChartCurrency(json), ...(corporateActions.length ? { corporateActions } : {}),...(longHistory&&us?{calendarId:'US_REGULAR' as const}:{}),...(longHistory?{corporateActions}: {}) };
     } catch {
         return null;
     }
 }
 
-export async function getChartHistory(symbol: string): Promise<ChartHistory<string> | null> {
+export async function getChartHistory(symbol: string, longHistory=false): Promise<ChartHistory<string> | null> {
     const ticker = normalizeSymbol(symbol);
-    return ticker ? loadDailyHistory(ticker) : null;
+    return ticker ? loadDailyHistory(ticker,longHistory) : null;
 }
 
 
@@ -137,17 +140,17 @@ export async function getChartHistory(symbol: string): Promise<ChartHistory<stri
 // equity/ETF daily series and bound the provider query to the cutoff. Unlike the
 // live chart, this uses up to 130 weeks of lookback. The model never sees provider
 // metadata, future events, or any candle beyond the requested session.
-export async function getHistoricalUsChartHistory(symbol:string,asOf:string):Promise<ChartHistory<string>|null>{
+export async function getHistoricalUsChartHistory(symbol:string,asOf:string,longHistory=false):Promise<ChartHistory<string>|null>{
     const ticker=symbolSchema.parse(symbol),cutoff=normalizeChartDate(asOf);
     if(!cutoff)throw Error('chart_invalid_date');
     const end=Date.parse(cutoff);
     const data=await fetchYahoo(ticker,'1d',{
-        period1:Math.floor((end-365*DAY_MS)/1000),period2:Math.floor((end+DAY_MS)/1000)
+        period1:Math.floor((end-(longHistory?5*365:365)*DAY_MS)/1000),period2:Math.floor((end+DAY_MS)/1000)
     },HISTORY_TTL);
     const meta=(data as {chart?:{result?:{meta?:{symbol?:string;currency?:string;instrumentType?:string;exchangeTimezoneName?:string;dataGranularity?:string}}[]}}|null)?.chart?.result?.[0]?.meta;
     if(meta?.symbol?.toUpperCase()!==ticker||meta.currency!=='USD'||!['EQUITY','ETF'].includes(meta.instrumentType??'')||meta.exchangeTimezoneName!=='America/New_York'||meta.dataGranularity!=='1d')return null;
-    const bars=yahooChartBars(data,366).filter(bar=>bar.time<=cutoff);
-    return bars.length?{bars,source:'Yahoo Finance',currency:'USD',timeZone:'America/New_York'}:null;
+    const bars=yahooChartBars(data,longHistory?5*366:366).filter(bar=>bar.time<=cutoff);
+    return bars.length?{bars,source:'Yahoo Finance',currency:'USD',timeZone:'America/New_York',calendarId:'US_REGULAR',corporateActions:normalizeYahooCorporateActions(data).filter(e=>e.date<=cutoff)}:null;
 }
 
 async function loadIntradayHistory(ticker: string, interval: IntradayChartInterval): Promise<ChartHistory<number> | null> {

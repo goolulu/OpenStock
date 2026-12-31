@@ -19,7 +19,7 @@ function freezeChartPair(r:ChartRow):Source[]{
     const companion=r.companionSnapshot&&r.companionResult?freezeChart({...r,id:r.id+':'+r.companionSnapshot.timeframe,timeframe:r.companionSnapshot.timeframe,snapshot:r.companionSnapshot,result:r.companionResult,companionSnapshot:r.snapshot,companionResult:r.result}):null;
     return [primary,companion].filter(valid);
 }
-export async function charts(db:Db,owner:string,compact=false):Promise<Source[]>{return (await db.collection<ChartRow>('chart_ai_jobs').find({owner,status:'succeeded',finishedAt:{$exists:true}},compact?{projection:{'snapshot.bars':0,'result.pattern.drawings':0,'result.keyLevels':0,'companionSnapshot.bars':0,'companionResult.pattern.drawings':0,'companionResult.keyLevels':0}}:{}).sort({finishedAt:-1}).limit(200).toArray()).flatMap(freezeChartPair);}
+export async function charts(db:Db,owner:string,compact=false):Promise<Source[]>{return (await db.collection<ChartRow>('chart_ai_jobs').find({owner,status:'succeeded',finishedAt:{$exists:true}},compact?{projection:{'snapshot.bars':0,'snapshot.v2.warmupBars':0,'snapshot.v2.knownSessions':0,scanLedgers:0,periodResults:0,'result.patterns':0,'result.pattern.drawings':0,'result.keyLevels':0,'companionSnapshot.bars':0,'companionSnapshot.v2.warmupBars':0,'companionSnapshot.v2.knownSessions':0,'companionResult.patterns':0,'companionResult.pattern.drawings':0,'companionResult.keyLevels':0}}:{}).sort({finishedAt:-1}).limit(200).toArray()).flatMap(freezeChartPair);}
 export async function chartSource(db:Db,owner:string,id:string){const parts=id.split(':');if(parts[0]!=='chart'||!z.uuid().safeParse(parts[1]).success||parts.length>3)return;const row=await db.collection<ChartRow>('chart_ai_jobs').findOne({owner,id:parts[1],status:'succeeded'});return row?freezeChartPair(row).find(s=>s.id===id):undefined;}
 // Only new explicit modes get 5/20/60 trading-session validations. Existing
 // chart archive replay remains available; it is not silently labelled prospective.
@@ -29,7 +29,7 @@ const rows=await db.collection<ChartRow>('chart_ai_jobs').aggregate<ChartRow>([
  {$sort:{finishedAt:1,id:1}},
  {$lookup:{from:'backtest_validations',let:{root:{$concat:['chart:', '$id']},companion:{$concat:['chart:', '$id', ':', {$ifNull:['$companionSnapshot.timeframe','none']}]}},pipeline:[{$match:{$expr:{$and:[{$eq:['$owner',owner]},{$or:[{$eq:['$sourceId','$$root']},{$eq:['$sourceId','$$companion']}] }]}}},{$project:{_id:1}}],as:'registered'}},
  {$match:{$expr:{$lt:[{$size:'$registered'},{$cond:[{$and:[{$ne:[{$ifNull:['$companionSnapshot',null]},null]},{$ne:[{$ifNull:['$companionResult',null]},null]}]},2,1]}]}}},
- {$unset:'registered'},{$limit:100}
+ {$unset:['registered','scanLedgers','periodResults']},{$limit:100}
 ]).toArray();
 return rows.flatMap(r=>freezeChartPair(r).map(source=>({source,decisionId:['chart',source.chartMode,source.symbol,source.asOf,source.timeframe].join(':'),revision:0})));
 }

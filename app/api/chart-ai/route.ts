@@ -8,10 +8,11 @@ import {getCandles,getJointChartCandles,getJointChartCandlesAsOf,validateChartAn
 import {saveChartPattern} from '@/lib/services/chart-patterns';
 import {saveTradeSignal} from '@/lib/services/trade-signals';
 import {TOOL_SCHEMAS} from '@/lib/mcp/contracts';
-import {chartAiSelection,chartAiRequest,checkedSnapshot,checkedChartAi,companionTimeframe,chartAiPatternInput,chartAiSignalInput} from '@/lib/chart-ai';
+import {chartAiSelection,chartAiRequest,checkedChartAi,companionTimeframe,chartAiPatternInput,chartAiSignalInput} from '@/lib/chart-ai';
 import {ChartAiError,createChartAiJobs} from '@/lib/services/chart-ai-jobs';
 import {DomainError} from '@/lib/services/errors';
 import {nyDate,symbolSchema} from '@/lib/backtest';
+import {jointV2Snapshots} from '@/lib/chart-ai-v2-snapshot';
 import {expectedSession} from '@/lib/backtest-calendar';
 export const runtime='nodejs';export const dynamic='force-dynamic';
 const json=(data:unknown,status=200)=>NextResponse.json(data,{status,headers:{'Cache-Control':'private, no-store','Vary':'Cookie'}});
@@ -51,22 +52,24 @@ export async function POST(r:NextRequest){
             if(asOf&&(!symbolSchema.safeParse(symbol).success||asOf>=nyDate(new Date())||!expectedSession(asOf)))throw new ChartAiError('chart_invalid_date');
             const latest=historical?await svc.latest(owner,s,'historical'):await svc.latest(owner,s);if(latest&&(latest.status==='queued'||latest.status==='running')&&((historical&&latest.asOf===asOf)||(!historical&&!latest.mode)))return json(latest,202);
             // Codex subscription controls model quota; only the short request limiter and active-job lock remain.
-            const data=asOf?await getJointChartCandlesAsOf(symbol,120,asOf).catch(()=>{throw new ChartAiError('chart_historical_data_unavailable');}):await getJointChartCandles(symbol,120);
+            const data=asOf?await getJointChartCandlesAsOf(symbol,1830,asOf).catch(()=>{throw new ChartAiError('chart_historical_data_unavailable');}):await getJointChartCandles(symbol,1830);
             let snapshot,companion;
             const other=companionTimeframe(timeframe),now=new Date();
             try{
-                const main=timeframe==='1d'?data.daily:data.weekly,secondary=other==='1d'?data.daily:data.weekly;
-                snapshot=checkedSnapshot(s,main.source,main.currency,main.bars,now);
-                companion=checkedSnapshot({symbol,timeframe:other},secondary.source,secondary.currency,secondary.bars,now);
+                const v2=jointV2Snapshots(symbol,data.daily,data.weekly,now,asOf);snapshot=timeframe==='1d'?v2.daily:v2.weekly;companion=other==='1d'?v2.daily:v2.weekly;
             }catch{throw new ChartAiError('chart_data_invalid');}
             return json(asOf?await svc.start(owner,snapshot,companion,{mode:'historical',asOf}):await svc.start(owner,snapshot,companion),202);
         }
         const id=parsed.data.jobId,job=await svc.read(owner,id,s);if(job.mode==='historical')throw new ChartAiError('historical_publish_forbidden',409);const result=checkedChartAi(job.snapshot,job.result),saveId=job.isCompanion?id+'-'+timeframe:id;
         if(action==='save-pattern'){
-            if(job.savedPattern)return json({pattern:job.savedPattern});
-            const proposed=chartAiPatternInput(job.snapshot,result,saveId);if(!proposed)throw new ChartAiError('no_pattern');
-            const {pattern}=await saveChartPattern(owner,TOOL_SCHEMAS.save_chart_pattern.parse(proposed),()=>validateChartAnchors(proposed));
-            await svc.saved(owner,id,{savedPattern:pattern},job.isCompanion);return json({pattern});
+            const requested=parsed.data.action==='save-pattern'?parsed.data.patternId:undefined;
+            const patternId=result.schemaVersion===2?(requested??result.patterns?.[0]?.id):undefined;
+            if(requested&&!patternId)throw new ChartAiError('no_pattern');
+            if(patternId&&job.savedPatterns?.[patternId])return json({pattern:job.savedPatterns[patternId],patternId});
+            if(!patternId&&job.savedPattern)return json({pattern:job.savedPattern});
+            const proposed=chartAiPatternInput(job.snapshot,result,saveId+(patternId?'-'+patternId:''),patternId);if(!proposed)throw new ChartAiError('no_pattern');
+            const {pattern}=await saveChartPattern(owner,TOOL_SCHEMAS.save_chart_pattern.parse(proposed),()=>patternId?validateChartAnchors(proposed,true,job.snapshot.source):validateChartAnchors(proposed));
+            await svc.saved(owner,id,{savedPattern:pattern},job.isCompanion,patternId);return json({pattern,...(patternId?{patternId}:{})});
         }
         if(job.savedSignal)return json({signal:job.savedSignal});
         const proposed=chartAiSignalInput(job.snapshot,result,saveId);if(!proposed)throw new ChartAiError('no_signal');

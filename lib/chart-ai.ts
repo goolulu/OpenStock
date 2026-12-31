@@ -2,13 +2,15 @@ import {z} from 'zod';
 import {normalizeSymbol} from '@/lib/watchlist-lists';
 import {chartPatternFields,chartPatternTimeframes,type ChartPatternInput,type ChartPattern} from '@/lib/chart-patterns';
 import type {ChartBar} from '@/lib/chart-bars';
+import type {MarketSnapshotV2,PatternReport,Hypothesis} from './chart-pattern-v2';
 import type {TradeSignal} from '@/lib/services/trade-signals';
 
 export const chartAiSelection=z.strictObject({symbol:z.string().max(64).transform((value,ctx)=>{const symbol=normalizeSymbol(value);if(symbol)return symbol;ctx.addIssue({code:'custom',message:'Invalid symbol'});return z.NEVER;}),timeframe:z.enum(chartPatternTimeframes)});
 export const chartAiRequest=z.discriminatedUnion('action',[
     chartAiSelection.extend({action:z.literal('generate')}),
     chartAiSelection.extend({action:z.literal('generate-historical'),asOf:z.iso.date()}),
-    chartAiSelection.extend({action:z.enum(['save-pattern','save-signal']),jobId:z.uuid()})
+    chartAiSelection.extend({action:z.literal('save-pattern'),jobId:z.uuid(),patternId:z.string().regex(/^[a-f0-9]{40}$/).optional()}),
+    chartAiSelection.extend({action:z.literal('save-signal'),jobId:z.uuid()})
 ]);
 const level=z.number().finite().positive().nullable();
 // The model's strict JSON schema supports anyOf but not discriminated-union
@@ -36,24 +38,25 @@ export const chartAiMultiGeneratedResult=z.strictObject({
     weekly:chartAiGeneratedResult
 });
 export type ChartAiMultiResult=z.infer<typeof chartAiMultiGeneratedResult>;
-export type ChartAiResult=z.infer<typeof chartAiResult>;
+export type ChartAiResult=z.infer<typeof chartAiResult>&{schemaVersion?:2;patterns?:PatternReport[];hypotheses?:Hypothesis[];supportingPatternIds?:string[];opposingPatternIds?:string[];scanSummary?:{scanRunId?:string;dataSnapshotHash?:string;rawCount:number;uniqueCount:number;deduplicatedCount:number;rejectedCount:number;selectedCount:number;closedThrough:string|null;closedThroughSession?:string|null;priceBasis?:string;warnings:string[]}};
 export type ChartAiKeyLevel=z.infer<typeof keyLevel>;
 export type ChartAiVersionMode='latest'|'history'|'specified';
 export type ChartAiRunMetadata={mode?:'historical'|'scheduled';asOf?:string;scheduleId?:string};
 export type ChartAiRunOptions={mode:'historical';asOf:string}|{mode:'scheduled';asOf:string;scheduleId:string};
 export type ChartAiHistory={enabled:boolean;job:ChartAiView|null;versions:ChartAiView[];nextCursor:string|null};
 export type ChartAiSelection=z.infer<typeof chartAiSelection>;
-export type ChartAiSnapshot=ChartAiSelection&{bars:ChartBar<string>[];source:string;currency:string|null;capturedAt:string};
+export type ChartAiSnapshot=ChartAiSelection&{bars:ChartBar<string>[];source:string;currency:string|null;capturedAt:string;v2?:MarketSnapshotV2};
 export type ChartAiSnapshotInfo={first:string;last:string;count:number;source:string;currency:string|null;capturedAt:string};
 export type ChartAiComparison={timeframe:ChartAiSelection['timeframe'];snapshot:ChartAiSnapshotInfo;summary?:string;validationWarnings?:string[]};
-export type ChartAiView=ChartAiSelection&ChartAiRunMetadata&{id:string;createdAt:string;finishedAt?:string;status:'queued'|'running'|'succeeded'|'failed';snapshot:ChartAiSnapshotInfo;comparison?:ChartAiComparison;combinedSummary?:string;validationWarnings?:string[];result?:ChartAiResult;model?:string;error?:string;savedPattern?:ChartPattern;savedSignal?:TradeSignal};
-export function checkedSnapshot(selection:ChartAiSelection,source:string,currency:string|null,bars:ChartBar<string>[],now=new Date()):ChartAiSnapshot {
+export type ChartAiView=ChartAiSelection&ChartAiRunMetadata&{id:string;createdAt:string;finishedAt?:string;status:'queued'|'running'|'succeeded'|'failed';snapshot:ChartAiSnapshotInfo;comparison?:ChartAiComparison;combinedSummary?:string;validationWarnings?:string[];result?:ChartAiResult;model?:string;error?:string;savedPattern?:ChartPattern;savedPatterns?:Record<string,ChartPattern>;savedSignal?:TradeSignal};
+export function checkedSnapshot(selection:ChartAiSelection,source:string,currency:string|null,bars:ChartBar<string>[],now=new Date(),v2?:Omit<MarketSnapshotV2,'warmupBars'|'observedCount'>):ChartAiSnapshot {
     const valid=bars.every(b=>z.iso.date().safeParse(b.time).success&&b.time<=now.toISOString().slice(0,10)&&[b.open,b.high,b.low,b.close].every(n=>Number.isFinite(n)&&n>0)&&b.low<=Math.min(b.open,b.close)&&b.high>=Math.max(b.open,b.close)&&(b.volume===undefined||(Number.isFinite(b.volume)&&b.volume>=0)));
     if(!valid||new Set(bars.map(b=>b.time)).size!==bars.length||bars.length<20||!source||source.length>100||currency!==null&&!/^[A-Z]{3}$/.test(currency))throw Error('chart_data_invalid');
-    return {...selection,source,currency,bars:[...bars].sort((a,b)=>a.time.localeCompare(b.time)).slice(-120),capturedAt:now.toISOString()};
+    const ordered=[...bars].sort((a,b)=>a.time.localeCompare(b.time));const count=v2?(selection.timeframe==='1d'?250:156):120;
+    return {...selection,source,currency,bars:ordered.slice(-count),capturedAt:now.toISOString(),...(v2?{v2:{...v2,observedCount:Math.min(count,ordered.length),warmupBars:ordered.slice(0,-count).slice(-500)}}:{})};
 }
 export function checkedChartAi(snapshot:ChartAiSnapshot,data:unknown):ChartAiResult {
-    const result=chartAiResult.parse(data);if(result.pattern)chartPatternFields.drawings.parse(result.pattern.drawings);const bars=new Map(snapshot.bars.map(b=>[b.time,b])),min=Math.min(...snapshot.bars.map(b=>b.low)),max=Math.max(...snapshot.bars.map(b=>b.high));
+    const raw=data as ChartAiResult;const result=chartAiResult.parse(raw?.schemaVersion===2?{summary:raw.summary,pattern:raw.pattern,signal:raw.signal,keyLevels:raw.keyLevels}:data);if(result.pattern)chartPatternFields.drawings.parse(result.pattern.drawings);const bars=new Map(snapshot.bars.map(b=>[b.time,b])),min=Math.min(...snapshot.bars.map(b=>b.low)),max=Math.max(...snapshot.bars.map(b=>b.high));
     for(const d of result.pattern?.drawings??[]){
         if(d.type==='trend_line'){
             for(const p of [d.start,d.end]){const b=bars.get(p.time);if(!snapshot.currency||!b||p.price<b.low||p.price>b.high)throw Error('chart_invalid_anchors');}
@@ -69,7 +72,7 @@ export function checkedChartAi(snapshot:ChartAiSnapshot,data:unknown):ChartAiRes
         const {direction,entryPrice:e,stopLoss:l,takeProfit:t}=s;
         if((!snapshot.currency||direction==='HOLD')&&[e,l,t].some(x=>x!==null)||e===null&&(l!==null||t!==null)||e!==null&&(direction==='BUY'&&(l!==null&&l>=e||t!==null&&t<=e)||direction==='SELL'&&(l!==null&&l<=e||t!==null&&t>=e)))throw Error('chart_invalid_signal');
     }
-    return result;
+    return raw?.schemaVersion===2?{...raw,...result}:result;
 }
 export function chartAiPrompt(snapshot:ChartAiSnapshot){
     const closes=snapshot.bars.map(b=>b.close),sma=(n:number)=>closes.length<n?null:closes.slice(-n).reduce((a,b)=>a+b,0)/n;
@@ -108,8 +111,9 @@ export function checkedChartAiJoint(a:ChartAiSnapshot,b:ChartAiSnapshot,data:unk
     const primary=validatedPeriod(a,a.timeframe==='1d'?v.daily:v.weekly),companion=validatedPeriod(b,b.timeframe==='1d'?v.daily:v.weekly);
     return {result:primary.result,companionResult:companion.result,combinedSummary:v.combinedSummary,validationWarnings:primary.warnings,companionValidationWarnings:companion.warnings};
 }
-export function chartAiPatternInput(snapshot:ChartAiSnapshot,result:ChartAiResult,id:string):ChartPatternInput|null{
-    return result.pattern?{...result.pattern,symbol:snapshot.symbol,timeframe:snapshot.timeframe,currency:snapshot.currency??undefined,idempotencyKey:'chart-ai-pattern-'+id}:null;
+export function chartAiPatternInput(snapshot:ChartAiSnapshot,result:ChartAiResult,id:string,patternId?:string):ChartPatternInput|null{
+    const p=patternId?result.patterns?.find(x=>x.id===patternId):result.pattern;
+    return p?{label:p.label,note:p.note,drawings:p.drawings,symbol:snapshot.symbol,timeframe:snapshot.timeframe,currency:snapshot.currency??undefined,idempotencyKey:'chart-ai-pattern-'+id}:null;
 }
 export function chartAiSignalInput(snapshot:ChartAiSnapshot,result:ChartAiResult,id:string){
     const s=result.signal;if(!s)return null;

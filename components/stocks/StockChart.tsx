@@ -235,6 +235,8 @@ export default function StockChart({ symbol, tvSymbol, scriptUrl, history, signa
     const aiVersion=aiMode==='specified'?aiHistory.data.versions.find(v=>v.id===versionChoice.id)??aiHistory.data.versions[0]:aiHistory.data.versions[0];
     const [showAiLevels,setShowAiLevels]=useState(true);
     const [hiddenAiLevels,setHiddenAiLevels]=useState<string[]>([]);
+    const [aiPatternVisibility,setAiPatternVisibility]=useState<Record<string,boolean>>({});
+    const [aiPatternFilter,setAiPatternFilter]=useState({category:'all',status:'all'});
     const [aiOpacity,setAiOpacity]=useState(17);
     const changeAiMode=(mode:ChartAiVersionMode,id?:string)=>setVersionChoice({key:aiKey,mode,id:id??aiVersion?.id??''});
     const changeSimulation=(enabled:boolean)=>setSimulationChoice({symbol,enabled});
@@ -465,7 +467,7 @@ export default function StockChart({ symbol, tvSymbol, scriptUrl, history, signa
         } else if (dailyStatus !== ChartHistoryStatus.Loading) setLocateNotice('This fill has no matching candle in available history.');
     }, [focusTrade, daily, interval, dailyStatus, loadOlderDaily]);
 
-    const aiSegments=useMemo(()=>buildAiOverlaySegments(aiHistory.data.versions,aiMode,aiVersion?.id??'',bars??[],chartCurrency,simulation).map(seg=>({...seg,levels:seg.levels.filter((_,i)=>!hiddenAiLevels.includes(seg.version.id+':'+seg.version.timeframe+':'+i))})),[aiHistory.data.versions,aiMode,aiVersion?.id,bars,chartCurrency,hiddenAiLevels,simulation]);
+    const aiSegments=useMemo(()=>buildAiOverlaySegments(aiHistory.data.versions,aiMode,aiVersion?.id??'',bars??[],chartCurrency,simulation,aiPatternVisibility,aiPatternFilter).map(seg=>({...seg,levels:seg.levels.filter((_,i)=>!hiddenAiLevels.includes(seg.version.id+':'+seg.version.timeframe+':'+i))})),[aiHistory.data.versions,aiMode,aiVersion?.id,bars,chartCurrency,hiddenAiLevels,simulation,aiPatternVisibility,aiPatternFilter]);
     const currencyMatches = !!chartCurrency && selectedPattern?.currency === chartCurrency;
     const matchingDrawings = useMemo(() => {
         if (!selectedPattern || !bars) return [];
@@ -475,7 +477,7 @@ export default function StockChart({ symbol, tvSymbol, scriptUrl, history, signa
             : times.has(drawing.startTime) && times.has(drawing.endTime));
     }, [bars, selectedPattern]);
     const patternDrawing = useMemo(() => {
-        if (!selectedPattern || !showPatterns || aiSegments.some(s=>s.version.savedPattern?.id===selectedPattern.id)) return undefined;
+        if (!selectedPattern || !showPatterns || aiSegments.some(s=>s.version.savedPattern?.id===selectedPattern.id||(s.patternGroups??[]).some(g=>s.version.savedPatterns?.[g.id]?.id===selectedPattern.id))) return undefined;
         const drawings = matchingDrawings.filter(({ type }) => type === 'candle_range' || currencyMatches);
         return drawings.length ? { id: selectedPattern.id, drawings, label:selectedPattern.label } : undefined;
     }, [selectedPattern, showPatterns, matchingDrawings, currencyMatches, aiSegments]);
@@ -822,7 +824,7 @@ export default function StockChart({ symbol, tvSymbol, scriptUrl, history, signa
                             </button>}
                         </div>
                     </div>
-                    {aiOpen&&bars&&(interval==='1d'||interval==='1w')&&<ChartAiAnalysisPanel key={aiKey} simulation={simulation} onSimulation={changeSimulation} symbol={symbol} timeframe={interval} history={aiHistory} version={aiVersion??null} mode={aiMode} onMode={changeAiMode} visibleLevels={hiddenAiLevels} onToggleLevel={key=>setHiddenAiLevels(prev=>prev.includes(key)?prev.filter(k=>k!==key):[...prev,key])}
+                    {aiOpen&&bars&&(interval==='1d'||interval==='1w')&&<ChartAiAnalysisPanel key={aiKey} simulation={simulation} onSimulation={changeSimulation} symbol={symbol} timeframe={interval} history={aiHistory} version={aiVersion??null} mode={aiMode} onMode={changeAiMode} patternFilter={aiPatternFilter} onPatternFilter={setAiPatternFilter} patternVisibility={aiPatternVisibility} onTogglePattern={(key,visible)=>setAiPatternVisibility(prev=>({...prev,[key]:visible}))} visibleLevels={hiddenAiLevels} onToggleLevel={key=>setHiddenAiLevels(prev=>prev.includes(key)?prev.filter(k=>k!==key):[...prev,key])}
                         onPattern={p=>{setSavedAiPatterns(prev=>[p,...prev.filter(x=>x.id!==p.id)]);setPatternId(p.id);setPatternVisibility(true);}}
                         onSignal={p=>{setSavedAiSignals(prev=>[p,...prev.filter(x=>x.id!==p.id)]);setShowSignals(true);setSelected(p.id);}}/>}
                     {comparisonOpen && <ChartCompare symbol={symbol} value={comparisonSymbol} container={fullscreen ? frame.current : undefined}

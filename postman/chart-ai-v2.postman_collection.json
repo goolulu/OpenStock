@@ -1,0 +1,279 @@
+{
+  "info": {
+    "name": "OpenStock chart AI V2 \u2014 isolated test fixture only",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json",
+    "description": "Use authenticated local synthetic account; run requests stepwise, polling after worker completion. Do not run generation against production; no credentials stored. Fixture assertions, not a real Codex run."
+  },
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "http://127.0.0.1:3000"
+    },
+    {
+      "key": "symbol",
+      "value": "V"
+    },
+    {
+      "key": "jobId",
+      "value": ""
+    },
+    {
+      "key": "patternId",
+      "value": ""
+    },
+    {
+      "key": "historicalJobId",
+      "value": ""
+    },
+    {
+      "key": "asOf",
+      "value": "2026-06-01"
+    }
+  ],
+  "item": [
+    {
+      "name": "Generate V2 joint job (isolated fixture only)",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "Origin",
+            "value": "{{baseUrl}}"
+          }
+        ],
+        "url": "{{baseUrl}}/api/chart-ai",
+        "body": {
+          "mode": "raw",
+          "raw": "{\"symbol\": \"{{symbol}}\", \"timeframe\": \"1d\", \"action\": \"generate\"}"
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('queued',()=>{pm.response.to.have.status(202);pm.collectionVariables.set('jobId',pm.response.json().id);});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Read V2 finished daily history; rerun after worker finishes",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "Origin",
+            "value": "{{baseUrl}}"
+          }
+        ],
+        "url": "{{baseUrl}}/api/chart-ai?symbol={{symbol}}&timeframe=1d&history=1"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('verified V2 result',()=>{pm.response.to.have.status(200);const j=pm.response.json().job;pm.expect(j.status).to.eql('succeeded');pm.expect(j.result.schemaVersion).to.eql(2);pm.expect(j.result.patterns.length).to.be.at.most(6);pm.expect(j.scanLedgers).to.eql(undefined);if(j.result.patterns.length>1)pm.collectionVariables.set('patternId',j.result.patterns[1].id);});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Read weekly same analysis",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "Origin",
+            "value": "{{baseUrl}}"
+          }
+        ],
+        "url": "{{baseUrl}}/api/chart-ai?symbol={{symbol}}&timeframe=1w"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('joint projection',()=>{pm.response.to.have.status(200);pm.expect(pm.response.json().job.id).to.eql(pm.collectionVariables.get('jobId'));});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Confirm one verified pattern (fixture only; requires patternId)",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "Origin",
+            "value": "{{baseUrl}}"
+          }
+        ],
+        "url": "{{baseUrl}}/api/chart-ai",
+        "body": {
+          "mode": "raw",
+          "raw": "{\"symbol\": \"{{symbol}}\", \"timeframe\": \"1d\", \"action\": \"save-pattern\", \"jobId\": \"{{jobId}}\", \"patternId\": \"{{patternId}}\"}"
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('selective save',()=>{pm.response.to.have.status(200);pm.expect(pm.response.json().patternId).to.eql(pm.collectionVariables.get('patternId'));});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Reject nonexistent pattern ID",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "Origin",
+            "value": "{{baseUrl}}"
+          }
+        ],
+        "url": "{{baseUrl}}/api/chart-ai",
+        "body": {
+          "mode": "raw",
+          "raw": "{\"symbol\": \"{{symbol}}\", \"timeframe\": \"1d\", \"action\": \"save-pattern\", \"jobId\": \"{{jobId}}\", \"patternId\": \"0000000000000000000000000000000000000000\"}"
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('unknown rejected',()=>pm.response.to.have.status(400));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Historical generate (fixture only)",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "Origin",
+            "value": "{{baseUrl}}"
+          }
+        ],
+        "url": "{{baseUrl}}/api/chart-ai",
+        "body": {
+          "mode": "raw",
+          "raw": "{\"symbol\": \"{{symbol}}\", \"timeframe\": \"1d\", \"action\": \"generate-historical\", \"asOf\": \"{{asOf}}\"}"
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('historical queued',()=>{pm.response.to.have.status(202);pm.collectionVariables.set('historicalJobId',pm.response.json().id);});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Historical read after worker finishes",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "Origin",
+            "value": "{{baseUrl}}"
+          }
+        ],
+        "url": "{{baseUrl}}/api/chart-ai?symbol={{symbol}}&timeframe=1d&mode=historical"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('historical kept distinct',()=>{pm.response.to.have.status(200);const j=pm.response.json().job;pm.expect(j.id).to.eql(pm.collectionVariables.get('historicalJobId'));pm.expect(j.snapshot.last).to.eql(pm.collectionVariables.get('asOf'));});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Historical publication prohibited",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "Origin",
+            "value": "{{baseUrl}}"
+          }
+        ],
+        "url": "{{baseUrl}}/api/chart-ai",
+        "body": {
+          "mode": "raw",
+          "raw": "{\"symbol\": \"{{symbol}}\", \"timeframe\": \"1d\", \"action\": \"save-pattern\", \"jobId\": \"{{historicalJobId}}\"}"
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('no future publication',()=>pm.response.to.have.status(409));"
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}

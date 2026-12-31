@@ -34,7 +34,7 @@ describe('chart AI web entry',()=>{
  });
  it('generate persists real snapshot; each save is explicit and uses stored result',async()=>{
     expect((await POST(request({...selection,action:'generate'}))).status).toBe(202);
-    expect(mocks.getJoint).toHaveBeenCalledWith('V',120);expect(mocks.start).toHaveBeenCalledWith('owner',expect.objectContaining({bars,source:'FMP',timeframe:'1d'}),expect.objectContaining({bars,source:'FMP',timeframe:'1w'}));
+    expect(mocks.getJoint).toHaveBeenCalledWith('V',1830);expect(mocks.start).toHaveBeenCalledWith('owner',expect.objectContaining({bars,source:'FMP',timeframe:'1d'}),expect.objectContaining({bars,source:'FMP',timeframe:'1w'}));
     expect(mocks.signal).not.toHaveBeenCalled();expect(mocks.pattern).not.toHaveBeenCalled();
     expect((await POST(request({...selection,jobId:id,action:'save-pattern'}))).status).toBe(200);
     expect(mocks.pattern).toHaveBeenCalledWith('owner',expect.objectContaining({idempotencyKey:'chart-ai-pattern-'+id,drawings:result.pattern.drawings}),expect.any(Function));
@@ -83,7 +83,7 @@ describe('chart AI web entry',()=>{
     const cut={...data,bars:bars.filter(b=>b.time<=asOf)};
     mocks.getAsOf.mockResolvedValueOnce({daily:cut,weekly:cut});
     expect((await POST(request({...selection,action:'generate-historical',asOf}))).status).toBe(202);
-    expect(mocks.getAsOf).toHaveBeenCalledWith('V',120,asOf);
+    expect(mocks.getAsOf).toHaveBeenCalledWith('V',1830,asOf);
     expect(mocks.getJoint).not.toHaveBeenCalled();
     expect(mocks.start).toHaveBeenCalledWith('owner',expect.objectContaining({bars:cut.bars}),expect.objectContaining({timeframe:'1w'}),{mode:'historical',asOf});
     expect((await POST(request({...selection,action:'generate-historical',asOf:'2099-01-01'}))).status).toBe(400);
@@ -99,4 +99,22 @@ describe('chart AI web entry',()=>{
     }
     expect(mocks.signal).not.toHaveBeenCalled();expect(mocks.pattern).not.toHaveBeenCalled();
  });
+});
+
+it('V2 save targets one verified shape, defaults to primary, rejects foreign/unknown ids and historical publishing',async()=>{
+ const first='a'.repeat(40),second='b'.repeat(40),fake='c'.repeat(40);
+ const pattern=(pid:string)=>({id:pid,label:'Verified',note:'test',drawings:result.pattern.drawings});
+ const v2={...result,schemaVersion:2,patterns:[pattern(first),pattern(second)]};
+ const row={snapshot:{...selection,...data,capturedAt:'2026-02-01T00:00:00.000Z'},result:v2};
+ mocks.read.mockResolvedValue(row);
+ expect((await POST(request({...selection,jobId:id,action:'save-pattern',patternId:second}))).status).toBe(200);
+ expect(mocks.pattern).toHaveBeenLastCalledWith('owner',expect.objectContaining({idempotencyKey:'chart-ai-pattern-'+id+'-'+second}),expect.any(Function));
+ expect(mocks.saved).toHaveBeenLastCalledWith('owner',id,{savedPattern:{id:'pattern'}},undefined,second);
+ expect((await POST(request({...selection,jobId:id,action:'save-pattern'}))).status).toBe(200);
+ expect(mocks.pattern).toHaveBeenLastCalledWith('owner',expect.objectContaining({idempotencyKey:'chart-ai-pattern-'+id+'-'+first}),expect.any(Function));
+ const before=mocks.pattern.mock.calls.length;
+ expect((await POST(request({...selection,jobId:id,action:'save-pattern',patternId:fake}))).status).toBe(400);
+ expect(mocks.pattern.mock.calls.length).toBe(before);
+ mocks.read.mockResolvedValueOnce({...row,mode:'historical'});
+ expect((await POST(request({...selection,jobId:id,action:'save-pattern',patternId:second}))).status).toBe(409);
 });

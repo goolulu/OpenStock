@@ -49,3 +49,16 @@ it('never displays a simulation in the real-time version timeline and labels exp
  expect(buildAiOverlaySegments([real,sim],'latest','s',bars,'USD',true)).toMatchObject([{start:2,referenceOnly:true,end:null,version:{id:'s'}}]);
  expect(buildAiOverlaySegments([real,sim],'latest','s',bars.slice(3),'USD',true)).toEqual([]);
 });
+
+it('V2 groups default top three, independent category filters and visibility, legacy drawings remain unchanged',()=>{
+ const v=version('v','2026-01-02','2026-01-02');
+ const drawing={type:'candle_range' as const,startTime:bars[0].time,endTime:bars[1].time};
+ const patterns=Array.from({length:5},(_,i)=>({id:'p'+i,label:'Pattern '+i,category:i===0?'trend':'reversal',status:i===1?'forming':'confirmed',drawings:[drawing]}));
+ v.result={...v.result!,schemaVersion:2,patterns:patterns as never};
+ const initial=buildAiOverlaySegments([v],'latest','',bars,'USD')[0];
+ expect(initial.patternGroups?.map(p=>p.id)).toEqual(['p0','p1','p2']);
+ const filtered=buildAiOverlaySegments([v],'latest','',bars,'USD',false,{}, {category:'reversal',status:'confirmed'})[0];
+ expect(filtered.patternGroups?.map(p=>p.id)).toEqual(['p2','p3','p4']);
+ const hidden=buildAiOverlaySegments([v],'latest','',bars,'USD',false,{'v:1d:p0':false,'v:1d:p4':true})[0];
+ expect(hidden.patternGroups?.map(p=>p.id)).toEqual(['p1','p2','p4']);
+});
