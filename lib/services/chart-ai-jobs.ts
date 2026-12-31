@@ -8,6 +8,9 @@ import {nyDate,symbolSchema} from '@/lib/backtest';
 import {expectedSession} from '@/lib/backtest-calendar';
 import {z} from 'zod';
 import {chartAiV2Response,chartV2Analysis,freezeScan} from '@/lib/chart-ai-v2-analysis';
+import {fetchHistory} from './backtest-market';
+import {addDays} from '@/lib/backtest';
+import {marketContext} from '@/lib/chart-pattern-context';
 import type {ScanLedger} from '@/lib/chart-pattern-v2';
 import type {TradeSignal} from '@/lib/services/trade-signals';
 
@@ -89,7 +92,7 @@ export function createChartAiJobs(db:Db){
         }
     };
 }
-export function createChartAiWorker(db:Db,config:Config|null,seat=runCodexSeat){
+export function createChartAiWorker(db:Db,config:Config|null,seat=runCodexSeat,contextMarket=fetchHistory){
     const svc=createChartAiJobs(db);let preserved=false;
     return {async runNext(signal?:AbortSignal){
         if(!config||signal?.aborted)return false;await svc.ready();if(!preserved){await svc.preserveSucceeded(config.owner);preserved=true;}await svc.expire(config.owner);
@@ -107,6 +110,13 @@ export function createChartAiWorker(db:Db,config:Config|null,seat=runCodexSeat){
                     // Only strictly earlier as-of records from the same owner/symbol/cohort.
                     const prev=await svc.jobs.findOne({owner:job.owner,symbol:job.symbol,...(job.mode?{mode:job.mode}:{mode:{$exists:false}}),'snapshot.v2.asOf':{$lt:job.snapshot.v2!.asOf},scanLedgers:{$exists:true}},{sort:{'snapshot.v2.asOf':-1,createdAt:-1},projection:{scanLedgers:1}});
                     const a=freezeScan(job.owner,cohort,job.id,job.snapshot,prev?.scanLedgers?.[job.snapshot.timeframe]),b=freezeScan(job.owner,cohort,job.id,job.companionSnapshot,prev?.scanLedgers?.[job.companionSnapshot.timeframe]);
+                    const observedAt=new Date().toISOString();a.observedAt=b.observedAt=observedAt;
+                    const daily=job.snapshot.timeframe==='1d'?job.snapshot:job.companionSnapshot,weekly=job.snapshot.timeframe==='1w'?job.snapshot:job.companionSnapshot;
+                    const asOf=daily.v2!.asOf,from=addDays(asOf,-600);
+                    const [spy,qqq]=daily.v2!.calendarId==='US_REGULAR'?await Promise.all(['SPY','QQQ'].map(symbol=>contextMarket(symbol,from,asOf).catch(()=>undefined))):[undefined,undefined];
+                    a.marketContext=b.marketContext=marketContext(daily,weekly,spy,qqq);
+                    const evidence=(h:typeof spy)=>h?{retrievedAt:h.retrievedAt,closes:h.bars.filter(x=>x.date<=asOf).map(({date,close})=>({date,close}))}:undefined;
+                    a.contextEvidence=b.contextEvidence={SPY:evidence(spy),QQQ:evidence(qqq)};
                     const scanLedgers={[job.snapshot.timeframe]:a,[job.companionSnapshot.timeframe]:b};
                     // The scanner denominator is durable even if Codex times out.
                     const analysis=chartV2Analysis(job.owner,cohort,job.snapshot,job.companionSnapshot,a,b,job.mode==='historical');

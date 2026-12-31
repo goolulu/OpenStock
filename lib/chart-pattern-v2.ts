@@ -4,27 +4,28 @@ import type {ChartDrawing} from './chart-patterns';
 import type {ChartCorporateAction} from './chart-corporate-actions';
 import type {ChartAiSnapshot} from './chart-ai';
 
-export const DETECTOR_VERSION='geometry-v2';
-export const PARAMS_VERSION='pivot2-atr14-v2';
-export const EVALUATOR_VERSION='close-v2';
-export const PATTERN_TYPES=['uptrend','downtrend','ascending_channel','descending_channel','bullish_structure_shift','bearish_structure_shift','range','ascending_triangle','descending_triangle','symmetric_triangle','bull_flag','bear_flag','double_top','double_bottom','head_shoulders','inverse_head_shoulders','volume_breakout','breakout_retest','false_breakout'] as const;
+export const DETECTOR_VERSION='geometry-v2.2';
+export const PARAMS_VERSION='pivot2-atr14-v2.2';
+export const EVALUATOR_VERSION='close-touch-v2.2';
+export const PATTERN_TYPES=['uptrend','downtrend','ascending_channel','descending_channel','bullish_structure_shift','bearish_structure_shift','range','ascending_triangle','descending_triangle','symmetric_triangle','bull_flag','bear_flag','double_top','double_bottom','head_shoulders','inverse_head_shoulders','volume_breakout','breakout_retest','false_breakout','rising_wedge','falling_wedge','gap_up','gap_down'] as const;
 export type PatternType=typeof PATTERN_TYPES[number];
 export type Category='trend'|'consolidation'|'reversal'|'volume';
 export type Direction='bullish'|'bearish'|'neutral';
 export type Status='forming'|'confirmed'|'invalidated'|'ambiguous'|'expired';
-export const categoryOf=(t:PatternType):Category=>PATTERN_TYPES.slice(0,6).includes(t)?'trend':PATTERN_TYPES.slice(6,12).includes(t)?'consolidation':PATTERN_TYPES.slice(12,16).includes(t)?'reversal':'volume';
+export const categoryOf=(t:PatternType):Category=>t==='rising_wedge'||t==='falling_wedge'?'consolidation':PATTERN_TYPES.slice(0,6).includes(t)?'trend':PATTERN_TYPES.slice(6,12).includes(t)?'consolidation':PATTERN_TYPES.slice(12,16).includes(t)?'reversal':'volume';
 export const DETECTOR_REGISTRY=PATTERN_TYPES.map(type=>({type,category:categoryOf(type),detectorVersion:DETECTOR_VERSION,paramsHash:PARAMS_VERSION,validatorId:'geometry-'+type,lifecycle:['forming','confirmed','invalidated','ambiguous','expired'] as const}));
 export const PATTERN_COLORS:Record<Category,string>={trend:'#54b9a4',consolidation:'#d9ad63',reversal:'#b595f2',volume:'#6aa8ec'};
 export type Pivot={index:number;time:string;knownAt:string;price:number;kind:'high'|'low'};
 export type Anchor=Omit<Pivot,'index'>;
-export type Condition={op:'close_above'|'close_below';price:number;confirmBars:number;minimumVolumeRatio:number|null};
+export type Condition={op:'close_above'|'close_below'|'touch_above'|'touch_below';price:number;confirmBars:number;minimumVolumeRatio:number|null};
 export type StateEvent={status:Status|'detected';knownAt:string;evaluatorVersion:string;reason:string;breakoutDirection?:'bullish'|'bearish'};
-export type PatternCandidate={candidateKey:string;detectorKey:string;type:PatternType;category:Category;subtype:PatternType;direction:Direction;breakoutDirection?:'bullish'|'bearish';anchorTolerance?:number;startTime:string;endTime:string;knownAt:string;anchors:Anchor[];drawings:ChartDrawing[];trigger:Condition;invalidation:Condition;status:Status;events:StateEvent[];evidence:string[];counterEvidence:string[];volumeAssessment:'confirmed'|'weak'|'unavailable';origin:'detector'|'agent_discovery';aliases:string[]};
+export type PatternCandidate={candidateKey:string;detectorKey:string;type:PatternType;category:Category;subtype:PatternType;direction:Direction;breakoutDirection?:'bullish'|'bearish';anchorTolerance?:number;gapEvidence?:{sizePct:number;atrMultiple:number};startTime:string;endTime:string;knownAt:string;anchors:Anchor[];drawings:ChartDrawing[];trigger:Condition;invalidation:Condition;status:Status;events:StateEvent[];evidence:string[];counterEvidence:string[];volumeAssessment:'confirmed'|'weak'|'unavailable';origin:'detector'|'agent_discovery';aliases:string[]};
 export type PatternReport=PatternCandidate&{id:string;label:string;note:string;rank:number;source:'agent_selected'|'agent_discovery';evidenceGrade:'verified'};
 export type Hypothesis={label:string;note:string;type:string;reason:string;anchorTimes?:string[]};
 export type IndicatorSet={SMA20:number|null;SMA50:number|null;EMA20:number|null;EMA50:number|null;EMA200:number|null;ATR14:number|null;RSI14:number|null;MACD:{line:number;signal:number;histogram:number}|null;volumeMA20:number|null;volumeRatio:number|null};
-export type MarketContext={asOf:string;benchmarkTrend:unknown;volatilityRegime:unknown;relativeStrength:unknown;unavailableReasons:string[]};
-export type ScanLedger={schemaVersion:2;owner?:string;symbol?:string;timeframe?:'1d'|'1w';cohort?:string;source?:string;currency?:string|null;paramsHash?:string;offeredIds?:string[];promptBytes?:number;detectorVersion:string;paramsVersion:string;evaluatorVersion:string;scanRunId:string;priceBasis:string;calendarId:string;asOf:string|null;marketContext:MarketContext|null;rawCount:number;uniqueCount:number;deduplicatedCount:number;rejectedCount:number;rejectionReasons:Record<string,number>;dedupGroups?:{canonicalKey:string;otherKey:string;otherAnchorPrices?:number[];reason:string}[];excludedCandidates?:{detectorKey:string;type:PatternType;reason:string}[];unselectedReasons?:Record<string,number>;candidates:PatternCandidate[];selectedIds:string[];unselectedIds:string[];agentDiscoveries:PatternCandidate[];carried?:PatternCandidate[];hypotheses:Hypothesis[];indicators:IndicatorSet;windowCount:number;warmupCount:number;closedThrough:string|null;dataSnapshotHash?:string;modelVersion?:string;promptVersion?:string};
+export type BenchmarkContext={trend:'above_both'|'below_both'|'mixed'|null;priceVsEMA50:number|null;priceVsEMA200:number|null;volatility20:number|null;volatilityPercentile:number|null;priceReturn20:number|null;priceReturn60:number|null;dataHash:string|null};
+export type MarketContext={asOf:string;version:string;benchmarkTrend:{SPY:BenchmarkContext|null;QQQ:BenchmarkContext|null};volatilityRegime:'low'|'normal'|'high'|null;relativeStrength:{vsSPY20:number|null;vsSPY60:number|null};monthly:{lastCompletedMonth:string;trend:'above_ema12'|'below_ema12'|'flat'|null;return3m:number|null;months:number}|null;divergence:{timeframe:'1d'|'1w';indicator:'RSI14'|'MACD';direction:'bullish'|'bearish';knownAt:string;anchors:string[];priceChangePct:number;indicatorValues:[number,number]}[];unavailableReasons:string[]};
+export type ScanLedger={schemaVersion:2;owner?:string;symbol?:string;timeframe?:'1d'|'1w';cohort?:string;source?:string;currency?:string|null;paramsHash?:string;offeredIds?:string[];promptBytes?:number;detectorVersion:string;paramsVersion:string;evaluatorVersion:string;scanRunId:string;priceBasis:string;calendarId:string;asOf:string|null;marketContext:MarketContext|null;contextEvidence?:{SPY?:{retrievedAt:string;closes:{date:string;close:number}[]};QQQ?:{retrievedAt:string;closes:{date:string;close:number}[]}};observedAt?:string;rawCount:number;uniqueCount:number;deduplicatedCount:number;rejectedCount:number;rejectionReasons:Record<string,number>;dedupGroups?:{canonicalKey:string;otherKey:string;otherAnchorPrices?:number[];reason:string}[];excludedCandidates?:{detectorKey:string;type:PatternType;reason:string}[];unselectedReasons?:Record<string,number>;candidates:PatternCandidate[];selectedIds:string[];unselectedIds:string[];agentDiscoveries:PatternCandidate[];carried?:PatternCandidate[];hypotheses:Hypothesis[];indicators:IndicatorSet;windowCount:number;warmupCount:number;closedThrough:string|null;dataSnapshotHash?:string;modelVersion?:string;promptVersion?:string};
 export type MarketSnapshotV2={schemaVersion:2;closedThrough:string|null;asOf:string;calendarId:string;priceBasis:string;observedCount:number;warmupBars:ChartBar<string>[];knownSessions?:Record<string,string>;corporateActions?:ChartCorporateAction[];corporateActionsAvailable?:boolean;};
 const avg=(a:number[])=>a.reduce((s,x)=>s+x,0)/a.length;
 const sma=(a:number[],n:number)=>a.length>=n?avg(a.slice(-n)):null;
@@ -39,7 +40,7 @@ const cond=(direction:'bullish'|'bearish',price:number,volume:number|null=null):
 const inverse=(direction:'bullish'|'bearish')=>direction==='bullish'?'bearish':'bullish';
 const line=(x:Pivot,y:Pivot):ChartDrawing=>({type:'trend_line',start:{time:x.time,price:x.price},end:{time:y.time,price:y.price}});
 const zone=(startTime:string,endTime:string,low:number,high:number):ChartDrawing=>({type:'price_zone',startTime,endTime,low,high});
-function matches(c:Condition,b:readonly ChartBar[],i:number){if(i-c.confirmBars+1<0)return false;for(let j=i-c.confirmBars+1;j<=i;j++){const v=b[j].close;if(!(c.op==='close_above'?v>c.price:v<c.price))return false;if(c.minimumVolumeRatio!==null&&(volumeRatioAt(b,j)??-1)<c.minimumVolumeRatio)return false;}return true;}
+function matches(c:Condition,b:readonly ChartBar[],i:number){if(i-c.confirmBars+1<0)return false;for(let j=i-c.confirmBars+1;j<=i;j++){const x=b[j];if(!(c.op==='close_above'?x.close>c.price:c.op==='close_below'?x.close<c.price:c.op==='touch_above'?x.high>=c.price:x.low<=c.price))return false;if(c.minimumVolumeRatio!==null&&(volumeRatioAt(b,j)??-1)<c.minimumVolumeRatio)return false;}return true;}
 export function evaluateCandidate(c:Pick<PatternCandidate,'knownAt'|'trigger'|'invalidation'|'events'|'category'>&Partial<Pick<PatternCandidate,'direction'|'breakoutDirection'>>,b:readonly ChartBar[],evaluatedThrough?:string):{status:Status;events:StateEvent[];breakoutDirection?:'bullish'|'bearish'}{
  const last=c.events.at(-1);let status:Status=last?.status==='detected'||!last?'forming':last.status;
  const events=c.events.length?c.events.slice():[{status:'detected' as const,knownAt:c.knownAt,evaluatorVersion:EVALUATOR_VERSION,reason:'confirmed causal anchors'}];
@@ -59,12 +60,12 @@ export function evaluateCandidate(c:Pick<PatternCandidate,'knownAt'|'trigger'|'i
   if(neutral){
    if(status==='forming'){if(up&&down)transition('ambiguous',x.time,'both breakout predicates matched');else if(up||down){breakoutDirection=up?'bullish':'bearish';transition('confirmed',x.time,'closed-bar directional breakout');}}
    else if(status==='confirmed'&&((breakoutDirection==='bullish'&&x.close<c.trigger.price)||(breakoutDirection==='bearish'&&x.close>c.invalidation.price)))transition('invalidated',x.time,'closed back through breakout boundary');
-  }else if(up&&down)transition('ambiguous',x.time,'both closed-bar predicates matched');else if(down)transition('invalidated',x.time,'closed-bar invalidation matched');else if(up)transition('confirmed',x.time,'closed-bar trigger matched');
+  }else if(down&&(c.invalidation.op==='touch_above'||c.invalidation.op==='touch_below'))transition('invalidated',x.time,'full gap fill touched frozen boundary');else if(up&&down)transition('ambiguous',x.time,'both closed-bar predicates matched');else if(down)transition('invalidated',x.time,'closed-bar invalidation matched');else if(up)transition('confirmed',x.time,'closed-bar trigger matched');
   if(['invalidated','ambiguous','expired'].includes(status))break;
  }return finish();
 }
-export const effectiveDirection=(c:Pick<PatternCandidate,'direction'|'breakoutDirection'>)=>c.direction==='neutral'?c.breakoutDirection??'neutral':c.direction;
-type Shape={type:PatternType;direction:Direction;anchors:Pivot[];trigger:Condition;invalidation:Condition;drawings:ChartDrawing[];evidence:string[];knownAt?:string;eventStatus?:Status};
+export const effectiveDirection=(c:Pick<PatternCandidate,'direction'|'breakoutDirection'>):Direction=>c.direction==='neutral'?c.breakoutDirection??'neutral':c.direction;
+type Shape={gapEvidence?:{sizePct:number;atrMultiple:number};type:PatternType;direction:Direction;anchors:Pivot[];trigger:Condition;invalidation:Condition;drawings:ChartDrawing[];evidence:string[];knownAt?:string;eventStatus?:Status};
 function shape(type:PatternType,direction:Direction,p:Pivot[],trigger:Condition,invalidation:Condition,drawings:ChartDrawing[],evidence:string[],knownAt?:string,eventStatus?:Status):Shape{return {type,direction,anchors:p,trigger,invalidation,drawings,evidence,knownAt,eventStatus};}
 const slope=(x:Pivot,y:Pivot)=>(y.price-x.price)/(y.index-x.index);
 function geomFromPivots(p:Pivot[],b:readonly ChartBar[],typeHint?:PatternType):Shape[]{
@@ -89,6 +90,8 @@ function geomFromPivots(p:Pivot[],b:readonly ChartBar[],typeHint?:PatternType):S
     if(Math.abs(dh)<=tol&&dl>minGap)add('ascending_triangle','bullish',rangeHigh,rangeLow,drawn,['Flat upper boundary and ascending lower boundary; converging']);
     if(Math.abs(dl)<=tol&&dh< -minGap)add('descending_triangle','bearish',rangeLow,rangeHigh,drawn,['Flat lower boundary and descending upper boundary; converging']);
     if(dh< -minGap&&dl>minGap)add('symmetric_triangle','neutral',upper,lower,drawn,['Both boundaries converge with positive remaining width']);
+    if(dh>minGap&&dl>minGap&&sl>sh)add('rising_wedge','bearish',lower,upper,drawn,['Rising boundaries converge; confirmed only by close below frozen lower boundary']);
+    if(dh< -minGap&&dl< -minGap&&sh<sl)add('falling_wedge','bullish',upper,lower,drawn,['Falling boundaries converge; confirmed only by close above frozen upper boundary']);
    }
    // Flag needs a preceding impulse and parallel retracement, not just a channel.
    const startBar=b[Math.max(0,first.index-10)],impulse=b[first.index].close-startBar.close;
@@ -127,11 +130,20 @@ function breakoutShapes(b:readonly ChartBar[]):Shape[]{const out:Shape[]=[];for(
    const d=opposite?inverse(direction):direction;out.push(shape(opposite?'false_breakout':'breakout_retest',d,[anchor,event,ap],cond(d,opposite?inv:level),cond(inverse(d),opposite?level:inv),[{type:'candle_range',startTime:anchor.time,endTime:ap.time}], [opposite?'Closed back inside old range within 10 bars':'Retested breakout boundary and closed beyond it'],ap.time));break;}
  }
  }return out;}
+// Full open gap relative to prior range, normalized by ATR computed strictly
+// before the gap. A full intraday fill terminates the event even if it closes outside.
+function gapShapes(b:readonly ChartBar[]):Shape[]{const out:Shape[]=[];for(let i=15;i<b.length;i++){
+ const prev=b[i-1],x=b[i],av=atr(b.slice(0,i));if(!av||av<=0)continue;
+ const direction=x.open>prev.high?'bullish':x.open<prev.low?'bearish':null;if(!direction)continue;
+ const edge=direction==='bullish'?prev.high:prev.low;if(Math.abs(x.open-edge)<av*.5)continue;
+ const anchors:Pivot[]=[{index:i-1,time:prev.time,knownAt:prev.time,price:edge,kind:direction==='bullish'?'high':'low'},{index:i,time:x.time,knownAt:x.time,price:x.open,kind:direction==='bullish'?'low':'high'}];
+ out.push({...shape(direction==='bullish'?'gap_up':'gap_down',direction,anchors,cond(direction,edge),{op:direction==='bullish'?'touch_below':'touch_above',price:edge,confirmBars:1,minimumVolumeRatio:null},[zone(prev.time,x.time,Math.min(edge,x.open),Math.max(edge,x.open))],['Open gap beyond prior high/low ≥ 0.5 prior ATR; full intraday fill invalidates'],x.time),gapEvidence:{sizePct:Math.abs(x.open/edge-1)*100,atrMultiple:Math.abs(x.open-edge)/av}});
+ }return out;}
 function fromShape(s:Shape,b:readonly ChartBar[],origin:PatternCandidate['origin']):PatternCandidate{
  const knownAt=s.knownAt??s.anchors.map(p=>p.knownAt).sort().at(-1)!,startTime=s.anchors[0].time,endTime=s.anchors.at(-1)!.time;
  const candidateKey=[s.type,...s.anchors.map(p=>p.kind+':'+p.time)].join('|');
  const vi=b.findIndex(x=>x.time===knownAt),vr=volumeRatioAt(b,vi);
- const base={candidateKey,detectorKey:candidateKey,type:s.type,subtype:s.type,category:categoryOf(s.type),direction:s.direction,anchorTolerance:(atr(b.slice(0,vi+1))??0)*.25,startTime,endTime,knownAt,anchors:s.anchors.map(a),drawings:s.drawings.every(d=>d.type==='trend_line')?[...s.drawings,{type:'candle_range' as const,startTime,endTime}]:s.drawings,trigger:s.trigger,invalidation:s.invalidation,evidence:s.evidence,counterEvidence:['Invalidation requires the documented close condition'],volumeAssessment:(vr===null?'unavailable':vr>=1.5?'confirmed':'weak') as PatternCandidate['volumeAssessment'],origin,aliases:[]};
+ const base={candidateKey,detectorKey:candidateKey,type:s.type,subtype:s.type,category:categoryOf(s.type),direction:s.direction,anchorTolerance:(atr(b.slice(0,vi+1))??0)*.25,startTime,endTime,knownAt,...(s.gapEvidence?{gapEvidence:s.gapEvidence}:{}),anchors:s.anchors.map(a),drawings:s.drawings.every(d=>d.type==='trend_line')?[...s.drawings,{type:'candle_range' as const,startTime,endTime}]:s.drawings,trigger:s.trigger,invalidation:s.invalidation,evidence:s.evidence,counterEvidence:[s.invalidation.op.startsWith('touch')?'Full gap fill invalidates even if the close recovers':'Invalidation requires the documented close condition'],volumeAssessment:(vr===null?'unavailable':vr>=1.5?'confirmed':'weak') as PatternCandidate['volumeAssessment'],origin,aliases:[]};
  return {...base,...evaluateCandidate({...base,events:[]},b)};
 }
 export function overlapCandidate(a:PatternCandidate,b:PatternCandidate){
@@ -152,7 +164,7 @@ export function scanSnapshot(s:ChartAiSnapshot,scanRunId:string):ScanLedger{
  const warm=(meta?.warmupBars??[]).filter(b=>closedThrough&&b.time<=closedThrough),all=[...warm,...closed],p=causalPivots(closed),shapes:Shape[]=[];let rejectedCount=0;
  // Every consecutive 3–6 pivot sequence in the available observations is scanned. No report cap.
  for(let i=0;i<p.length;i++)for(let n=3;n<=6;n++)if(i+n<=p.length){const found=geomFromPivots(p.slice(i,i+n),closed);if(!found.length)rejectedCount++;shapes.push(...found);}
- shapes.push(...breakoutShapes(closed));const splitDates=(meta?.corporateActions??[]).filter(e=>e.kind==='split').map(e=>e.date);const lastClosed=closed.at(-1)?.time,closedDate=lastClosed?(meta?.knownSessions?.[lastClosed]??lastClosed):'';
+ shapes.push(...breakoutShapes(closed),...gapShapes(closed));const splitDates=(meta?.corporateActions??[]).filter(e=>e.kind==='split').map(e=>e.date);const lastClosed=closed.at(-1)?.time,closedDate=lastClosed?(meta?.knownSessions?.[lastClosed]??lastClosed):'';
  const excludedCandidates=shapes.filter(x=>splitDates.some(d=>d>=x.anchors[0].time&&d<=closedDate)).map(x=>({detectorKey:[x.type,...x.anchors.map(a=>a.kind+':'+a.time)].join('|'),type:x.type,reason:'split inside evidence/evaluation; adjustment not independently verified'}));
  const eligible=shapes.filter(x=>!splitDates.some(d=>d>=x.anchors[0].time&&d<=closedDate));const u=uniq(eligible,closed);return {schemaVersion:2,detectorVersion:DETECTOR_VERSION,paramsVersion:PARAMS_VERSION,evaluatorVersion:EVALUATOR_VERSION,scanRunId,priceBasis:meta?.priceBasis??'unknown',calendarId:meta?.calendarId??'unknown',asOf:meta?.asOf??null,marketContext:null,...u,rawCount:shapes.length,excludedCandidates,rejectedCount,rejectionReasons:{no_supported_geometry:rejectedCount,split_overlap:excludedCandidates.length},selectedIds:[],unselectedIds:u.candidates.map(x=>x.candidateKey),agentDiscoveries:[],hypotheses:[],indicators:indicators(all),windowCount:closed.length,warmupCount:warm.length,closedThrough};
 }
@@ -160,9 +172,9 @@ export const modelPatternSelection=z.strictObject({candidateKey:z.string().min(1
 export const modelFreePattern=z.strictObject({type:z.string().min(1).max(80),label:z.string().min(1).max(80),anchorTimes:z.array(z.iso.date()).min(2).max(6),note:z.string().min(1).max(500)});
 export function validateDiscovery(s:ChartAiSnapshot,raw:z.infer<typeof modelFreePattern>):PatternCandidate|null{
  const b=s.v2?.corporateActionsAvailable===true&&s.v2.calendarId==='US_REGULAR'&&s.v2.closedThrough?s.bars.filter(x=>x.time<=s.v2!.closedThrough!):[];if((s.v2?.corporateActions??[]).some(e=>e.kind==='split'&&e.date>=raw.anchorTimes[0]&&e.date<=(b.length?(s.v2?.knownSessions?.[b.at(-1)!.time]??b.at(-1)!.time):'')))return null;if(!PATTERN_TYPES.includes(raw.type as PatternType)||new Set(raw.anchorTimes).size!==raw.anchorTimes.length)return null;
- if(categoryOf(raw.type as PatternType)==='volume'){const event=breakoutShapes(b).find(s=>s.type===raw.type&&s.anchors.map(a=>a.time).join('|')===raw.anchorTimes.join('|'));return event?fromShape(event,b,'agent_discovery'):null;}
+ if(categoryOf(raw.type as PatternType)==='volume'){const event=[...breakoutShapes(b),...gapShapes(b)].find(s=>s.type===raw.type&&s.anchors.map(a=>a.time).join('|')===raw.anchorTimes.join('|'));return event?fromShape(event,b,'agent_discovery'):null;}
  const p=causalPivots(b),selected=raw.anchorTimes.map(t=>p.find(x=>x.time===t));if(selected.some(x=>!x)||raw.anchorTimes.some((t,i)=>i>0&&t<=raw.anchorTimes[i-1]))return null;
  const shapes=geomFromPivots(selected as Pivot[],b,raw.type as PatternType);if(!shapes.length)return null;
  return fromShape(shapes[0],b,'agent_discovery');
 }
-export const PATTERN_LABELS:Record<PatternType,string>={uptrend:'上升趋势',downtrend:'下降趋势',ascending_channel:'上升通道',descending_channel:'下降通道',bullish_structure_shift:'多头结构转换',bearish_structure_shift:'空头结构转换',range:'箱体',ascending_triangle:'上升三角',descending_triangle:'下降三角',symmetric_triangle:'对称三角',bull_flag:'多头旗形',bear_flag:'空头旗形',double_top:'双顶',double_bottom:'双底',head_shoulders:'头肩顶',inverse_head_shoulders:'头肩底',volume_breakout:'放量突破',breakout_retest:'突破回踩',false_breakout:'假突破'};
+export const PATTERN_LABELS:Record<PatternType,string>={uptrend:'上升趋势',downtrend:'下降趋势',ascending_channel:'上升通道',descending_channel:'下降通道',bullish_structure_shift:'多头结构转换',bearish_structure_shift:'空头结构转换',range:'箱体',ascending_triangle:'上升三角',descending_triangle:'下降三角',symmetric_triangle:'对称三角',bull_flag:'多头旗形',bear_flag:'空头旗形',double_top:'双顶',double_bottom:'双底',head_shoulders:'头肩顶',inverse_head_shoulders:'头肩底',volume_breakout:'放量突破',breakout_retest:'突破回踩',false_breakout:'假突破',rising_wedge:'上升楔形',falling_wedge:'下降楔形',gap_up:'向上跳空',gap_down:'向下跳空'};

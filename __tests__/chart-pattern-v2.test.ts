@@ -29,7 +29,7 @@ describe('causal deterministic geometry',()=>{
   const f=waves([110,95,110,96]);const target=f.indices[0];
   expect(causalPivots(f.bars.slice(0,target+2)).some(p=>p.index===target)).toBe(false);
   expect(causalPivots(f.bars.slice(0,target+3)).find(p=>p.index===target)?.knownAt).toBe(f.bars[target+2].time);
-  const t=f.indices[2];const partial=snap(f.bars,f.bars[t+1].time);expect(scanSnapshot(partial,'p').candidates.some(c=>c.anchors.some(x=>x.time===f.bars[t].time))).toBe(false);
+  const t=f.indices[2];const partial=snap(f.bars,f.bars[t+1].time);expect(scanSnapshot(partial,'p').candidates.some(c=>!['gap_up','gap_down'].includes(c.type)&&c.anchors.some(x=>x.time===f.bars[t].time))).toBe(false);
  });
  it.each([
  ['double_top',[110,96,110],100],['double_bottom',[90,104,90],100],
@@ -105,10 +105,10 @@ it('worker persists full scan even on remote failure, never publishes, retains s
  const b=dates.slice(0,600).map((_,i)=>bar(100+Math.sin(i/4)*5+i*.01,i)),w=weeklyChartBars(b),now=new Date('2026-12-31T12:00Z'),d=jointV2Snapshots('V',{source:'Yahoo Finance',currency:'USD',bars:b,calendarId:'US_REGULAR',corporateActions:[]},{source:'Yahoo Finance',currency:'USD',bars:w},now,b.at(-1)!.time);
  const svc=createChartAiJobs(db),job=await svc.start('a',d.daily,d.weekly),cfg={owner:'a',url:'ws://localhost:1234',token:'x'.repeat(40),cwd:'/tmp'};
  const fail=vi.fn(async()=>{throw Error('codex_timeout');}) as unknown as typeof runCodexSeat;
- await createChartAiWorker(db,cfg,fail).runNext();const failed=await svc.jobs.findOne({id:job.id});expect(failed?.status).toBe('failed');expect(failed?.scanLedgers?.['1d']?.uniqueCount).toBeGreaterThan(3);expect(failed).not.toHaveProperty('expiresAt');
+ await createChartAiWorker(db,cfg,fail,async()=>{throw Error('context fixture unavailable');}).runNext();const failed=await svc.jobs.findOne({id:job.id});expect(failed?.status).toBe('failed');expect(failed?.scanLedgers?.['1d']?.uniqueCount).toBeGreaterThan(3);expect(failed).not.toHaveProperty('expiresAt');
  const next=await svc.start('a',d.daily,d.weekly);const out={summary:'OK',keyLevels:[],signal:null,selections:[{candidateKey:'c1',note:'evidence'},{candidateKey:'c2',note:'second'}],discoveries:[],supportingPatternIds:[],opposingPatternIds:[]};
  const seat=vi.fn(async(_cfg,_prompt,schema)=>({value:schema.parse({combinedSummary:'OK',daily:out,weekly:out}),model:'fixture'})) as unknown as typeof runCodexSeat;
- await createChartAiWorker(db,cfg,seat).runNext();const view=await svc.latest('a',d.daily);expect(view?.status).toBe('succeeded');expect(view?.result?.patterns?.length).toBe(2);expect(view).not.toHaveProperty('scanLedgers');expect(await svc.latest('b',d.daily)).toBeNull();
+ await createChartAiWorker(db,cfg,seat,async()=>{throw Error('context fixture unavailable');}).runNext();const view=await svc.latest('a',d.daily);expect(view?.status).toBe('succeeded');expect(view?.result?.patterns?.length).toBe(2);expect(view).not.toHaveProperty('scanLedgers');expect(await svc.latest('b',d.daily)).toBeNull();
  const selected=view!.result!.patterns![1];await svc.saved('a',next.id,{savedPattern:{id:'saved'} as never},false,selected.id);expect((await svc.latest('a',d.daily))?.savedPatterns?.[selected.id]).toMatchObject({id:'saved'});expect((await svc.latest('a',d.weekly))?.savedPatterns).toBeUndefined();
  expect((await svc.jobs.findOne({id:next.id}))?.scanLedgers?.['1d']?.selectedIds).toHaveLength(2);
 });

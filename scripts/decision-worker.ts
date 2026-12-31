@@ -9,6 +9,7 @@ import {createMonitoringWorker} from '../lib/services/investment-monitoring';
 import {explanationService} from '../lib/services/backtest-explanation';
 import {createBacktestService} from '../lib/services/backtest-service';
 import {createChartAiWorker} from '../lib/services/chart-ai-jobs';
+import {createPatternStudy} from '../lib/services/chart-pattern-study';
 import {createAutoPlanWorker} from '../lib/services/chart-auto-plan';
 
 const controller=new AbortController();
@@ -22,6 +23,7 @@ try{
     const worker=client?createCommitteeWorker(client.db(),config):undefined;
     const chartWorker=client?createChartAiWorker(client.db(),config):undefined;
     const chartAutoWorker=client?createAutoPlanWorker(client.db(),config):undefined;
+    const patternStudy=client&&config?createPatternStudy(client.db()):undefined;
     const researchWorker=client?createResearchWorker(client.db(),config):undefined;
     const monitorWorker=client?createMonitoringWorker(client.db(),config):undefined;
     const reviewWorker=client?createReviewWorker(client.db(),config):undefined;
@@ -38,5 +40,5 @@ try{
             await delay(2000,undefined,{signal:controller.signal}).catch(()=>{});
         }
     }
-    await Promise.all([...Array.from({length:committeeConcurrency()},(_,i)=>loop('Decision '+i,worker)),loop('Chart AI',chartWorker),loop('Chart analysis plan',chartAutoWorker),loop('Trade review',reviewWorker),loop('Investment research',researchWorker),loop('Investment monitoring',monitorWorker),loop('Backtest',backtestWorker),loop('Backtest explanation',backtestAiWorker)]);
+    await Promise.all([...Array.from({length:committeeConcurrency()},(_,i)=>loop('Decision '+i,worker)),loop('Chart AI',chartWorker),loop('Chart analysis plan',chartAutoWorker),loop('Pattern validity',patternStudy&&config?{runNext:signal=>patternStudy.runNext(config.owner,signal)}:undefined),loop('Trade review',reviewWorker),loop('Investment research',researchWorker),loop('Investment monitoring',monitorWorker),loop('Backtest',backtestWorker),loop('Backtest explanation',backtestAiWorker)]);
 }finally{if(timer)clearInterval(timer);await client?.close();}

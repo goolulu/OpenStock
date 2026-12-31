@@ -30,7 +30,7 @@ describe('chart analysis isolated job',()=>{
     expect(job.status).toBe('queued');expect((await svc.start('a',snapshot)).id).toBe(job.id);
     expect(await svc.latest('b',selection)).toBeNull();await expect(svc.start('a',{...snapshot,symbol:'MA'})).rejects.toMatchObject({code:'another_chart_running'});
     const seat=vi.fn(async(_cfg,prompt,schema,timeout)=>{expect(timeout).toBe(30*60_000);expect(prompt).toContain('SMA20');expect(prompt).toContain('2026-01-25');expect(prompt).not.toContain('x'.repeat(40));return {value:schema.parse(valid),model:'fixture'};}) as unknown as typeof runCodexSeat;
-    const worker=createChartAiWorker(db,config,seat);
+    const worker=createChartAiWorker(db,config,seat,async()=>{throw Error('context fixture unavailable');});
     await Promise.all([worker.runNext(),worker.runNext()]);
     expect(seat).toHaveBeenCalledTimes(1);
     expect(await svc.latest('a',selection)).toMatchObject({status:'succeeded',result:valid});
@@ -68,7 +68,7 @@ describe('chart analysis isolated job',()=>{
     expect((await svc.latest('a',{symbol:'V',timeframe:'1w'}))?.id).toBe(job.id);
     expect((await svc.start('a',weekly,snapshot)).id).toBe(job.id);
     const seat=vi.fn(async(_cfg,prompt,schema)=>{expect(prompt).toContain('日线');expect(prompt).toContain('周线');expect(prompt).toContain(weekBars[0].time);expect(prompt).toContain(bars[24].time);return {value:schema.parse(payload),model:'fixture'};}) as unknown as typeof runCodexSeat;
-    await createChartAiWorker(db,config,seat).runNext();
+    await createChartAiWorker(db,config,seat,async()=>{throw Error('context fixture unavailable');}).runNext();
     expect(seat).toHaveBeenCalledTimes(1);
     const d=await svc.latest('a',selection),w=await svc.latest('a',{symbol:'V',timeframe:'1w'});
     expect(d).toMatchObject({id:job.id,timeframe:'1d',result:valid,combinedSummary:payload.combinedSummary,comparison:{timeframe:'1w',summary:'Weekly structure'}});
@@ -94,7 +94,7 @@ describe('chart analysis isolated job',()=>{
     await svc.jobs.updateOne({id:job.id},{$set:{status:'running',lease:'dead',leaseUntil:new Date(Date.now()-100)}});expect(await svc.latest('a',selection)).toMatchObject({status:'failed',error:'worker_interrupted'});
     await svc.start('a',snapshot);
     const seat=vi.fn(async()=>({value:{...valid,pattern:{...valid.pattern,drawings:[{type:'candle_range',startTime:'2025-01-01',endTime:'2026-01-25'}]}},model:'fixture'})) as unknown as typeof runCodexSeat;
-    await createChartAiWorker(db,config,seat).runNext();
+    await createChartAiWorker(db,config,seat,async()=>{throw Error('context fixture unavailable');}).runNext();
     expect(await svc.latest('a',selection)).toMatchObject({status:'failed',error:'chart_invalid_anchors'});
  });
  it('isolates historical jobs, masks ticker/dates/price in tool-free worker, and restores structured prices/anchors',async()=>{
@@ -115,7 +115,7 @@ describe('chart analysis isolated job',()=>{
         const v={summary:'Blind result',keyLevels:[{kind:'support',label:'Support',low:100,high:100,reason:'Relative support'}],pattern:{label:'Range',note:'Observed',drawings:[{type:'candle_range',startTime:'2000-01-03',endTime:'2000-01-03'}]},signal:{direction:'BUY',rationale:'Condition',entryPrice:100,stopLoss:90,takeProfit:110}};
         return {value:schema.parse({combinedSummary:'Relative result',daily:v,weekly:{...v,pattern:null}}),model:'fixture'};
     }) as unknown as typeof runCodexSeat;
-    await createChartAiWorker(db,config,seat).runNext();
+    await createChartAiWorker(db,config,seat,async()=>{throw Error('context fixture unavailable');}).runNext();
     const historical=await svc.latest('a',historicalDay,'historical');
     expect(historical).toMatchObject({mode:'historical',asOf,status:'succeeded',result:{keyLevels:[{low:dailyBars.at(-1)!.close,high:dailyBars.at(-1)!.close}],signal:{entryPrice:dailyBars.at(-1)!.close}}});
     expect(historical!.finishedAt!.slice(0,10)).not.toBe(asOf);

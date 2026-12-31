@@ -38,7 +38,7 @@ export const chartAiMultiGeneratedResult=z.strictObject({
     weekly:chartAiGeneratedResult
 });
 export type ChartAiMultiResult=z.infer<typeof chartAiMultiGeneratedResult>;
-export type ChartAiResult=z.infer<typeof chartAiResult>&{schemaVersion?:2;patterns?:PatternReport[];hypotheses?:Hypothesis[];supportingPatternIds?:string[];opposingPatternIds?:string[];scanSummary?:{scanRunId?:string;dataSnapshotHash?:string;rawCount:number;uniqueCount:number;deduplicatedCount:number;rejectedCount:number;selectedCount:number;discoveryCount?:number;closedThrough:string|null;closedThroughSession?:string|null;priceBasis?:string;warnings:string[]}};
+export type ChartAiResult=z.infer<typeof chartAiResult>&{schemaVersion?:2;patterns?:PatternReport[];hypotheses?:Hypothesis[];supportingPatternIds?:string[];opposingPatternIds?:string[];scanSummary?:{scanRunId?:string;dataSnapshotHash?:string;rawCount:number;uniqueCount:number;deduplicatedCount:number;rejectedCount:number;selectedCount:number;discoveryCount?:number;closedThrough:string|null;closedThroughSession?:string|null;priceBasis?:string;marketContext?:import('./chart-pattern-v2').MarketContext|null;warnings:string[]}};
 export type ChartAiKeyLevel=z.infer<typeof keyLevel>;
 export type ChartAiVersionMode='latest'|'history'|'specified';
 export type ChartAiRunMetadata={mode?:'historical'|'scheduled';asOf?:string;scheduleId?:string};

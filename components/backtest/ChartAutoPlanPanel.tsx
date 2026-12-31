@@ -1,6 +1,7 @@
 'use client';
 import {useCallback,useEffect,useState} from 'react';
 import Link from 'next/link';
+import {getStudy} from './PatternStudyPanel';
 import {RefreshCw,Save,CalendarClock} from 'lucide-react';
 import {autoPlanInput,emptyAutoPlan,type AutoList,type AutoPlan,type AutoRun,type AutoPlanInput} from '@/lib/chart-auto-plan';
 const sources=[['holdings','IBKR 持仓（含美股期权标的）'],['watchlist','星标自选股'],['explicit','指定股票池']] as const;
@@ -9,6 +10,8 @@ const explanation=(code:string)=>({holdings_missing:'没有可用 IBKR 持仓报
 const field='w-full rounded-lg border border-line bg-frame p-2 text-sm';
 const dateText=(iso?:string|null)=>iso?iso.slice(0,16).replace('T',' ')+' UTC':'—';
 export default function ChartAutoPlanPanel(){
+    const [study,setStudy]=useState<{pending:number;scored:number;unscorable:number;nextDue:string|null}|null>(null);
+    useEffect(()=>{const c=new AbortController();const load=()=>void getStudy({cohort:'prospective',timeframe:'1d',window:'20'},c.signal).then(r=>setStudy(r.checkpoints??null)).catch(()=>{});load();const timer=setInterval(load,60_000);return()=>{clearInterval(timer);c.abort();};},[]);
     const [data,setData]=useState<AutoList|null>(null),[draft,setDraft]=useState<AutoPlan>(emptyAutoPlan),[symbols,setSymbols]=useState(''),[dirty,setDirty]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState(''),[disabled,setDisabled]=useState(false),[paged,setPaged]=useState(false);
     const apply=useCallback((p:AutoPlan)=>{setDraft(p);setSymbols(p.symbols.join(', '));setDirty(false);},[]);
     const load=useCallback(async(before?:string,refreshDraft=false)=>{
@@ -47,7 +50,7 @@ export default function ChartAutoPlanPanel(){
                 <div className="flex flex-wrap gap-2 items-center"><button className="btn btn-primary" disabled={busy||!dirty} onClick={()=>void save()}><Save className="size-4"/> 保存设置</button><button className="btn btn-ghost" disabled={busy} onClick={()=>{setError('');setNotice('');void load(undefined,true);}}><RefreshCw className="size-4"/> 刷新</button><span className="text-xs text-faint">最后更新 {dateText(data.plan.updatedAt)}</span></div>
             </>}
         </div>
-        <div className="rounded-lg border border-line bg-card p-4 space-y-2"><h3 className="font-semibold">计划批次</h3>
+        <div className="rounded-lg border border-line bg-card p-4 space-y-2"><h3 className="font-semibold">计划批次</h3>{study&&<p className="text-xs text-faint">形态验证（20交易日）：未成熟 {study.pending} · 已评分 {study.scored} · 不可评 {study.unscorable} · 下一批到期 {study.nextDue??"—"}</p>}
             {!data?.batches.length&&<p className="text-sm text-faint">尚无批次。启用后等待下一个收盘检查窗口。</p>}
             {data?.batches.map(b=><details key={b.session} className="rounded-lg border border-line bg-frame p-2 text-sm"><summary className="cursor-pointer">{b.session} · {b.symbols.length} 只 · {b.closedAt?'窗口已关闭':'处理中'}</summary><p className="mt-2 text-xs break-all">{b.symbols.join(', ')||'股票池为空'}</p>{b.holdingsDate&&<p className="text-xs text-faint">持仓报表日 {b.holdingsDate}</p>}{b.warnings.map(w=><p className="text-xs text-warn" key={w}>{explanation(w)}</p>)}</details>)}
         </div>

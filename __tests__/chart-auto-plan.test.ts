@@ -132,14 +132,14 @@ it('integrates automatic plan → actual chart worker → permanent validation l
   const chart=createChartAiJobs(db),snapshot=confirmedChartSnapshot('V',session,yahoo(),clock.now);
   const seat=vi.fn(async(_cfg,prompt,schema)=>{const blind=prompt.includes('匿名指数');const generic={summary:'Observed structure',selections:[],discoveries:[],supportingPatternIds:[],opposingPatternIds:[],keyLevels:[],signal:{direction:'HOLD',rationale:'No confirmed structure',entryPrice:null,stopLoss:null,takeProfit:null}};return {value:schema.parse({daily:generic,weekly:generic,combinedSummary:'Both frames'}),model:'fixture'};}) as unknown as typeof runCodexSeat;
   clock.now=new Date('2026-06-10T13:35Z');vi.setSystemTime(clock.now);
-  expect(await createChartAiWorker(db,settings,seat).runNext()).toBe(true);
+  expect(await createChartAiWorker(db,settings,seat,async()=>{throw Error('context fixture unavailable');}).runNext()).toBe(true);
   await service.runNext(owner);
   const completed=(await service.list(owner)).runs[0];expect(completed.status).toBe('succeeded');expect(completed.jobId).toBe(before.jobId);expect(completed.finishedAt).toBe(clock.now.toISOString());
   const bt=createBacktestService(db,undefined,()=>clock.now);await bt.register(owner);
   const v=await bt.chartValidation(owner,completed.jobId!,'1d');expect(v).toMatchObject({cohort:'prospective',source:{asOf:session,chartMode:'scheduled',issuedAt:clock.now.toISOString()}});
   expect(v.checkpoints[0].dueDate).toBe('2026-06-17');
   const h=await chart.start(owner,snapshot.daily,snapshot.weekly,{mode:'historical',asOf:session});
-  expect(await createChartAiWorker(db,settings,seat).runNext()).toBe(true);
+  expect(await createChartAiWorker(db,settings,seat,async()=>{throw Error('context fixture unavailable');}).runNext()).toBe(true);
   await bt.register(owner);const sim=await bt.chartValidation(owner,h.id,'1d');
   expect(sim.cohort).toBe('simulation');expect(sim.checkpoints[0].dueDate).toBe('2026-06-16');
   expect((await chart.latest(owner,snapshot.daily))?.id).toBe(before.jobId);expect((await chart.latest(owner,snapshot.daily,'historical'))?.id).toBe(h.id);
