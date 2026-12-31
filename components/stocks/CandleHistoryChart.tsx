@@ -19,6 +19,8 @@ import { SIGNAL_STYLES, type ChartSignalGroup } from '@/lib/chart-signals';
 import { displaySignalPlan } from './trade-plan-display';
 import { createTradePlanPrimitive } from './trade-plan-primitive';
 import {createAiOverlayPrimitive,type PatternFill} from './chart-ai-overlay-primitive';
+import {createPatternStructurePrimitive,type StructureGroup} from './chart-pattern-structure-primitive';
+import type {PatternDisplayMode} from '@/lib/chart-pattern-structure';
 import {patternWithBands,type AiOverlaySegment} from '@/lib/chart-ai-overlays';
 import { TradeSignalDetails } from '@/components/stocks/TradeSignalPanel';
 import { FundamentalEventPreview, useFundamentals } from '@/components/stocks/FundamentalResearch';
@@ -82,6 +84,10 @@ type Props = {
     showAiLevels?:boolean;
     showAiSignals?:boolean;
     aiOpacity?:number;
+    aiPatternDisplay?:PatternDisplayMode;
+    aiPatternNodes?:boolean;
+    aiPatternFocus?:string|null;
+    onAiPatternFocus?:(key:string|null)=>void;
     drawings: readonly ManualChartDrawing[];
     onDrawingsChange: (drawings: ManualChartDrawing[]) => void;
     onLoadOlder?: () => void;
@@ -257,7 +263,7 @@ function addStudies(chart: IChartApi, bars: ChartBar<ChartTime>[], studies: Stud
 
 export default function CandleHistoryChart({
     bars, interval, timeZone, studies, indicatorParameters, volumeVisible = true, logarithmicPriceScale, hollowCandles, signalGroups, selectedId, onSelectSignal, currency, portfolioMarkers, portfolioCost, portfolioFocus, eventGroups, earningsGroups, corporateActionGroups,
-    patternDrawing, aiSegments, showAiPatterns, showAiLevels, showAiSignals, aiOpacity=.17, drawings, onDrawingsChange, onLoadOlder, historyComplete = false, historyNotice, onOpenIntraday, snapshotRef, symbolForSnapshot, toolbarContainer, chartType = 'candles', comparisonPoints, comparisonSymbol, drawingsLocked = false, onDrawingsLockChange,
+    patternDrawing, aiSegments, showAiPatterns, showAiLevels, showAiSignals, aiOpacity=.17, aiPatternDisplay='structure-fill', aiPatternNodes=true, aiPatternFocus=null, onAiPatternFocus, drawings, onDrawingsChange, onLoadOlder, historyComplete = false, historyNotice, onOpenIntraday, snapshotRef, symbolForSnapshot, toolbarContainer, chartType = 'candles', comparisonPoints, comparisonSymbol, drawingsLocked = false, onDrawingsLockChange,
     syncDrawings = false, onSyncDrawings, hasIndicators = false, indicatorsHidden = false, onHideIndicators, onRemoveIndicators,
 }: Props) {
     const locale = useLocale();
@@ -684,17 +690,32 @@ export default function CandleHistoryChart({
             }
         };
         if(patternDrawing)rememberFills(patternWithBands(patternDrawing.drawings));
+        const structures:StructureGroup[]=[];
         if(showAiPatterns)for(const seg of aiSegments){
             if(!seg.drawings.length)continue;
-            // Existing manually/MCP-published identical geometry takes precedence.
             const seen=new Set((patternDrawing?.drawings??[]).map(d=>JSON.stringify(d)));
-            const groups=seg.patternGroups??[{id:'legacy',label:seg.version.result?.pattern?.label??'形态',color:undefined,drawings:seg.drawings}];
-            for(const group of groups){const drawings=group.drawings.filter(d=>!seen.has(JSON.stringify(d)));if(!drawings.length)continue;const shaded=patternWithBands(drawings);rememberFills(shaded);primitives.push(createChartDrawingPrimitive(api,series,shaded,false,(seg.version.mode==='historical'?'历史模拟 '+seg.version.asOf:'AI '+(seg.version.finishedAt??seg.version.createdAt).slice(0,10))+' · '+group.label,-1,group.color));}
+            const groups=seg.patternGroups??[{id:'legacy',label:seg.version.result?.pattern?.label??'形态',color:undefined,drawings:seg.drawings,structure:null}];
+            for(const group of groups){
+                const drawings=group.drawings.filter(d=>!seen.has(JSON.stringify(d)));if(!drawings.length)continue;
+                const label=(seg.version.mode==='historical'?'历史模拟 '+seg.version.asOf:'AI '+(seg.version.finishedAt??seg.version.createdAt).slice(0,10))+' · '+group.label;
+                if(aiPatternDisplay!=='bounds'&&group.structure&&group.color&&drawings.length===group.drawings.length){
+                    structures.push({key:seg.version.id+':'+seg.version.timeframe+':'+group.id,label,color:group.color,structure:group.structure});
+                }else{
+                    const shaded=patternWithBands(drawings);rememberFills(shaded);
+                    const fallback=aiPatternDisplay!=='bounds'&&group.id!=='legacy'&&!group.structure?label+' · 原始边界':label;
+                    primitives.push(createChartDrawingPrimitive(api,series,shaded,false,fallback,-1,group.color));
+                }
+            }
         }
         if(showAiLevels||showAiSignals)primitives.push(createAiOverlayPrimitive(api,series,aiSegments,!!showAiLevels,!!showAiSignals,aiOpacity,planActive?planZones:[],patternFills));
+        const structurePrimitive=structures.length?createPatternStructurePrimitive(api,series,structures,{mode:aiPatternDisplay,nodes:aiPatternNodes,opacity:aiOpacity,focus:aiPatternFocus}):null;
+        if(structurePrimitive)primitives.push(structurePrimitive);
         primitives.forEach(p=>series.attachPrimitive(p));
-        return ()=>{if(chart.current===api)primitives.forEach(p=>series.detachPrimitive(p));};
-    },[chartType,hasVolume,locale,price,timeLabels,aiSegments,showAiPatterns,showAiLevels,showAiSignals,aiOpacity,patternDrawing,planActive,planZones,barIndices]);
+        const click=({point,paneIndex}:import('lightweight-charts').MouseEventParams)=>{if(!point||paneIndex!==0||!isCursor(tool)||selectedDrawingIndex>=0)return;const hit=structurePrimitive?.hitAt(point);if(hit)onAiPatternFocus?.(aiPatternFocus===hit.key?null:hit.key);};
+        const hover=({point,paneIndex}:import('lightweight-charts').MouseEventParams)=>structurePrimitive?.hover(isCursor(tool)&&paneIndex===0?point:undefined);
+        if(structurePrimitive){api.subscribeClick(click);api.subscribeCrosshairMove(hover);}
+        return ()=>{if(chart.current===api){if(structurePrimitive){api.unsubscribeClick(click);api.unsubscribeCrosshairMove(hover);}primitives.forEach(p=>series.detachPrimitive(p));}};
+    },[chartType,hasVolume,locale,price,timeLabels,aiSegments,showAiPatterns,showAiLevels,showAiSignals,aiOpacity,patternDrawing,planActive,planZones,barIndices,aiPatternDisplay,aiPatternNodes,aiPatternFocus,onAiPatternFocus,tool,selectedDrawingIndex]);
 
     useEffect(() => {
         const api = chart.current;
@@ -1287,7 +1308,7 @@ export default function CandleHistoryChart({
                             </span>
                         </div>}
                         <div className="relative min-h-0 flex-1">
-                            <div ref={host} data-stock-candles data-ai-version-count={aiSegments?.length??0} data-ai-levels-active={showAiLevels?"true":"false"} data-chart-pattern-active={patternDrawing?.id} data-trade-plan-active={planActive ? selectedId : undefined}
+                            <div ref={host} data-stock-candles data-ai-version-count={aiSegments?.length??0} data-ai-levels-active={showAiLevels?"true":"false"} data-ai-pattern-display={aiPatternDisplay} data-ai-pattern-nodes={aiPatternNodes?"true":"false"} data-ai-structure-count={showAiPatterns&&aiPatternDisplay!=='bounds'?(aiSegments??[]).flatMap(s=>s.patternGroups??[]).filter(g=>!!g.structure).length:0} data-ai-pattern-focus={aiPatternFocus??''} data-chart-pattern-active={patternDrawing?.id} data-trade-plan-active={planActive ? selectedId : undefined}
                                 tabIndex={0} aria-label="Chart canvas"
                                 onKeyDown={event => {
                                     if(event.key==='Escape'){chooseDrawing(undefined);return;}

@@ -37,6 +37,7 @@ import { EXTERNAL_STUDIES } from "@/lib/chart-external-studies";
 import ChartAiAnalysisPanel from "@/components/stocks/ChartAiAnalysisPanel";
 import {useChartAiHistory} from "@/components/stocks/use-chart-ai-history";
 import {buildAiOverlaySegments} from "@/lib/chart-ai-overlays";
+import {DEFAULT_PATTERN_DISPLAY,patternDisplayMode,type PatternDisplayMode} from "@/lib/chart-pattern-structure";
 import type {ChartAiVersionMode} from "@/lib/chart-ai";
 import ChartPatternPanel from "@/components/stocks/ChartPatternPanel";
 import type { ManualChartDrawing } from "@/components/stocks/chart-drawing-primitive";
@@ -238,8 +239,11 @@ export default function StockChart({ symbol, tvSymbol, scriptUrl, history, signa
     const [aiPatternVisibility,setAiPatternVisibility]=useState<Record<string,boolean>>({});
     const [aiPatternFilter,setAiPatternFilter]=useState({category:'all',status:'all'});
     const [aiOpacity,setAiOpacity]=useState(17);
-    const changeAiMode=(mode:ChartAiVersionMode,id?:string)=>setVersionChoice({key:aiKey,mode,id:id??aiVersion?.id??''});
-    const changeSimulation=(enabled:boolean)=>setSimulationChoice({symbol,enabled});
+    const [aiPatternDisplay,setAiPatternDisplay]=useState<PatternDisplayMode>(DEFAULT_PATTERN_DISPLAY);
+    const [aiPatternNodes,setAiPatternNodes]=useState(true);
+    const [aiPatternFocus,setAiPatternFocus]=useState<string|null>(null);
+    const changeAiMode=(mode:ChartAiVersionMode,id?:string)=>{setAiPatternFocus(null);setVersionChoice({key:aiKey,mode,id:id??aiVersion?.id??''});};
+    const changeSimulation=(enabled:boolean)=>{setAiPatternFocus(null);setSimulationChoice({symbol,enabled});};
 
     const [extraHistory, setExtraHistory] = useState<Partial<Record<ExtraChartInterval, HistoryResult>>>({});
     const [drawingHistory, setDrawingHistory] = useState<Partial<Record<ChartInterval, DrawingHistory>>>({});
@@ -767,8 +771,15 @@ export default function StockChart({ symbol, tvSymbol, scriptUrl, history, signa
                                     <DropdownMenuLabel>图表标注</DropdownMenuLabel>
                                     <DropdownMenuCheckboxItem checked={showPatterns} onCheckedChange={setPatternVisibility}>{patternText('toggle')} / K线形态</DropdownMenuCheckboxItem>
                                     {aiHistory.data.enabled&&<><DropdownMenuCheckboxItem checked={showAiLevels} onCheckedChange={setShowAiLevels}>AI 关键价位</DropdownMenuCheckboxItem>
+                                    <DropdownMenuSeparator/><DropdownMenuLabel>形态显示样式</DropdownMenuLabel>
+                                    <DropdownMenuRadioGroup value={aiPatternDisplay} onValueChange={v=>{setAiPatternDisplay(patternDisplayMode(v));setAiPatternFocus(null);}}>
+                                        <DropdownMenuRadioItem value="structure-fill">结构轮廓 + 色块</DropdownMenuRadioItem>
+                                        <DropdownMenuRadioItem value="structure">仅结构轮廓</DropdownMenuRadioItem>
+                                        <DropdownMenuRadioItem value="bounds">仅上下界（旧版）</DropdownMenuRadioItem>
+                                    </DropdownMenuRadioGroup>
+                                    <DropdownMenuCheckboxItem checked={aiPatternNodes} onCheckedChange={setAiPatternNodes} disabled={aiPatternDisplay==='bounds'}>显示转折点</DropdownMenuCheckboxItem>
                                     <DropdownMenuSeparator/><div className="p-2 text-xs">色块透明度 <input aria-label="AI level opacity" type="range" min="10" max="35" value={aiOpacity} onChange={e=>setAiOpacity(Number(e.target.value))}/></div>
-                                    <DropdownMenuItem onSelect={()=>{setHiddenAiLevels([]);setAiOpacity(17);setShowAiLevels(true);setPatternVisibility(true);}}>重置图层</DropdownMenuItem></>}
+                                    <DropdownMenuItem onSelect={()=>{setHiddenAiLevels([]);setAiOpacity(17);setShowAiLevels(true);setPatternVisibility(true);setAiPatternDisplay(DEFAULT_PATTERN_DISPLAY);setAiPatternNodes(true);setAiPatternFocus(null);}}>重置图层</DropdownMenuItem></>}
                                 </DropdownMenuContent>
                             </DropdownMenu>}
                             {bars && (
@@ -824,7 +835,7 @@ export default function StockChart({ symbol, tvSymbol, scriptUrl, history, signa
                             </button>}
                         </div>
                     </div>
-                    {aiOpen&&bars&&(interval==='1d'||interval==='1w')&&<ChartAiAnalysisPanel key={aiKey} simulation={simulation} onSimulation={changeSimulation} symbol={symbol} timeframe={interval} history={aiHistory} version={aiVersion??null} mode={aiMode} onMode={changeAiMode} patternFilter={aiPatternFilter} onPatternFilter={setAiPatternFilter} patternVisibility={aiPatternVisibility} onTogglePattern={(key,visible)=>setAiPatternVisibility(prev=>({...prev,[key]:visible}))} visibleLevels={hiddenAiLevels} onToggleLevel={key=>setHiddenAiLevels(prev=>prev.includes(key)?prev.filter(k=>k!==key):[...prev,key])}
+                    {aiOpen&&bars&&(interval==='1d'||interval==='1w')&&<ChartAiAnalysisPanel key={aiKey} simulation={simulation} onSimulation={changeSimulation} symbol={symbol} timeframe={interval} history={aiHistory} version={aiVersion??null} mode={aiMode} onMode={changeAiMode} patternFilter={aiPatternFilter} onPatternFilter={setAiPatternFilter} patternVisibility={aiPatternVisibility} patternFocus={aiPatternFocus} onPatternFocus={setAiPatternFocus} onTogglePattern={(key,visible)=>setAiPatternVisibility(prev=>({...prev,[key]:visible}))} visibleLevels={hiddenAiLevels} onToggleLevel={key=>setHiddenAiLevels(prev=>prev.includes(key)?prev.filter(k=>k!==key):[...prev,key])}
                         onPattern={p=>{setSavedAiPatterns(prev=>[p,...prev.filter(x=>x.id!==p.id)]);setPatternId(p.id);setPatternVisibility(true);}}
                         onSignal={p=>{setSavedAiSignals(prev=>[p,...prev.filter(x=>x.id!==p.id)]);setShowSignals(true);setSelected(p.id);}}/>}
                     {comparisonOpen && <ChartCompare symbol={symbol} value={comparisonSymbol} container={fullscreen ? frame.current : undefined}
@@ -860,7 +871,7 @@ export default function StockChart({ symbol, tvSymbol, scriptUrl, history, signa
                             }}
                             logarithmicPriceScale={effectivePriceScale === 'logarithmic'} hollowCandles={candleStyle === 'hollow'}
                             currency={chartCurrency} portfolioMarkers={stockMarkers} portfolioCost={ibkrCost} portfolioFocus={interval==='1d'?focusTrade:undefined} signalGroups={showSignals ? activeGroups : noSignalGroups}
-                            selectedId={selectedId} onSelectSignal={setSelected} eventGroups={chartEvents} earningsGroups={earningsGroups} corporateActionGroups={corporateActionGroups} patternDrawing={patternDrawing} aiSegments={simulation&&aiVersion?.snapshot.source!==activeHistory?.source?[]:aiSegments} showAiPatterns={showPatterns} showAiLevels={showAiLevels} showAiSignals={showSignals} aiOpacity={aiOpacity/100}
+                            selectedId={selectedId} onSelectSignal={setSelected} eventGroups={chartEvents} earningsGroups={earningsGroups} corporateActionGroups={corporateActionGroups} patternDrawing={patternDrawing} aiSegments={simulation&&aiVersion?.snapshot.source!==activeHistory?.source?[]:aiSegments} showAiPatterns={showPatterns} showAiLevels={showAiLevels} showAiSignals={showSignals} aiOpacity={aiOpacity/100} aiPatternDisplay={aiPatternDisplay} aiPatternNodes={aiPatternNodes} aiPatternFocus={aiPatternFocus} onAiPatternFocus={setAiPatternFocus}
                             drawings={displayedDrawings.current} onDrawingsChange={updateDrawings}
                             drawingsLocked={drawingsLocked} onDrawingsLockChange={onDrawingsLockChange}
                             syncDrawings={syncDrawings} onSyncDrawings={toggleDrawingSync}
