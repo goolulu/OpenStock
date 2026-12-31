@@ -110,6 +110,7 @@ export function createChartAiWorker(db:Db,config:Config|null,seat=runCodexSeat){
                     const scanLedgers={[job.snapshot.timeframe]:a,[job.companionSnapshot.timeframe]:b};
                     // The scanner denominator is durable even if Codex times out.
                     const analysis=chartV2Analysis(job.owner,cohort,job.snapshot,job.companionSnapshot,a,b,job.mode==='historical');
+                    if(Buffer.byteLength(JSON.stringify(scanLedgers),'utf8')>10*1024*1024)throw Error('chart_scan_ledger_too_large');
                     const persisted=await svc.jobs.updateOne(where,{$set:{scanLedgers},$unset:{expiresAt:''}});if(!persisted.matchedCount||controller.signal.aborted)throw Error('run_interrupted');
                     const {value,model}=await seat(config,analysis.prompt,chartAiV2Response,TIMEOUT,controller.signal);
                     const decoded=analysis.decode(value);a.modelVersion=model;b.modelVersion=model;
@@ -123,7 +124,7 @@ export function createChartAiWorker(db:Db,config:Config|null,seat=runCodexSeat){
             await svc.jobs.updateOne(where,{$set:{status:'succeeded',active:false,...output,finishedAt:new Date().toISOString()},$unset:{lease:'',leaseUntil:'',expiresAt:''}});
         }catch(e){
             const code=e instanceof Error?e.message:'';
-            const error=/^(codex_[a-z_]+|run_interrupted|chart_invalid_[a-z_]+)$/.test(code)?code:'chart_analysis_failed';
+            const error=/^(codex_[a-z_]+|run_interrupted|chart_invalid_[a-z_]+|chart_scan_ledger_too_large)$/.test(code)?code:'chart_analysis_failed';
             await svc.jobs.updateOne(where,{$set:{status:'failed',active:false,error},$unset:{lease:'',leaseUntil:''}});
         }finally{clearInterval(heartbeat);signal?.removeEventListener('abort',stop);}
         return true;

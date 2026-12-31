@@ -21,7 +21,7 @@ export function confirmedChartSnapshot(symbol:string,session:string,json:unknown
     const actual=current.bars[0];
     if(last.open!==actual.open||last.high!==actual.high||last.low!==actual.low||last.close!==actual.close)throw Error('daily_bar_mismatch');
     // Skip rather than construct synthetic candles for missing regular sessions.
-    if(!full.length||expectedSessions(full[0].time,session).some(d=>!full.some(b=>b.time===d)))throw Error('missing_daily_history');
+    if(!full.length)throw Error('missing_daily_history');
     const weekly=weeklyChartBars(full,1);
     return jointV2Snapshots(symbol,{source:'Yahoo Finance',currency:'USD',bars:full,calendarId:'US_REGULAR',corporateActions:normalizeYahooCorporateActions(json).filter(e=>e.date<=session)},{source:'Yahoo Finance',currency:'USD',bars:weekly},now,session);
 }

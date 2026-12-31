@@ -22,7 +22,7 @@ function waves(values:number[],base=100,start=30){
  for(let k=1;k<=4;k++)prices.push(end+dir*k*.2);
  return {bars:prices.map((v,i)=>bar(v,i)),indices};
 }
-function snap(bars:Bar[],closedThrough=bars.at(-1)!.time,timeframe:'1d'|'1w'='1d'):ChartAiSnapshot{return checkedSnapshot({symbol:'SECRETCO',timeframe},'fixture','USD',bars,new Date('2026-12-31T12:00Z'),{schemaVersion:2,closedThrough,asOf:closedThrough,calendarId:'US_REGULAR',priceBasis:'fixture'});}
+function snap(bars:Bar[],closedThrough=bars.at(-1)!.time,timeframe:'1d'|'1w'='1d'):ChartAiSnapshot{return checkedSnapshot({symbol:'SECRETCO',timeframe},'fixture','USD',bars,new Date('2026-12-31T12:00Z'),{schemaVersion:2,closedThrough,asOf:closedThrough,calendarId:'US_REGULAR',priceBasis:'fixture',corporateActionsAvailable:true,corporateActions:[]});}
 function claimed(type:PatternType,values:number[],base=100){const f=waves(values,base);return validateDiscovery(snap(f.bars),{type,label:type,note:'fixture',anchorTimes:f.indices.map(i=>f.bars[i].time)});}
 describe('causal deterministic geometry',()=>{
  it('requires two right-hand bars before revealing a pivot, never uses a partial candle',()=>{
@@ -75,7 +75,7 @@ describe('V2 immutable scan and model boundary',()=>{
  const f=waves([110,96,110,95,112,97,115,99,116,100,115,98]);const s=snap(f.bars);
  it('per-period target and warmup, partial week ends after the prior complete week',()=>{
   const bars=dates.slice(0,620).map((_,i)=>bar(100+i*.1,i)),day=bars.at(-1)!.time,week=weeklyChartBars(bars);
-  const snap=jointV2Snapshots('V',{source:'Yahoo Finance',currency:'USD',bars},{source:'Yahoo Finance',currency:'USD',bars:week},new Date('2026-12-31T15:00Z'),day);
+  const snap=jointV2Snapshots('V',{source:'Yahoo Finance',currency:'USD',bars,calendarId:'US_REGULAR',corporateActions:[]},{source:'Yahoo Finance',currency:'USD',bars:week},new Date('2026-12-31T15:00Z'),day);
   expect(snap.daily.bars).toHaveLength(250);expect(snap.daily.v2!.warmupBars.length).toBe(370);expect(snap.weekly.v2!.knownSessions![snap.weekly.v2!.closedThrough!]<=day).toBe(true);
  });
  it('scan counts and stable IDs are independent of ranking/owner/cohort; full ledger persists if model omits shapes',()=>{
@@ -102,7 +102,7 @@ beforeAll(async()=>{mongo=await MongoMemoryServer.create();client=new MongoClien
 afterAll(async()=>{await client?.close();await mongo?.stop();});
 beforeEach(async()=>{await db.dropDatabase();});
 it('worker persists full scan even on remote failure, never publishes, retains selected V2 output & scoped saves',async()=>{
- const b=dates.slice(0,600).map((_,i)=>bar(100+Math.sin(i/4)*5+i*.01,i)),w=weeklyChartBars(b),now=new Date('2026-12-31T12:00Z'),d=jointV2Snapshots('V',{source:'Yahoo Finance',currency:'USD',bars:b},{source:'Yahoo Finance',currency:'USD',bars:w},now,b.at(-1)!.time);
+ const b=dates.slice(0,600).map((_,i)=>bar(100+Math.sin(i/4)*5+i*.01,i)),w=weeklyChartBars(b),now=new Date('2026-12-31T12:00Z'),d=jointV2Snapshots('V',{source:'Yahoo Finance',currency:'USD',bars:b,calendarId:'US_REGULAR',corporateActions:[]},{source:'Yahoo Finance',currency:'USD',bars:w},now,b.at(-1)!.time);
  const svc=createChartAiJobs(db),job=await svc.start('a',d.daily,d.weekly),cfg={owner:'a',url:'ws://localhost:1234',token:'x'.repeat(40),cwd:'/tmp'};
  const fail=vi.fn(async()=>{throw Error('codex_timeout');}) as unknown as typeof runCodexSeat;
  await createChartAiWorker(db,cfg,fail).runNext();const failed=await svc.jobs.findOne({id:job.id});expect(failed?.status).toBe('failed');expect(failed?.scanLedgers?.['1d']?.uniqueCount).toBeGreaterThan(3);expect(failed).not.toHaveProperty('expiresAt');
@@ -144,4 +144,58 @@ it('records exclusion for known split inside geometry without claiming a confirm
  const scan=scanSnapshot(s,'split');expect(scan.excludedCandidates?.some(c=>c.type==='double_top')).toBe(true);expect(scan.candidates.some(c=>c.type==='double_top')).toBe(false);
  expect(scan.rawCount).toBe(scan.uniqueCount+scan.deduplicatedCount+(scan.excludedCandidates?.length??0));
  expect(validateDiscovery(s,{type:'double_top',label:'x',note:'x',anchorTimes:f.indices.map(i=>f.bars[i].time)})).toBeNull();
+});
+
+it('neutral range confirms either direction, records breakout direction and rejects a return inside; continuous trend expires',()=>{
+ const b=dates.slice(0,70).map((_,i)=>bar(100,i)),condition=(op:'close_above'|'close_below',price:number)=>({op,price,confirmBars:1,minimumVolumeRatio:null});
+ const base={direction:'neutral' as const,category:'consolidation' as const,knownAt:b[0].time,events:[],trigger:condition('close_above',105),invalidation:condition('close_below',95)};
+ const down=evaluateCandidate(base,[bar(100,0),bar(94,1)]);
+ expect(down).toMatchObject({status:'confirmed',breakoutDirection:'bearish'});expect(down.events.at(-1)?.breakoutDirection).toBe('bearish');
+ expect(evaluateCandidate({...base,events:down.events,breakoutDirection:'bearish'},[bar(100,0),bar(94,1),bar(96,2)]).status).toBe('invalidated');
+ expect(evaluateCandidate(base,[bar(100,0),bar(106,1)]).breakoutDirection).toBe('bullish');
+ expect(evaluateCandidate({...base,direction:'bullish',invalidation:condition('close_below',90)},b.map((x,i)=>bar(110,i))).status).toBe('expired');
+ expect(evaluateCandidate(base,b.slice(20)).status).toBe('ambiguous');
+});
+it('detects a breakout more than sixty bars ago and refuses unknown company-action data',()=>{
+ const b=dates.slice(0,130).map((_,i)=>bar(i===30?110:100,i,i===30?4000:1000));
+ const s=snap(b),scan=scanSnapshot(s,'long');expect(scan.candidates.some(x=>x.type==='volume_breakout'&&x.endTime===b[30].time)).toBe(true);
+ s.v2!.corporateActionsAvailable=false;expect(scanSnapshot(s,'unknown').candidates).toHaveLength(0);
+});
+it('requires calendar evidence even with asOf; truncates an ancient gap rather than discarding a contiguous suffix',()=>{
+ const b=dates.slice(0,620).map((_,i)=>bar(100+i*.1,i)).filter((_,i)=>i!==4),w=weeklyChartBars(b),day=b.at(-1)!.time,now=new Date('2026-12-31T15:00Z');
+ const src={source:'Yahoo Finance',currency:'USD',bars:b,corporateActions:[]},week={source:src.source,currency:src.currency,bars:w};
+ expect(jointV2Snapshots('V',src,week,now,day).daily.v2?.closedThrough).toBeNull();
+ const confirmed=jointV2Snapshots('V',{...src,calendarId:'US_REGULAR'},week,now,day);
+ expect(confirmed.daily.v2?.closedThrough).toBe(day);expect(confirmed.daily.bars.length).toBe(250);
+});
+
+it('small revisions do not fork confirmed candidate identity; frozen initial anchors and aliases survive',()=>{
+ const f=waves([110,96,110]),b=f.bars.concat(bar(94,f.bars.length)),first=freezeScan('a','scheduled','one',snap(b));
+ const old=first.candidates.find(x=>x.type==='double_top')!;expect(old.status).toBe('confirmed');
+ const revision=b.map(x=>({...x,open:x.open+.05,high:x.high+.05,low:x.low+.05,close:x.close+.05})).concat(bar(94,b.length));
+ const next=freezeScan('a','scheduled','two',snap(revision),first),current=next.candidates.find(x=>x.type==='double_top')!;
+ expect(current.candidateKey).toBe(old.candidateKey);expect(current.anchors).toEqual(old.anchors);expect(current.aliases.length).toBeGreaterThan(0);expect(next.carried?.some(c=>c.candidateKey===old.candidateKey)).toBe(false);
+});
+it('server refuses BUY even when the model hides a confirmed opposing scanner candidate; unknown anchors remain auditable',()=>{
+ const f=waves([110,96,110,95,112,97,115,99,116,100,115,98]),s=snap(f.bars),w=snap(f.bars.map((v,i)=>({...v,time:addDays('2020-01-06',i*7)})),addDays('2020-01-06',(f.bars.length-1)*7),'1w');w.v2!.asOf=s.v2!.asOf;
+ const a=freezeScan('a','manual','a',s),b=freezeScan('a','manual','a',w),bull=a.candidates.find(c=>c.direction==='bullish')!,bear=a.candidates.find(c=>c.direction==='bearish')!;expect(bull&&bear).toBeTruthy();bull.status=bear.status='confirmed';
+ const ana=chartV2Analysis('a','manual',s,w,a,b),id='c'+(a.offeredIds!.indexOf(bull.candidateKey)+1),out={summary:'support',keyLevels:[],signal:{direction:'BUY',rationale:'buy',entryPrice:100,stopLoss:90,takeProfit:110},selections:[{candidateKey:id,note:'ok'}],discoveries:[{label:'unknown',type:'custom',anchorTimes:[s.bars[0].time,s.bars[1].time],note:'unknown'}],supportingPatternIds:[id],opposingPatternIds:[]};
+ const d=ana.decode({combinedSummary:'ok',daily:out,weekly:{...out,signal:null,selections:[],discoveries:[],supportingPatternIds:[]}});
+ expect(d.result.signal?.direction).toBe('HOLD');expect(a.hypotheses[0].anchorTimes).toEqual(out.discoveries[0].anchorTimes);
+});
+it('a rediscovered candidate outside the offered prompt belongs only to discovery, not agent selection',()=>{
+ const f=waves([110,96,110]),s=snap(f.bars),w=snap(f.bars.map((v,i)=>({...v,time:addDays('2020-01-06',i*7)})),addDays('2020-01-06',(f.bars.length-1)*7),'1w');w.v2!.asOf=s.v2!.asOf;
+ const a=freezeScan('a','manual','one',s),b=freezeScan('a','manual','one',w),real=a.candidates.find(c=>c.type==='double_top')!;
+ a.candidates=[real,...Array.from({length:85},(_,i)=>({...real,candidateKey:'fixture'+i,knownAt:addDays(real.knownAt,1),anchors:real.anchors.map(x=>({...x,time:'2026-01-01'}))}))];a.uniqueCount=a.candidates.length;
+ const ana=chartV2Analysis('a','manual',s,w,a,b);expect(a.offeredIds).not.toContain(real.candidateKey);
+ const out={summary:'ok',keyLevels:[],signal:null,selections:[],discoveries:[{type:'double_top',label:'DT',anchorTimes:real.anchors.map(a=>a.time),note:'observed'}],supportingPatternIds:[],opposingPatternIds:[]};
+ const d=ana.decode({combinedSummary:'ok',daily:out,weekly:{...out,discoveries:[]}});
+ expect(d.result.patterns?.[0].source).toBe('agent_discovery');expect(a.selectedIds).not.toContain(real.candidateKey);expect(a.agentDiscoveries.some(c=>c.candidateKey===real.candidateKey)).toBe(true);
+});
+
+it('does not retroactively confirm a prior observed forming state after a historical quote revision',()=>{
+ const b=dates.slice(0,8).map((_,i)=>bar(i===6?110:100,i)),cond=(op:'close_above'|'close_below',price:number)=>({op,price,confirmBars:1,minimumVolumeRatio:null});
+ const c={knownAt:b[0].time,category:'trend' as const,direction:'bullish' as const,trigger:cond('close_above',105),invalidation:cond('close_below',95),events:[{status:'detected' as const,knownAt:b[0].time,evaluatorVersion:'close-v2',reason:'previously persisted'}]};
+ expect(evaluateCandidate(c,b).status).toBe('confirmed');
+ expect(evaluateCandidate(c,b,b[6].time).status).toBe('forming');
 });

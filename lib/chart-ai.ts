@@ -38,7 +38,7 @@ export const chartAiMultiGeneratedResult=z.strictObject({
     weekly:chartAiGeneratedResult
 });
 export type ChartAiMultiResult=z.infer<typeof chartAiMultiGeneratedResult>;
-export type ChartAiResult=z.infer<typeof chartAiResult>&{schemaVersion?:2;patterns?:PatternReport[];hypotheses?:Hypothesis[];supportingPatternIds?:string[];opposingPatternIds?:string[];scanSummary?:{scanRunId?:string;dataSnapshotHash?:string;rawCount:number;uniqueCount:number;deduplicatedCount:number;rejectedCount:number;selectedCount:number;closedThrough:string|null;closedThroughSession?:string|null;priceBasis?:string;warnings:string[]}};
+export type ChartAiResult=z.infer<typeof chartAiResult>&{schemaVersion?:2;patterns?:PatternReport[];hypotheses?:Hypothesis[];supportingPatternIds?:string[];opposingPatternIds?:string[];scanSummary?:{scanRunId?:string;dataSnapshotHash?:string;rawCount:number;uniqueCount:number;deduplicatedCount:number;rejectedCount:number;selectedCount:number;discoveryCount?:number;closedThrough:string|null;closedThroughSession?:string|null;priceBasis?:string;warnings:string[]}};
 export type ChartAiKeyLevel=z.infer<typeof keyLevel>;
 export type ChartAiVersionMode='latest'|'history'|'specified';
 export type ChartAiRunMetadata={mode?:'historical'|'scheduled';asOf?:string;scheduleId?:string};
@@ -113,6 +113,7 @@ export function checkedChartAiJoint(a:ChartAiSnapshot,b:ChartAiSnapshot,data:unk
 }
 export function chartAiPatternInput(snapshot:ChartAiSnapshot,result:ChartAiResult,id:string,patternId?:string):ChartPatternInput|null{
     const p=patternId?result.patterns?.find(x=>x.id===patternId):result.pattern;
+    if(patternId&&p)checkedChartAi(snapshot,{summary:'save validation',pattern:{label:p.label,note:p.note,drawings:p.drawings},signal:null,keyLevels:[]});
     return p?{label:p.label,note:p.note,drawings:p.drawings,symbol:snapshot.symbol,timeframe:snapshot.timeframe,currency:snapshot.currency??undefined,idempotencyKey:'chart-ai-pattern-'+id}:null;
 }
 export function chartAiSignalInput(snapshot:ChartAiSnapshot,result:ChartAiResult,id:string){

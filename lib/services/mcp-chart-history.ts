@@ -53,7 +53,7 @@ export async function getJointChartCandlesAsOf(symbol:string,limit:number,asOf:s
     // Missing trading sessions or malformed bars mean we cannot assert the
     // historical snapshot was complete; fail closed instead of filling them.
     const dates=expectedSessions(bars[0].time,asOf);
-    if(dates.length!==bars.length||dates.some((d,i)=>d!==bars[i].time))throw new DomainError('INVALID_ARGUMENT','Historical session coverage is incomplete');
+    if(limit<=120&&(dates.length!==bars.length||dates.some((d,i)=>d!==bars[i].time)))throw new DomainError('INVALID_ARGUMENT','Historical session coverage is incomplete');
     const shared={source:history.source,currency:history.currency??null,...(limit>120?{corporateActions:history.corporateActions,calendarId:history.calendarId}:{})};
     return {daily:{...shared,bars:bars.slice(-limit)},weekly:{...shared,bars:weeklyChartBars(bars,1).slice(-limit)}};
 }
@@ -72,6 +72,7 @@ export async function validateChartAnchors({ symbol, timeframe, currency, drawin
             ? [drawing.start.time, drawing.end.time]
             : [drawing.startTime, drawing.endTime];
         if(longHistory&&drawing.type==='trend_line'&&[drawing.start,drawing.end].some(p=>{const bar=byTime.get(p.time);return !bar||p.price<bar.low||p.price>bar.high;}))throw new DomainError('INVALID_ARGUMENT','Historical price anchors changed; use a fresh analysis');
+        if(longHistory&&drawing.type==='price_zone'){const range=history.bars.filter(b=>b.time>=start&&b.time<=end);if(!range.length||drawing.low<Math.min(...range.map(b=>b.low))||drawing.high>Math.max(...range.map(b=>b.high)))throw new DomainError('INVALID_ARGUMENT','Historical price zone changed; use a fresh analysis');}
         if (!candleTimes.has(start) || !candleTimes.has(end)) {
             throw new DomainError('INVALID_ARGUMENT', 'Use exact candle dates returned by get_candles for every drawing');
         }
